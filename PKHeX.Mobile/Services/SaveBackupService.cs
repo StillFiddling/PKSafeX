@@ -58,6 +58,27 @@ public static class SaveBackupService
     /// <summary>最近一次备份的路径（没有就返回空字符串）。</summary>
     public static string LastPath => Preferences.Default.Get(PrefLastBackup, "");
 
+    /// <summary>
+    /// 目录里文件名最新的那份备份（按名称排序，名称前缀是 yyyyMMdd-HHmmss）。
+    /// 用于「导出最近一份备份」：优先复用 LastPath，但用户手动清过偏好时仍能找回。
+    /// </summary>
+    public static string NewestPath
+    {
+        get
+        {
+            try
+            {
+                var last = LastPath;
+                if (!string.IsNullOrEmpty(last) && File.Exists(last)) return last;
+
+                if (!Directory.Exists(BackupRoot)) return "";
+                var files = Directory.EnumerateFiles(BackupRoot, "*.sav").ToList();
+                return files.Count == 0 ? "" : files.Max() ?? "";
+            }
+            catch { return ""; }
+        }
+    }
+
     public static string LastName
     {
         get

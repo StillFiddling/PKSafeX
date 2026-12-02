@@ -97,6 +97,43 @@ public partial class SettingsPage : ContentPage
         UpdateHighlight();
         UpdateSpriteSummaries();
         UpdateBackupSummary();
+        UpdateVersionInfo();
+    }
+
+    /// <summary>
+    /// 测试包多，设置页顶部固定显示当前版本（显示名 + versionCode），点一下看完整信息。
+    /// </summary>
+    private void UpdateVersionInfo()
+    {
+        try
+        {
+            var name = AppInfo.Current.VersionString;
+            var vc   = AppInfo.Current.BuildString;
+            VersionLabel.Text = string.IsNullOrWhiteSpace(vc) ? $"版本 {name}" : $"版本 {name} · vc{vc}";
+        }
+        catch
+        {
+            VersionLabel.Text = "版本未知";
+        }
+    }
+
+    private async void OnVersionTapped(object? sender, TappedEventArgs e)
+    {
+        try
+        {
+            var name  = AppInfo.Current.VersionString;
+            var vc    = AppInfo.Current.BuildString;
+            var pkg   = AppInfo.Current.PackageName;
+            var model = DeviceInfo.Current.Model;
+            var os    = $"{DeviceInfo.Current.Platform} {DeviceInfo.Current.VersionString}";
+
+            await DisplayAlertAsync("版本信息",
+                $"版本：{name}\nversionCode：{vc}\n包名：{pkg}\n设备：{model}\n系统：{os}", "好");
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlertAsync("版本信息", "读取失败：" + ex.Message, "好");
+        }
     }
 
     protected override void OnDisappearing()
@@ -333,7 +370,106 @@ public partial class SettingsPage : ContentPage
             : $"共 {n} 份，最多保留 20 份，超出后自动删最早的。\n\n"
               + $"最近一次：{SaveBackupService.LastName}\n最早一次：{SaveBackupService.OldestName}\n\n"
               + "备份放在应用私有目录里，不会污染模拟器的存档文件夹。";
-        await DisplayAlertAsync("存档备份", body, "好");
+
+        if (n == 0)
+        {
+            await DisplayAlertAsync("存档备份", body, "好");
+            return;
+        }
+
+        // 有备份时多给一个导出入口：把最近一份复制到用户选中的公共目录
+        bool export = await DisplayAlertAsync("存档备份", body + "\n\n可以复制最近一份到你自己选的文件夹。",
+            "导出最近一份", "不用了");
+        if (export) await ExportLatestBackupAsync();
+    }
+
+    /// <summary>
+    /// 导出最近一份备份：SAF 选目录（复用「添加存档文件夹」同一套选择器），
+    /// 在该目录下新建同名文件并写入，不覆盖已有文件（同名时由 provider 自动改名）。
+    /// </summary>
+    private async Task ExportLatestBackupAsync()
+    {
+        var newest = SaveBackupService.NewestPath;
+        if (string.IsNullOrEmpty(newest) || !File.Exists(newest))
+        {
+            await DisplayAlertAsync("导出备份", "没找到可导出的备份文件。", "好");
+            return;
+        }
+
+        var fileName = Path.GetFileName(newest);
+        long size = 0;
+        try { size = new FileInfo(newest).Length; } catch { }
+
+#if ANDROID
+        string? dirUri;
+        try
+        {
+            dirUri = await _dirPicker.PickDirectoryAsync();
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlertAsync("导出备份", "打开目录选择器失败：" + ex.Message, "好");
+            return;
+        }
+
+        if (string.IsNullOrEmpty(dirUri)) return;   // 用户取消
+
+        try
+        {
+            var tree     = global::Android.Net.Uri.Parse(dirUri);
+            var resolver = global::Android.App.Application.Context.ContentResolver;
+            if (tree is null || resolver is null)
+            {
+                await DisplayAlertAsync("导出备份", "读不到目标目录。", "好");
+                return;
+            }
+
+            var treeDocId = global::Android.Provider.DocumentsContract.GetTreeDocumentId(tree);
+            var parentUri = global::Android.Provider.DocumentsContract.BuildDocumentUriUsingTree(tree, treeDocId);
+            if (parentUri is null)
+            {
+                await DisplayAlertAsync("导出备份", "目标目录不可用（可能没有写权限）。", "好");
+                return;
+            }
+
+            var docUri = global::Android.Provider.DocumentsContract.CreateDocument(
+                resolver, parentUri, "application/octet-stream", fileName);
+            if (docUri is null)
+            {
+                await DisplayAlertAsync("导出备份", "目标文件夹不允许新建文件，换一个位置再试。", "好");
+                return;
+            }
+
+            await using (var output = resolver.OpenOutputStream(docUri))
+            {
+                if (output is null)
+                {
+                    await DisplayAlertAsync("导出备份", "打不开目标文件。", "好");
+                    return;
+                }
+                await using var input = File.OpenRead(newest);
+                await input.CopyToAsync(output);
+            }
+
+            await DisplayAlertAsync("导出备份",
+                $"已导出：{fileName}\n大小：{FormatSize(size)}\n可在你刚选的文件夹里找到。", "好");
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlertAsync("导出备份", "导出失败：" + ex.Message, "好");
+        }
+#else
+        await DisplayAlertAsync("导出备份", "当前平台暂不支持导出。", "好");
+        await Task.CompletedTask;
+#endif
+    }
+
+    private static string FormatSize(long bytes)
+    {
+        if (bytes <= 0) return "未知";
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
+        return $"{bytes / (1024.0 * 1024.0):F2} MB";
     }
 
     private async void OnExportDiagTapped(object? sender, TappedEventArgs e)

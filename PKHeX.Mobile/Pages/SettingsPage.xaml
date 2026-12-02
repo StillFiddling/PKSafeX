@@ -10,6 +10,16 @@
     <ScrollView x:Name="RootScroll" Padding="16" BackgroundColor="{DynamicResource ThSettingsBg}">
         <VerticalStackLayout Spacing="12">
 
+            <!-- 版本号：测试包多，装的是哪一版一眼就能看到；点一下看更多信息 -->
+            <Label x:Name="VersionLabel"
+                   FontSize="11" TextColor="{DynamicResource ThTextDim}"
+                   HorizontalOptions="Start"
+                   Text="版本 —">
+                <Label.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnVersionTapped" />
+                </Label.GestureRecognizers>
+            </Label>
+
             <!-- Gamepad hint -->
             <Label Text="↕ 上下移动   ◀▶ 切换   A 开关   B 返回"
                    FontSize="10" TextColor="{DynamicResource ThTextDim}"
