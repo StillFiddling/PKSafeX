@@ -93,6 +93,9 @@ public partial class WelcomePage : ContentPage
     // Pre-loaded bitmaps for each slide (null = not yet loaded / show placeholder)
     private readonly SKBitmap?[] _reelBitmaps = new SKBitmap?[6];
 
+    /// <summary>加载代际：新的一轮加载开始或页面离开时自增，在途的旧加载发现号变了就自己丢弃结果。</summary>
+    private int _reelSpriteGen;
+
     // Current sprite float offset (for bob animation) driven by _reelFloatTimer
     private float _reelFloatY;
     private float _reelFloatPhase;
@@ -184,6 +187,9 @@ public partial class WelcomePage : ContentPage
     {
         base.OnDisappearing();
         StopReel();
+        // 停掉在途的加载（代际号一变，拿到的新图会自己 Dispose），再放掉已加载的
+        _reelSpriteGen++;
+        ReleaseReelBitmaps();
         if (_isDualScreen)
         {
             _secondary.HideReel();
@@ -411,19 +417,46 @@ public partial class WelcomePage : ContentPage
 
     private async Task PreloadReelSpritesAsync()
     {
-        // Reel sprites (shown per slide)
+        int gen = ++_reelSpriteGen;
+        ReleaseReelBitmaps(); // 换一轮就放掉上一轮，避免重复进启动页累积
+
+        // keepInMemory:false = 这几张由本页独占（缓存里不会再有第二个人引用它们），
+        // 页面离开时统一 Dispose。之前用默认值会把共享 LRU 实例存进字段，既泄漏又阻止淘汰。
         for (int i = 0; i < ReelSpecies.Length; i++)
         {
             var (species, form) = ReelSpecies[i];
-            _reelBitmaps[i] = await HomeSpriteCacheService.GetOrDownloadAsync(species, form, shiny: false)
-                                                          .ConfigureAwait(false);
+            var bmp = await HomeSpriteCacheService
+                .GetOrDownloadAsync(species, form, shiny: false, keepInMemory: false)
+                .ConfigureAwait(false);
+            if (gen != _reelSpriteGen) { bmp?.Dispose(); return; } // 期间又重新开始了，这份作废
+            _reelBitmaps[i] = bmp;
         }
-        // Grid finale sprites — extra 6 (first 6 share cache entries with reel species)
+
+        // Grid finale sprites
         for (int i = 0; i < GridSpecies.Length; i++)
         {
             var (species, form) = GridSpecies[i];
-            _gridBitmaps[i] = await HomeSpriteCacheService.GetOrDownloadAsync(species, form, shiny: false)
-                                                          .ConfigureAwait(false);
+            var bmp = await HomeSpriteCacheService
+                .GetOrDownloadAsync(species, form, shiny: false, keepInMemory: false)
+                .ConfigureAwait(false);
+            if (gen != _reelSpriteGen) { bmp?.Dispose(); return; }
+            _gridBitmaps[i] = bmp;
+        }
+    }
+
+    /// <summary>释放本页独占的轮播/终章位图。只在 UI 线程调用；先摘掉当前绘制引用再释放。</summary>
+    private void ReleaseReelBitmaps()
+    {
+        _reelSpriteCurrentBitmap = null; // 画布那边对 null 有保护，先断引用再 Dispose
+        for (int i = 0; i < _reelBitmaps.Length; i++)
+        {
+            _reelBitmaps[i]?.Dispose();
+            _reelBitmaps[i] = null;
+        }
+        for (int i = 0; i < _gridBitmaps.Length; i++)
+        {
+            _gridBitmaps[i]?.Dispose();
+            _gridBitmaps[i] = null;
         }
     }
 

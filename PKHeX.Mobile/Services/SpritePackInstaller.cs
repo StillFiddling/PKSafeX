@@ -100,6 +100,8 @@ public static class SpritePackInstaller
 
                     if (await CopyValidatedAsync(entry, dest, png: true, ct).ConfigureAwait(false))
                     {
+                        // 新图覆盖了旧图：作废旧缩略，避免继续显示上一版立绘
+                        HomeSpriteCacheService.Forget(name, shiny);
                         if (shiny) result.HomeShiny++; else result.Home++;
                     }
                     else

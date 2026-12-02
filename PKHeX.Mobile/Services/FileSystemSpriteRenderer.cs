@@ -21,20 +21,32 @@ public sealed class FileSystemSpriteRenderer : PKHeX.Drawing.Mobile.Sprites.ISpr
     /// HOME sprites are downloaded in parallel first; bundled sprites fill any gaps.
     /// Call this before InvalidateSurface.
     /// </summary>
-    public async Task PreloadBoxAsync(PKM[] box)
-        => await PreloadAsync(box, allowNetwork: true, CancellationToken.None).ConfigureAwait(false);
+    public async Task PreloadBoxAsync(PKM[] box, Action? onSlotDone = null)
+        => await PreloadAsync(box, allowNetwork: true, CancellationToken.None, onSlotDone).ConfigureAwait(false);
 
     /// <summary>
     /// 离线优先预加载：只读磁盘已有 HOME 图 + APK 内置图，绝不发起网络请求。
     /// 图鉴/首页首帧用这个，避免在境外源不可达时进页面卡住。
     /// </summary>
     public Task PreloadLocalAsync(PKM[] box, CancellationToken ct = default)
-        => PreloadAsync(box, allowNetwork: false, ct);
+        // 缩略生成（Decode 512px + Resize + 写盘）是 CPU 活，必须离开 UI 线程：
+        // 调用方（箱子页/银行页）即使 await 也不该被它卡住首帧。
+        => Task.Run(() => PreloadAsync(box, allowNetwork: false, ct), ct);
+
+    /// <summary>
+    /// 只补网络（不碰内置图），给图鉴的"后台全量补图"用：并发压到 1–2、不写内存缓存，
+    /// 免得把可见窗口的图从 LRU 里挤掉。
+    /// </summary>
+    public Task PreloadNetworkOnlyAsync(
+        IEnumerable<(ushort species, byte form, bool shiny)> slots,
+        int concurrency,
+        CancellationToken ct)
+        => HomeSpriteCacheService.PreloadAsync(slots, null, concurrency, keepInMemory: false, ct);
 
     /// <summary>是否为空白占位图（用于画"缺图"提示）。</summary>
     public bool IsBlank(SKBitmap bmp) => _empty is not null && ReferenceEquals(bmp, _empty);
 
-    private async Task PreloadAsync(PKM[] box, bool allowNetwork, CancellationToken ct)
+    private async Task PreloadAsync(PKM[] box, bool allowNetwork, CancellationToken ct, Action? onSlotDone = null)
     {
         // 有网模式下先并行取 HOME（网络或磁盘），离线模式只读磁盘
         if (allowNetwork)
@@ -42,7 +54,7 @@ public sealed class FileSystemSpriteRenderer : PKHeX.Drawing.Mobile.Sprites.ISpr
             var homeSlots = box
                 .Where(pk => pk.Species != 0)
                 .Select(pk => ((ushort)pk.Species, pk.Form, pk.IsShiny));
-            await HomeSpriteCacheService.PreloadAsync(homeSlots).ConfigureAwait(false);
+            await HomeSpriteCacheService.PreloadAsync(homeSlots, onSlotDone).ConfigureAwait(false);
         }
 
         // Fall back: load bundled sprites for anything HOME couldn't provide
@@ -79,6 +91,11 @@ public sealed class FileSystemSpriteRenderer : PKHeX.Drawing.Mobile.Sprites.ISpr
         var home = HomeSpriteCacheService.GetCached((ushort)pk.Species, pk.Form, pk.IsShiny);
         if (home is not null) return home;
 
+        // 内存里被 LRU 挤掉了（图鉴滚动/多箱来回切）：只读已有缩略，缺失就回落内置图。
+        // 绘制线程不得生成缩略（那是 Decode + Resize + 写盘），交给后台预热。
+        home = HomeSpriteCacheService.TryGetFast((ushort)pk.Species, pk.Form, pk.IsShiny);
+        if (home is not null) return home;
+
         // Fall back to bundled 2D sprite
         var key = BuildKey(pk);
         if (_cache.TryGetValue(key, out var bmp)) return bmp;
@@ -89,8 +106,8 @@ public sealed class FileSystemSpriteRenderer : PKHeX.Drawing.Mobile.Sprites.ISpr
 
     public SKBitmap GetSprite(ushort species, byte form, byte gender, uint formArg, bool shiny, EntityContext context)
     {
-        // 图鉴等只给物种信息的调用：先看磁盘 HOME（同步、不联网）
-        var home = HomeSpriteCacheService.TryGetFromDisk(species, form, shiny);
+        // 图鉴等只给物种信息的调用：内存 → 已有缩略（同步、不联网、不生成）
+        var home = HomeSpriteCacheService.TryGetFast(species, form, shiny);
         if (home is not null) return home;
 
         var key = "b" + SpriteName.GetResourceStringSprite(species, form, gender, formArg, context, shiny);

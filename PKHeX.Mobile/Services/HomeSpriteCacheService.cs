@@ -30,14 +30,26 @@ public static class HomeSpriteCacheService
 
     private static readonly HttpClient Http = new()
     {
-        Timeout = TimeSpan.FromSeconds(8),
+        Timeout = TimeSpan.FromSeconds(4),
     };
 
     // Decoded bitmaps kept in memory so GetCached() is zero-allocation on hot path
+    // 256px 缩略约 256 KB/张：120 张 ≈ 30 MB；200 张 ≈ 50 MB
+    // 200 是为了让图鉴"抬手一次预热整段行程"（用力甩约 13 行 × 7 列 ≈ 126 格）装得下，
+    // 否则硬甩会把当前视野的图挤出去，滑到一半全是问号。
     private static readonly Dictionary<string, SKBitmap> _mem = new();
+    private static readonly List<string>                 _memOrder = new();   // 末尾＝最近使用
+    private const int MemCapacity = 200;
+
+    // ── 缩略缓存：256px WebP，按显示尺寸解码，避免每次读盘都解码 512 原图 ──
+    private const int ThumbSize = 256;
+    private static readonly string ThumbRoot = Path.Combine(FileSystem.AppDataDirectory, "home_thumbs");
+
     private static readonly HashSet<string>              _inFlight = [];
-    // 会话级负缓存：确认取不到的 slug 不再重试，避免每次进箱子都为它重新走一轮网络
+    // 会话级负缓存：只有「所有源都明确 404」才写入，避免把"当时没网"也当成不存在
     private static readonly HashSet<string>              _failed = [];
+    // 网络类失败后的退避时间：到期自动重试
+    private static readonly Dictionary<string, DateTime> _retryAt = [];
     private static readonly object                       _lock = new();
 
     // ── Form slug table ───────────────────────────────────────────────────────
@@ -196,23 +208,133 @@ public static class HomeSpriteCacheService
         var mkey = MemKey(slug, shiny);
 
         lock (_lock)
-            if (_mem.TryGetValue(mkey, out var hit)) return hit;
+            if (MemGet(mkey) is { } hit) return hit;
 
-        var disk = DiskPath(slug, shiny);
+        var bmp = LoadFromDisk(slug, shiny);
+        if (bmp is not null)
+        {
+            lock (_lock) MemPut(mkey, bmp);
+            return bmp;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 绘制路径专用快路径：内存 → 已有缩略 → **按目标尺寸直接解码原图**（scaled decode）。
+    /// 不再"全尺寸解码 + 缩放"（那是 512×512 全像素的活），也不再写盘阻塞绘制；
+    /// 换了新图/缩略缺失时仍能立刻画出，缩略补齐交给后台。
+    /// </summary>
+    public static SKBitmap? TryGetFast(ushort species, byte form, bool shiny)
+    {
+        if (species == 0) return null;
+        var slug = GetHomeSlug(species, form);
+        var mkey = MemKey(slug, shiny);
+
+        lock (_lock)
+            if (MemGet(mkey) is { } hit) return hit;
+
+        var thumb = ThumbPath(slug, shiny);
         try
         {
-            if (File.Exists(disk) && new FileInfo(disk).Length > 100)
+            if (File.Exists(thumb) && SKBitmap.Decode(thumb) is { } cached)
             {
-                var bmp = SKBitmap.Decode(disk);
-                if (bmp is not null)
-                {
-                    lock (_lock) _mem[mkey] = bmp;
-                    return bmp;
-                }
+                lock (_lock) MemPut(mkey, cached);
+                return cached;
             }
+
+            // 缩略还没生成：原图在就直接按 256 解码（省掉全尺寸解码的大头）
+            var src = DiskPath(slug, shiny);
+            if (!File.Exists(src) || new FileInfo(src).Length <= 100) return null;
+
+            var bmp = DecodeScaled(src, ThumbSize);
+            if (bmp is null) return null;
+
+            lock (_lock) MemPut(mkey, bmp);
+
+            // 落缩略留给后台，别占绘制线程；成功后下次直接走文件快路径
+            var copy = bmp.Copy();
+            if (copy is not null)
+                _ = Task.Run(() =>
+                {
+                    try { SaveThumb(thumb, copy); } finally { copy.Dispose(); }
+                });
+
+            return bmp;
         }
-        catch { }
-        return null;
+        catch { return null; }
+    }
+
+    /// <summary>缩略写盘闸门：预热会批量产生"缺缩略"的格子，不设上限会一次排上百个写盘任务。</summary>
+    private static readonly SemaphoreSlim _thumbSaveGate = new(2, 2);
+
+    /// <summary>
+    /// 图鉴滑行预热池专用：解码一张 HOME 缩略并交给调用方<b>独占</b>（不写 LRU、不联网）。
+    /// LRU 里已有则返回 null——绘制时本来就会命中 LRU，不必再进池。
+    /// <para>
+    /// 为什么单开一个池：一次滑行要吃 100+ 张，塞进 LRU 会把可见窗口和箱子页的图全挤出去，
+    /// 且每张被挤掉的都要等 GC finalize 才还内存（实机测过 native 堆能堆到 300MB）。
+    /// 池由调用方整批释放，不产生"淘汰后待回收"的垃圾。
+    /// </para>
+    /// </summary>
+    public static SKBitmap? TryDecodeForPool(ushort species, byte form, bool shiny)
+    {
+        if (species == 0) return null;
+        var slug = GetHomeSlug(species, form);
+
+        lock (_lock)
+            if (MemGet(MemKey(slug, shiny)) is not null) return null;
+
+        var thumb = ThumbPath(slug, shiny);
+        try
+        {
+            if (File.Exists(thumb) && SKBitmap.Decode(thumb) is { } cached) return cached;
+
+            var src = DiskPath(slug, shiny);
+            if (!File.Exists(src) || new FileInfo(src).Length <= 100) return null;
+
+            var bmp = DecodeScaled(src, ThumbSize);
+            if (bmp is null) return null;
+
+            // 缩略还空着：后台补一份，下次滑到这片区域就只剩 3~5ms 的解码
+            var copy = bmp.Copy();
+            if (copy is not null)
+                _ = Task.Run(async () =>
+                {
+                    await _thumbSaveGate.WaitAsync().ConfigureAwait(false);
+                    try { SaveThumb(thumb, copy); }
+                    finally { _thumbSaveGate.Release(); copy.Dispose(); }
+                });
+            return bmp;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>
+    /// 按最长边 <paramref name="targetLongest"/> 直接解码（SKCodec 分块缩放解码）。
+    /// 512×512 → 256×256 只需要 1/4 的像素量，绘制线程上也够快。
+    /// </summary>
+    private static SKBitmap? DecodeScaled(string path, int targetLongest)
+    {
+        try
+        {
+            using var data  = SKData.Create(path);
+            if (data is null) return null;
+            using var codec = SKCodec.Create(data);
+            if (codec is null) return null;
+
+            var info    = codec.Info;
+            int longest = Math.Max(info.Width, info.Height);
+            if (longest <= 0) return null;
+
+            float k = longest > targetLongest ? (float)targetLongest / longest : 1f;
+            var   sized = codec.GetScaledDimensions(k);
+            int   w = Math.Max(1, sized.Width);
+            int   h = Math.Max(1, sized.Height);
+
+            var target = new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Premul);
+            return SKBitmap.Decode(codec, target);
+        }
+        catch { return null; }
     }
 
     // ── Bulk download state ───────────────────────────────────────────────────
@@ -239,17 +361,22 @@ public static class HomeSpriteCacheService
         try { _bulkCts?.Cancel(); } catch { }
     }
 
-    /// <summary>缓存已占磁盘容量（MB）。</summary>
+    /// <summary>缓存已占磁盘容量（MB），含原图与 256 缩略。</summary>
     public static double CacheSizeMb()
     {
         try
         {
-            if (!Directory.Exists(CacheRoot)) return 0;
             long total = 0;
-            foreach (var f in Directory.EnumerateFiles(CacheRoot, "*.png", SearchOption.AllDirectories))
-            {
-                try { total += new FileInfo(f).Length; } catch { }
-            }
+            if (Directory.Exists(CacheRoot))
+                foreach (var f in Directory.EnumerateFiles(CacheRoot, "*.png", SearchOption.AllDirectories))
+                {
+                    try { total += new FileInfo(f).Length; } catch { }
+                }
+            if (Directory.Exists(ThumbRoot))
+                foreach (var f in Directory.EnumerateFiles(ThumbRoot, "*.webp", SearchOption.AllDirectories))
+                {
+                    try { total += new FileInfo(f).Length; } catch { }
+                }
             return total / 1024.0 / 1024.0;
         }
         catch { return 0; }
@@ -301,7 +428,7 @@ public static class HomeSpriteCacheService
                 try
                 {
                     if (ct.IsCancellationRequested) return;
-                    var bytes = await DownloadAsync(item.Slug, item.Shiny).ConfigureAwait(false);
+                    var (bytes, _) = await DownloadAsync(item.Slug, item.Shiny).ConfigureAwait(false);
                     if (bytes is not null)
                     {
                         var disk = DiskPath(item.Slug, item.Shiny);
@@ -346,6 +473,59 @@ public static class HomeSpriteCacheService
 
     // ── Public API ────────────────────────────────────────────────────────────
 
+    // ── UI 直用入口：ImageSource（调用方永不接触 SKBitmap） ────────────────────
+
+    /// <summary>
+    /// 同步用本地文件生成 <see cref="ImageSource"/>：不联网、不解码、不进 LRU。
+    /// 优先 256 缩略（webp），缩略缺失或比原图旧时退回原图。可在 UI 线程直接调用。
+    /// </summary>
+    public static ImageSource? TryGetLocalImageSource(ushort species, byte form, bool shiny)
+    {
+        if (species == 0) return null;
+        var slug = GetHomeSlug(species, form);
+
+        try
+        {
+            var thumb   = ThumbPath(slug, shiny);
+            var full    = DiskPath(slug, shiny);
+            bool hasFull  = File.Exists(full)  && new FileInfo(full).Length  > 100;
+            bool hasThumb = File.Exists(thumb) && new FileInfo(thumb).Length > 100;
+
+            if (hasThumb && (!hasFull
+                || File.GetLastWriteTimeUtc(thumb) >= File.GetLastWriteTimeUtc(full)))
+                return ImageSource.FromFile(thumb);
+
+            if (hasFull) return ImageSource.FromFile(full);
+        }
+        catch { /* 文件被删/无权限：当作没有，交给网络管线 */ }
+
+        return null;
+    }
+
+    /// <summary>
+    /// 取 HOME 图的 <see cref="ImageSource"/>：本地命中直接返回；否则走下载管线
+    /// （三源抢答 → 落盘 → 生成缩略）后重新取本地文件。
+    /// 返回 null = 本会话确认无图（全源 404）或无网且无缓存。
+    /// <para>
+    /// 所有权说明：内部拿到的 <see cref="SKBitmap"/> 在这里用完即 Dispose，
+    /// 调用方只拿到 ImageSource，不存在“共享位图被误释放”的风险。
+    /// </para>
+    /// </summary>
+    public static async Task<ImageSource?> GetImageSourceAsync(
+        ushort species, byte form, bool shiny, CancellationToken ct = default)
+    {
+        if (species == 0) return null;
+        if (TryGetLocalImageSource(species, form, shiny) is { } local) return local;
+
+        var bmp = await GetOrDownloadAsync(species, form, shiny, keepInMemory: false)
+                        .ConfigureAwait(false);
+        // keepInMemory:false ⇒ 这张位图归调用方独占，不释放就是每次进页面漏 256 KB
+        bmp?.Dispose();
+
+        if (ct.IsCancellationRequested) return null;
+        return TryGetLocalImageSource(species, form, shiny);
+    }
+
     /// <summary>
     /// Returns a cached <see cref="SKBitmap"/> if the sprite has already been
     /// loaded this session, otherwise <c>null</c> (non-blocking).
@@ -354,7 +534,50 @@ public static class HomeSpriteCacheService
     {
         var slug = GetHomeSlug(species, form);
         lock (_lock)
-            return _mem.GetValueOrDefault(MemKey(slug, shiny));
+            return MemGet(MemKey(slug, shiny));
+    }
+
+    /// <summary>这一箱里是否还有内存取不到的 HOME 图（供后台补图循环判断是否继续重试）。</summary>
+    public static bool HasMissing(IEnumerable<(ushort species, byte form, bool shiny)> slots)
+    {
+        foreach (var s in slots)
+        {
+            if (s.species == 0) continue;
+            var slug = GetHomeSlug(s.species, s.form);
+            lock (_lock)
+            {
+                if (MemGet(MemKey(slug, s.shiny)) is null)
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    // 用户主动重试（退回首页再进来）时清掉 10 秒退避；同一只 3 秒内只放行一次，防止反复进出打死网络
+    private static readonly Dictionary<string, DateTime> _lastManualRetry = [];
+    private const int ManualRetryMinIntervalSeconds = 3;
+
+    /// <summary>
+    /// 视为"用户主动重试"：清掉这些 key 的网络退避，让重新进页面时立刻再试一次。
+    /// 只清退避，不动 <see cref="_failed"/>（那些是全源确认 404，重试没有意义）。
+    /// </summary>
+    public static void ResetBackoff(IEnumerable<(ushort species, byte form, bool shiny)> slots)
+    {
+        var now = DateTime.UtcNow;
+        foreach (var s in slots)
+        {
+            if (s.species == 0) continue;
+            var slug = GetHomeSlug(s.species, s.form);
+            var mkey = MemKey(slug, s.shiny);
+            lock (_lock)
+            {
+                if (_lastManualRetry.TryGetValue(mkey, out var last)
+                    && (now - last).TotalSeconds < ManualRetryMinIntervalSeconds)
+                    continue;
+                _lastManualRetry[mkey] = now;
+                _retryAt.Remove(mkey);
+            }
+        }
     }
 
     /// <summary>
@@ -362,7 +585,7 @@ public static class HomeSpriteCacheService
     /// downloading it on first access and caching to disk.
     /// Returns <c>null</c> if the download fails or no HOME sprite exists for this form.
     /// </summary>
-    public static async Task<SKBitmap?> GetOrDownloadAsync(ushort species, byte form, bool shiny)
+    public static async Task<SKBitmap?> GetOrDownloadAsync(ushort species, byte form, bool shiny, bool keepInMemory = true)
     {
         if (species == 0) return null;
 
@@ -370,53 +593,62 @@ public static class HomeSpriteCacheService
         var mkey = MemKey(slug, shiny);
 
         // 1. Memory cache
+        //    keepInMemory:false 的调用方是"借完就 Dispose"（见 GetImageSourceAsync），
+        //    直接给它共享实例会把 LRU 里正在被绘制的那张释放掉，所以命中时要给副本。
         lock (_lock)
         {
-            if (_mem.TryGetValue(mkey, out var hit)) return hit;
+            if (MemGet(mkey) is { } hit)
+                return keepInMemory ? hit : hit.Copy();
         }
 
-        // 2. Disk cache
-        var disk = DiskPath(slug, shiny);
-        if (File.Exists(disk) && new FileInfo(disk).Length > 100)
+        // 2. Disk cache（优先读 256 缩略，缺失才从原图生成）
+        if (LoadFromDisk(slug, shiny) is { } diskBmp)
         {
-            var bmp = SKBitmap.Decode(disk);
-            if (bmp is not null)
-            {
-                lock (_lock) _mem[mkey] = bmp;
-                return bmp;
-            }
+            if (keepInMemory) lock (_lock) MemPut(mkey, diskBmp);
+            return diskBmp;
         }
 
         // 3. Network download (deduplicated)
         lock (_lock)
         {
             if (_inFlight.Contains(mkey)) return null;
-            if (_failed.Contains(mkey)) return null;   // 本会话已确认取不到，不再重试
+            if (_failed.Contains(mkey)) return null;   // 全源明确 404：本会话不再试
+            if (_retryAt.TryGetValue(mkey, out var at) && DateTime.UtcNow < at) return null;  // 退避中
             _inFlight.Add(mkey);
         }
 
         try
         {
-            var bytes = await DownloadAsync(slug, shiny).ConfigureAwait(false);
+            var (bytes, definitive404) = await DownloadAsync(slug, shiny).ConfigureAwait(false);
 
             // 形态在 PokeAPI 没有独立图（如舞步形态 741-pom-pom 实测 404）时，
             // 回退基础形态的高清图并写回形态缓存，避免永远掉到内置像素图。
             if (bytes is null && form != 0)
-                bytes = await GetBaseFormBytesAsync(species, shiny).ConfigureAwait(false);
+                (bytes, definitive404) = await DownloadBaseFormAsync(species, shiny, keepInMemory).ConfigureAwait(false);
 
             if (bytes is null)
             {
-                lock (_lock) _failed.Add(mkey);
+                lock (_lock)
+                {
+                    if (definitive404) _failed.Add(mkey);
+                    else _retryAt[mkey] = DateTime.UtcNow.AddSeconds(NetworkRetryDelaySeconds);
+                }
                 return null;
             }
 
-            await SaveBytesAsync(disk, bytes).ConfigureAwait(false);
+            lock (_lock)
+            {
+                _failed.Remove(mkey);
+                _retryAt.Remove(mkey);
+            }
 
-            using var ms = new MemoryStream(bytes);
-            var decoded = SKBitmap.Decode(ms);
-            if (decoded is not null)
-                lock (_lock) _mem[mkey] = decoded;
-            return decoded;
+            await SaveBytesAsync(DiskPath(slug, shiny), bytes).ConfigureAwait(false);
+
+            // 落盘后统一走缩略管线：能生成 256 缩略就只留缩略在内存，避免常驻 512 原图
+            var saved = LoadFromDisk(slug, shiny);
+            if (saved is not null && keepInMemory)
+                lock (_lock) MemPut(mkey, saved);
+            return saved;
         }
         finally
         {
@@ -425,10 +657,10 @@ public static class HomeSpriteCacheService
     }
 
     /// <summary>
-    /// 基础形态（form 0）的 HOME 图字节：先读磁盘，没有再联网下载并落盘。
-    /// 供形态图缺失时降级使用。
+    /// 基础形态（form 0）的 HOME 图：先读磁盘，没有再联网下载并落盘。
+    /// 返回值第二项同 <see cref="DownloadAsync"/>：只有全源 404 才允许写负缓存。
     /// </summary>
-    private static async Task<byte[]?> GetBaseFormBytesAsync(ushort species, bool shiny)
+    private static async Task<(byte[]? Bytes, bool Definitive404)> DownloadBaseFormAsync(ushort species, bool shiny, bool keepInMemory = true)
     {
         var baseSlug = species.ToString();
         var basePath = DiskPath(baseSlug, shiny);
@@ -436,39 +668,50 @@ public static class HomeSpriteCacheService
         try
         {
             if (File.Exists(basePath) && new FileInfo(basePath).Length > 100)
-                return await File.ReadAllBytesAsync(basePath).ConfigureAwait(false);
+                return (await File.ReadAllBytesAsync(basePath).ConfigureAwait(false), false);
         }
         catch { }
 
         var mkey = MemKey(baseSlug, shiny);
         lock (_lock)
         {
-            if (_inFlight.Contains(mkey)) return null;
-            if (_failed.Contains(mkey)) return null;
+            if (_inFlight.Contains(mkey)) return (null, false);   // 别处正在下，稍后重试即可
+            if (_failed.Contains(mkey)) return (null, true);
+            if (_retryAt.TryGetValue(mkey, out var at) && DateTime.UtcNow < at) return (null, false);
             _inFlight.Add(mkey);
         }
         try
         {
-            var bytes = await DownloadAsync(baseSlug, shiny).ConfigureAwait(false);
+            var (bytes, definitive404) = await DownloadAsync(baseSlug, shiny).ConfigureAwait(false);
             if (bytes is not null)
             {
                 await SaveBytesAsync(basePath, bytes).ConfigureAwait(false);
-                using var ms = new MemoryStream(bytes);
-                var decoded = SKBitmap.Decode(ms);
-                if (decoded is not null)
-                    lock (_lock) _mem[mkey] = decoded;
-                else
-                    lock (_lock) _failed.Add(mkey);
+                lock (_lock)
+                {
+                    _failed.Remove(mkey);
+                    _retryAt.Remove(mkey);
+                }
+                var saved = LoadFromDisk(baseSlug, shiny);
+                if (saved is not null)
+                {
+                    // 调用方不要共享缓存时，这份只为回退字节而解码，留下来就是泄漏
+                    if (keepInMemory) lock (_lock) MemPut(mkey, saved);
+                    else saved.Dispose();
+                }
             }
             else
             {
-                lock (_lock) _failed.Add(mkey);
+                lock (_lock)
+                {
+                    if (definitive404) _failed.Add(mkey);
+                    else _retryAt[mkey] = DateTime.UtcNow.AddSeconds(NetworkRetryDelaySeconds);
+                }
             }
-            return bytes;
+            return (bytes, definitive404);
         }
         catch
         {
-            return null;
+            return (null, false);
         }
         finally
         {
@@ -479,48 +722,96 @@ public static class HomeSpriteCacheService
     /// <summary>清空会话级负缓存（用户点"补下载"或网络恢复时调用）。</summary>
     public static void ClearFailures()
     {
-        lock (_lock) _failed.Clear();
+        lock (_lock)
+        {
+            _failed.Clear();
+            _retryAt.Clear();
+        }
     }
 
     /// <summary>
-    /// Preloads HOME sprites for a box in parallel. Safe to fire-and-forget or await.
+    /// Preloads HOME sprites for a box in parallel（最多 8 只同时下载，避免开箱瞬间堆几十条慢连接）。
+    /// onSlotDone 每补好一只就回调一次（线程池线程），用于渐进重绘。
     /// </summary>
-    public static Task PreloadAsync(IEnumerable<(ushort species, byte form, bool shiny)> slots)
+    public static async Task PreloadAsync(
+        IEnumerable<(ushort species, byte form, bool shiny)> slots,
+        Action? onSlotDone = null,
+        int concurrency = PreloadConcurrency,
+        bool keepInMemory = true,
+        CancellationToken ct = default)
     {
-        var tasks = slots
-            .Where(s => s.species != 0)
-            .Distinct()
-            .Select(s => GetOrDownloadAsync(s.species, s.form, s.shiny));
-        return Task.WhenAll(tasks);
+        var list = slots.Where(s => s.species != 0).Distinct().ToList();
+        if (list.Count == 0) return;
+
+        using var sem = new SemaphoreSlim(Math.Max(1, concurrency));
+        var tasks = list.Select(async s =>
+        {
+            await sem.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                await GetOrDownloadAsync(s.species, s.form, s.shiny, keepInMemory).ConfigureAwait(false);
+            }
+            finally
+            {
+                sem.Release();
+                if (onSlotDone is not null)
+                {
+                    try { onSlotDone(); } catch { /* 回调失败不影响补图 */ }
+                }
+            }
+        });
+        await Task.WhenAll(tasks).ConfigureAwait(false);
     }
 
     // ── Internals ─────────────────────────────────────────────────────────────
 
-    private static async Task<byte[]?> DownloadAsync(string slug, bool shiny)
+    /// <summary>网络类失败后的默认退避秒数（联网恢复事件会提前清零）。</summary>
+    private const int NetworkRetryDelaySeconds = 10;
+
+    private const int PreloadConcurrency = 8;
+
+    /// <summary>
+    /// 多源并发抢答：主源 → gh-proxy 镜像 → jsDelivr 同时发出，谁先拿到有效内容就用谁。
+    /// 原来是一个源等满 8 秒×2 次再换下一个，国内直连 GitHub raw 时单只最坏 48 秒，这就是"开箱很久才出图"的主因。
+    /// Definitive404 只有在「每个源都明确 404 / 返回空内容、且没有任何超时或连接错误」时才为真。
+    /// </summary>
+    private static async Task<(byte[]? Bytes, bool Definitive404)> DownloadAsync(string slug, bool shiny)
     {
-        // 多源逐个尝试：主源 → gh-proxy 镜像 → jsDelivr，每源最多 2 次
-        foreach (var url in SpriteSourceConfig.ForHome(slug, shiny))
+        var urls = SpriteSourceConfig.ForHome(slug, shiny).ToArray();
+        if (urls.Length == 0) return (null, true);
+
+        var pending = urls.Select(FetchSourceAsync).ToList();
+        bool softFailure = false;
+
+        while (pending.Count > 0)
         {
-            for (int attempt = 0; attempt < 2; attempt++)
-            {
-                try
-                {
-                    var bytes = await Http.GetByteArrayAsync(url).ConfigureAwait(false);
-                    if (bytes.Length > 100) return bytes;
-                    break; // 内容无效，换下一个源
-                }
-                catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.NotFound)
-                {
-                    break; // 该源没有这只，换下一个源
-                }
-                catch
-                {
-                    if (attempt == 0)
-                        await Task.Delay(400).ConfigureAwait(false);
-                }
-            }
+            var finished = await Task.WhenAny(pending).ConfigureAwait(false);
+            pending.Remove(finished);
+            var (bytes, notFound) = await finished.ConfigureAwait(false);
+            if (bytes is not null) return (bytes, false);
+            if (!notFound) softFailure = true;
         }
-        return null;
+        return (null, !softFailure);
+    }
+
+    /// <summary>单源取图：单次尝试、3 秒超时（断网时快速失败，避免几十个格子排队等超时）。NotFound 只代表"这一个源明确没有"。</summary>
+    private static async Task<(byte[]? Bytes, bool NotFound)> FetchSourceAsync(string url)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            var bytes = await Http.GetByteArrayAsync(url, cts.Token).ConfigureAwait(false);
+            return bytes.Length > 100 ? (bytes, false) : (null, true);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.NotFound)
+        {
+            return (null, true);
+        }
+        catch
+        {
+            return (null, false);
+        }
     }
 
     /// <summary>写入缓存：先写 .part 再改名，避免半截文件被当成有效缓存。</summary>
@@ -539,6 +830,121 @@ public static class HomeSpriteCacheService
             throw;
         }
     }
+
+    // ── LRU / 缩略 ────────────────────────────────────────────────────────────
+
+    /// <summary>LRU 读取：命中即挪到队尾。</summary>
+    private static SKBitmap? MemGet(string key)
+    {
+        if (!_mem.TryGetValue(key, out var bmp)) return null;
+        _memOrder.Remove(key);
+        _memOrder.Add(key);
+        return bmp;
+    }
+
+    /// <summary>
+    /// LRU 写入，超限只摘引用不 Dispose：绘制可能正好用到被淘汰的那张，
+    /// 直接释放会让 Skia 在画布上读到已释放内存。交给 GC 回收即可。
+    /// </summary>
+    private static void MemPut(string key, SKBitmap bmp)
+    {
+        if (_mem.TryGetValue(key, out var old) && ReferenceEquals(old, bmp)) return;
+        _mem[key] = bmp;
+        _memOrder.Remove(key);
+        _memOrder.Add(key);
+        while (_memOrder.Count > MemCapacity)
+        {
+            var victim = _memOrder[0];
+            _memOrder.RemoveAt(0);
+            _mem.Remove(victim);
+        }
+    }
+
+    /// <summary>读磁盘：有 256 缩略且不比原图旧就直接用，否则从原图生成一次并落盘。</summary>
+    private static SKBitmap? LoadFromDisk(string slug, bool shiny)
+    {
+        try
+        {
+            var src = DiskPath(slug, shiny);
+            if (!File.Exists(src) || new FileInfo(src).Length <= 100) return null;
+
+            var thumb = ThumbPath(slug, shiny);
+            if (File.Exists(thumb) && File.GetLastWriteTimeUtc(thumb) >= File.GetLastWriteTimeUtc(src))
+            {
+                var cachedThumb = SKBitmap.Decode(thumb);
+                if (cachedThumb is not null) return cachedThumb;
+            }
+
+            var full = SKBitmap.Decode(src);
+            if (full is null) return null;
+            var reduced = MakeThumb(full);
+            if (reduced is null) return full;   // 缩放失败就直接用原图，功能优先
+            full.Dispose();
+            SaveThumb(thumb, reduced);
+            return reduced;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>按最长边缩到 256（HOME 立绘是 512×512）。</summary>
+    private static SKBitmap? MakeThumb(SKBitmap src)
+    {
+        int longest = Math.Max(src.Width, src.Height);
+        int w = src.Width, h = src.Height;
+        if (longest > ThumbSize)
+        {
+            double k = (double)ThumbSize / longest;
+            w = Math.Max(1, (int)Math.Round(src.Width * k));
+            h = Math.Max(1, (int)Math.Round(src.Height * k));
+        }
+        if (w == src.Width && h == src.Height) return src.Copy();
+        var info = new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Premul);
+#pragma warning disable CS0618 // SKFilterQuality 在当前 SkiaSharp 版本仍可用，仅标记过时
+        return src.Resize(info, SKFilterQuality.High);
+#pragma warning restore CS0618
+    }
+
+    /// <summary>写 WebP q90 缩略（alpha 由 libwebp 无损保存）。失败不影响主流程，下次再试。</summary>
+    private static void SaveThumb(string path, SKBitmap bmp)
+    {
+        string? tmp = null;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            using var img = SKImage.FromBitmap(bmp);
+            using var data = img.Encode(SKEncodedImageFormat.Webp, 90);
+            if (data is null) return;
+            // 临时名带 Guid：滑行预热、窗口预热、后台补图可能同时写同一张，固定名会互相踩掉
+            tmp = $"{path}.{Guid.NewGuid():N}.part";
+            using (var fs = File.Create(tmp)) data.SaveTo(fs);
+            File.Move(tmp, path, overwrite: true);
+            tmp = null; // 已改名，不需要清理
+        }
+        catch
+        {
+            if (tmp is not null)
+            {
+                try { File.Delete(tmp); } catch { }
+            }
+        }
+    }
+
+    /// <summary>精灵包重导入后调用：丢掉旧缩略与内存副本，下次按新图重建。</summary>
+    public static void Forget(string slug, bool shiny)
+    {
+        var mkey = MemKey(slug, shiny);
+        lock (_lock)
+        {
+            _mem.Remove(mkey);
+            _memOrder.Remove(mkey);
+        }
+        try { File.Delete(ThumbPath(slug, shiny)); } catch { }
+    }
+
+    private static string ThumbPath(string slug, bool shiny)
+        => shiny
+            ? Path.Combine(ThumbRoot, "shiny", $"{slug}.webp")
+            : Path.Combine(ThumbRoot, $"{slug}.webp");
 
     private static string MemKey(string slug, bool shiny)
         => shiny ? $"s:{slug}" : $"n:{slug}";

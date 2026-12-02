@@ -26,17 +26,23 @@ public static class SpriteCacheService
         AutomaticDecompression = DecompressionMethods.All,
     })
     {
-        Timeout = TimeSpan.FromSeconds(12),
+        Timeout = TimeSpan.FromSeconds(5),
     };
+
+    private const int CdnCooldownSeconds = 60;
 
     // In-flight deduplication: maps cache key → shared download Task.
     // Callers that arrive while a download is in progress await the same Task
     // rather than returning null, so the sprite appears for all of them on completion.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task<string?>> _inFlight = new();
 
-    // Per-session CDN backoff: set after the first download failure so we stop
-    // hammering the network when the CDN is unreachable. Resets on next app launch.
-    private static bool _cdnUnavailable;
+    // 「确认不存在」的 slug（四源全 404 或空内容，且整轮没有任何超时/连接错误）。
+    // 只跳过这一只，不牵连其他宝可梦——以前这里会置整会话熔断，导致"点几次都不下载"。
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _knownMissing = new();
+
+    // 网络类失败后的冷却期（不是整会话熔断）：到期自动恢复重试。
+    private static DateTime _cdnCooldownUntil = DateTime.MinValue;
+    private static bool CdnCoolingDown => DateTime.UtcNow < _cdnCooldownUntil;
 
     // ── Bulk download state ───────────────────────────────────────────────────
 
@@ -219,31 +225,44 @@ public static class SpriteCacheService
     {
         var cachePath = CachePath(slug, shiny);
 
-        // Cache hit — always serve from disk even when CDN is marked unavailable
+        // Cache hit — always serve from disk even when CDN is cooling down
         if (File.Exists(cachePath) && new FileInfo(cachePath).Length > 50)
             return ToDataUri(await File.ReadAllBytesAsync(cachePath));
 
-        // Don't attempt network if a previous failure marked the CDN as unreachable
-        if (_cdnUnavailable) return null;
+        var cacheKey = shiny ? $"ani-shiny/{slug}" : $"ani/{slug}";
+
+        // 这一只在 CDN 上确实没有：直接放弃，不再重复请求
+        if (_knownMissing.ContainsKey(cacheKey)) return null;
+
+        // 网络失败后的短暂冷却（60 秒），期间不发起新请求
+        if (CdnCoolingDown) return null;
 
         // Deduplicate concurrent requests for the same slug.
         // GetOrAdd is atomic: all callers for the same key share the same Task and
         // all receive the result when the download completes — no caller gets null
         // just because a download was already in progress.
-        var cacheKey = shiny ? $"ani-shiny/{slug}" : $"ani/{slug}";
         var task = _inFlight.GetOrAdd(cacheKey, _ => DownloadAndCacheAsync(slug, shiny, cachePath));
         return await task;
     }
+
+    private enum DownloadOutcome { Ok, NotFound, NetworkError }
 
     private static async Task<string?> DownloadAndCacheAsync(string slug, bool shiny, string cachePath)
     {
         var cacheKey = shiny ? $"ani-shiny/{slug}" : $"ani/{slug}";
         try
         {
-            var bytes = await DownloadAsync(slug, shiny).ConfigureAwait(false);
-            if (bytes is null) return null;
+            var (bytes, outcome) = await DownloadAsyncEx(slug, shiny).ConfigureAwait(false);
+            if (bytes is null)
+            {
+                // 只有"四源都明确没有"才记负缓存；网络失败交给冷却期，之后还能重试
+                if (outcome == DownloadOutcome.NotFound)
+                    _knownMissing[cacheKey] = 1;
+                return null;
+            }
 
             await SaveBytesAsync(cachePath, bytes).ConfigureAwait(false);
+            _knownMissing.TryRemove(cacheKey, out _);
             return ToDataUri(bytes);
         }
         finally
@@ -306,9 +325,19 @@ public static class SpriteCacheService
 
     // ── Internals ─────────────────────────────────────────────────────────────
 
+    /// <summary>批量下载等只要字节的调用方：网络失败与"确实没有"都返回 null。</summary>
     private static async Task<byte[]?> DownloadAsync(string slug, bool shiny)
+        => (await DownloadAsyncEx(slug, shiny).ConfigureAwait(false)).Bytes;
+
+    /// <summary>
+    /// 多源逐个尝试：ani → gen5ani → 各自 gh-proxy 镜像，每源最多 2 次。
+    /// 返回结果区分三类：拿到字节 / 四源明确没有 / 网络失败（超时、连接错误）。
+    /// 只有"明确没有"才允许写 slug 级负缓存；网络失败只进 60 秒冷却，之后仍可重试。
+    /// </summary>
+    private static async Task<(byte[]? Bytes, DownloadOutcome Outcome)> DownloadAsyncEx(string slug, bool shiny)
     {
-        // 多源逐个尝试：ani → gen5ani → 各自 gh-proxy 镜像，每源最多 2 次
+        bool sawNetworkError = false;
+
         foreach (var url in SpriteSourceConfig.ForAnim(slug, shiny))
         {
             for (int attempt = 0; attempt < 2; attempt++)
@@ -316,7 +345,7 @@ public static class SpriteCacheService
                 try
                 {
                     var bytes = await Http.GetByteArrayAsync(url).ConfigureAwait(false);
-                    if (bytes.Length > 50) return bytes;
+                    if (bytes.Length > 50) return (bytes, DownloadOutcome.Ok);
                     break; // 内容无效，换下一个源
                 }
                 catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.NotFound)
@@ -325,19 +354,32 @@ public static class SpriteCacheService
                 }
                 catch (HttpRequestException)
                 {
-                    if (attempt == 0) await Task.Delay(400).ConfigureAwait(false);
+                    sawNetworkError = true;
+                    if (attempt == 0) { await Task.Delay(400).ConfigureAwait(false); continue; }
+                    break;
                 }
                 catch (TaskCanceledException)
                 {
-                    if (attempt == 0) await Task.Delay(400).ConfigureAwait(false);
-                    else return null; // 超时两次，先放弃这次请求，别把整个 CDN 判死
+                    // 超时属于网络问题，绝不能当成"这只不存在"
+                    sawNetworkError = true;
+                    if (attempt == 0) { await Task.Delay(400).ConfigureAwait(false); continue; }
+                    break;
                 }
-                catch { }
+                catch
+                {
+                    sawNetworkError = true;
+                    break;
+                }
             }
         }
 
-        _cdnUnavailable = true; // 所有源都失败，本会话内停止重试
-        return null;
+        if (sawNetworkError)
+        {
+            _cdnCooldownUntil = DateTime.UtcNow.AddSeconds(CdnCooldownSeconds);
+            return (null, DownloadOutcome.NetworkError);
+        }
+
+        return (null, DownloadOutcome.NotFound);
     }
 
     private static string CachePath(string slug, bool shiny)
