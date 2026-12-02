@@ -303,8 +303,7 @@ public partial class BankPage : ContentPage
 
         var iconFile = GamePage.GetTrainerIconFile(sav);
         if (iconFile != null)
-            BankGameIcon.Source = ImageSource.FromStream(
-                ct => FileSystem.OpenAppPackageFileAsync($"gameicons/{iconFile}").WaitAsync(ct));
+            BankGameIcon.Source = GameIconCache.GetSource(iconFile);
 
         SyncLandscapeBottomBar();
     }
@@ -317,6 +316,7 @@ public partial class BankPage : ContentPage
         GamepadRouter.BoxScrollRequested -= OnBoxScroll;
 #endif
         ThemeService.ThemeChanged -= OnThemeChanged;
+        _netLoop.Cancel();
         BackCoordinator.Unbind(HandleBackAction);
 #if ANDROID
         CryService.Stop();     // 离开银行页停声：修掉播放器从不释放与切页残留
@@ -355,15 +355,40 @@ public partial class BankPage : ContentPage
     //  Box loading
     // ──────────────────────────────────────────────
 
+    private readonly SpritePreloadLoop _netLoop = new();
+    // 每补好一只就重绘一次，200ms 合并
+    private Action? _throttledRepaint;
+    private Action ThrottledRepaint
+        => _throttledRepaint ??= SpritePreloadLoop.Coalesce(() => BankCanvas.InvalidateSurface());
+
     private async void LoadBox(int box)
     {
         _boxIndex      = box;
         _currentSlots  = _bank.GetBoxData(box);
         BankNameLabel.Text  = LocalizeBankName(box < _bank.Boxes.Count ? _bank.Boxes[box].Name : $"银行 {box + 1}");
 
-        await _sprites.PreloadBoxAsync(_currentSlots.Select(p => p ?? CreateBlankPKM()).ToArray());
+        // 先出本地图（磁盘已有 + 内置），网络补图放后台，切箱不再等下载链
         BankCanvas.InvalidateSurface();
         UpdateHoverLabel();
+        var slots = _currentSlots.Select(p => p ?? CreateBlankPKM()).ToArray();
+        await _sprites.PreloadLocalAsync(slots);
+        if (box != _boxIndex) return;
+        BankCanvas.InvalidateSurface();
+
+        StartNetworkPrefetch(box, slots);
+    }
+
+    /// <summary>后台补 HOME 图；断网进场后中途联网也能补回来（失败按 10/20/40/60 秒重试）。</summary>
+    private void StartNetworkPrefetch(int box, PKM[] slots)
+    {
+        var keys = slots.Select(p => ((ushort)p.Species, p.Form, p.IsShiny)).ToArray();
+        // 用户从首页重新点进来 = 主动重试：清掉上次失败留下的 10 秒退避，立刻再试一次
+        HomeSpriteCacheService.ResetBackoff(keys);
+        _netLoop.Start(
+            fetch:         () => _sprites.PreloadBoxAsync(slots, ThrottledRepaint),
+            stillRelevant: () => box == _boxIndex,
+            stillMissing:  () => HomeSpriteCacheService.HasMissing(keys),
+            onUpdated:     () => BankCanvas.InvalidateSurface());
     }
 
     private static PKM CreateBlankPKM() => new PK9();

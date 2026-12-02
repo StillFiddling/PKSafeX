@@ -39,6 +39,17 @@ public partial class BoxPage : ContentPage
     }
 
     private int _loadSeq;
+    private readonly SpritePreloadLoop _netLoop = new();
+    // 每补好一只就重绘一次，200ms 合并，图"陆续"出现而不是等整箱跑完
+    private Action? _throttledRepaint;
+    private Action ThrottledRepaint
+        => _throttledRepaint ??= SpritePreloadLoop.Coalesce(() => BoxCanvas.InvalidateSurface());
+
+    protected override void OnDisappearing()
+    {
+        _netLoop.Cancel();
+        base.OnDisappearing();
+    }
 
     private async void LoadBox(int box)
     {
@@ -51,11 +62,22 @@ public partial class BoxPage : ContentPage
             ? named.GetBoxName(box)
             : $"Box {box + 1}";
 
-        // 先画一帧（命中缓存就立刻有图），预加载在后台补图，避免被联网阻塞。
+        // 先画一帧（只读磁盘已有 + APK 内置图，绝不等网络），网络补图放后台，
+        // 切箱不再被"主源→代理→CDN、每源重试两次"的下载链卡住。
         BoxCanvas.InvalidateSurface();
-        await _sprites.PreloadBoxAsync(_currentBox);
+        await _sprites.PreloadLocalAsync(_currentBox);
         if (seq != _loadSeq) return;
         BoxCanvas.InvalidateSurface();
+
+        var boxArr = _currentBox;
+        var slots = boxArr.Select(p => ((ushort)p.Species, p.Form, p.IsShiny)).ToArray();
+        // 用户从首页重新点进来 = 主动重试：清掉上次失败留下的 10 秒退避，立刻再试一次
+        HomeSpriteCacheService.ResetBackoff(slots);
+        _netLoop.Start(
+            fetch:       () => _sprites.PreloadBoxAsync(boxArr, ThrottledRepaint),
+            stillRelevant: () => seq == _loadSeq,
+            stillMissing:  () => HomeSpriteCacheService.HasMissing(slots),
+            onUpdated:     () => BoxCanvas.InvalidateSurface());
     }
 
     private void OnPrevBox(object sender, EventArgs e)

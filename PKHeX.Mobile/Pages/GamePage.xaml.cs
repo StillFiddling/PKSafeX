@@ -17,6 +17,11 @@ public partial class GamePage : ContentPage
     private const int Rows    = 5;
 
     private readonly FileSystemSpriteRenderer _sprites = new();
+    private readonly SpritePreloadLoop _netLoop = new();
+    // 每补好一只就重绘一次，200ms 合并
+    private Action? _throttledRepaint;
+    private Action ThrottledRepaint
+        => _throttledRepaint ??= SpritePreloadLoop.Coalesce(() => BoxCanvas.InvalidateSurface());
     private readonly GameStrings _strings = GameLang.Strings;
 
     private SaveFile? _sav;
@@ -392,6 +397,7 @@ public partial class GamePage : ContentPage
         base.OnDisappearing();
         CommitItems();
         ItemRow.Changed -= OnItemChanged;
+        _netLoop.Cancel();
         BackCoordinator.Unbind(HandleBackAction);
         // 隐藏浮层：只归零位移 + 透明，不再靠 TranslationY 挪出屏幕
         if (_isPhone)
@@ -559,6 +565,27 @@ public partial class GamePage : ContentPage
         TopBgCanvas.InvalidateSurface();
         BoxCanvas.InvalidateSurface();
         RadarCanvas.InvalidateSurface();
+        _ = UpdateSpriteShadowAsync();
+    }
+
+    /// <summary>动图投影强度：浅色主题用极淡投影，深色主题保留原有立体感。</summary>
+    private static string SpriteShadowCss()
+        => ThemeService.Current == PkTheme.Light
+            ? "drop-shadow(0 1px 2px rgba(0,0,0,0.12))"
+            : "drop-shadow(0 2px 6px rgba(0,0,0,0.6))";
+
+    /// <summary>WebView 里的 filter 是加载时写死的，切主题后要用 JS 立刻改回来，不必重载 HTML。</summary>
+    private async Task UpdateSpriteShadowAsync()
+    {
+        string js = $"if(window.applyShadow)applyShadow('{SpriteShadowCss()}');";
+        if (_spriteWebViewReady)
+        {
+            try { await SpriteWebView.EvaluateJavaScriptAsync(js); } catch { /* WebView 尚未就绪，忽略 */ }
+        }
+        if (_sheetWebViewReady)
+        {
+            try { await PhoneSheetWebView.EvaluateJavaScriptAsync(js); } catch { /* 同上 */ }
+        }
     }
 
     // ──────────────────────────────────────────────
@@ -585,8 +612,7 @@ public partial class GamePage : ContentPage
         var iconFile = GetTrainerIconFile(sav);
         if (iconFile is null) return;
 
-        var source = ImageSource.FromStream(
-            ct => FileSystem.OpenAppPackageFileAsync($"gameicons/{iconFile}").WaitAsync(ct));
+        var source = GameIconCache.GetSource(iconFile);
         TrainerGameIcon.Source = source;
         PhoneGameIcon.Source   = source;
         LsGameIcon.Source      = source;
@@ -819,20 +845,26 @@ public partial class GamePage : ContentPage
     //  Box navigation
     // ──────────────────────────────────────────────
 
-    /// <summary>后台补图：预加载完成后，仅当仍是同一箱、未被取消时重绘一次。</summary>
+    /// <summary>
+    /// 后台补图：先只读磁盘补一屏（有缓存立刻出图），再走网络；缺图按 10/20/40/60 秒退避重试。
+    /// 进页面也视为"用户主动重试"，清掉上次失败的 10 秒退避。
+    /// </summary>
     private async Task PreloadBoxAndRepaintAsync(PKM[] box, CancellationToken ct, int loadSeq)
     {
-        try
-        {
-            await _sprites.PreloadBoxAsync(box);
-        }
-        catch
-        {
-            return;
-        }
+        var keys = box.Select(p => ((ushort)p.Species, p.Form, p.IsShiny)).ToArray();
+        HomeSpriteCacheService.ResetBackoff(keys);
+
+        // 磁盘优先：离线/刚启动时也能把已缓存的 HOME 图先画出来
+        await _sprites.PreloadLocalAsync(box, ct).ConfigureAwait(true);
         if (ct.IsCancellationRequested || loadSeq != _boxLoadSeq)
             return;
         BoxCanvas.InvalidateSurface();
+
+        _netLoop.Start(
+            fetch:         () => _sprites.PreloadBoxAsync(box, ThrottledRepaint),
+            stillRelevant: () => !ct.IsCancellationRequested && loadSeq == _boxLoadSeq,
+            stillMissing:  () => HomeSpriteCacheService.HasMissing(keys),
+            onUpdated:     () => BoxCanvas.InvalidateSurface());
     }
 
     private void OnPrevBox(object sender, EventArgs e)
@@ -1478,10 +1510,16 @@ public partial class GamePage : ContentPage
             return;
         }
 
+        // 立刻用当前宝可梦的静态图垫底：未缓存的动图要走网络，否则这段等待里
+        // WebView 一直挂着上一只的动图，观感就是"先闪一下上一只"。
+        _sheetStaticSuppressed = false;
+        PhoneSheetWebView.IsVisible = false;
+        PhoneSheetCanvas.IsVisible = true;
+        PhoneSheetCanvas.InvalidateSurface();
+
         var dataUri = await ResolveAnimatedDataUriAsync(pk);
         if (seq != _sheetAnimSeq)
             return;
-
         if (dataUri is null)
         {
             _sheetHasCurrent = false;
@@ -1538,8 +1576,12 @@ public partial class GamePage : ContentPage
         <style>*{margin:0;padding:0}body{background:transparent;display:flex;align-items:flex-end;justify-content:center;width:100vw;height:100vh;overflow:hidden}</style>
         </head><body>
         <img id="s" src="{{src}}" onload="fitSprite(this)"
-             style="max-width:{{pct}}vw;max-height:{{pct}}vh;width:auto;height:auto;object-fit:contain;filter:drop-shadow(0 2px 6px rgba(0,0,0,0.6))">
+             style="max-width:{{pct}}vw;max-height:{{pct}}vh;width:auto;height:auto;object-fit:contain;filter:{{SpriteShadowCss()}}">
         <script>
+        function applyShadow(shadow){
+            var s = document.getElementById('s');
+            if(s) s.style.filter = shadow;
+        }
         function fitSprite(img){
             if(!img.naturalWidth||!img.naturalHeight) return;
             var pct = {{pct}} / 100;

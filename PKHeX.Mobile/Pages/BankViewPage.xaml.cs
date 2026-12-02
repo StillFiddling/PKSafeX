@@ -113,6 +113,7 @@ public partial class BankViewPage : ContentPage
         GamepadRouter.BoxScrollRequested -= OnBoxScroll;
 #endif
         ThemeService.ThemeChanged -= OnThemeChanged;
+        _netLoop.Cancel();
         _radarAnimCts?.Cancel();
     }
 
@@ -144,9 +145,32 @@ public partial class BankViewPage : ContentPage
         _secondary.ShowBankGrid(_currentSlots, _cursorSlot, boxName, box, boxCount);
         UpdateDetail();
 
-        // Preload sprites in background then refresh
-        await _sprites.PreloadBoxAsync(_currentSlots.Select(p => p ?? (PKM)new PK9()).ToArray());
+        // Preload sprites：先吃本地缓存立刻刷新，联网补图丢到后台，切箱不阻塞
+        var slots = _currentSlots.Select(p => p ?? (PKM)new PK9()).ToArray();
+        await _sprites.PreloadLocalAsync(slots);
+        if (box != _boxIndex) return;
         _secondary.InvalidateBankCanvas();
+
+        StartNetworkPrefetch(box, slots);
+    }
+
+    private readonly SpritePreloadLoop _netLoop = new();
+    // 每补好一只就重绘一次，200ms 合并
+    private Action? _throttledRepaint;
+    private Action ThrottledRepaint
+        => _throttledRepaint ??= SpritePreloadLoop.Coalesce(() => _secondary.InvalidateBankCanvas());
+
+    /// <summary>后台补 HOME 图；断网进场后中途联网也能补回来（失败按 3/6/12/24 秒重试）。</summary>
+    private void StartNetworkPrefetch(int box, PKM[] slots)
+    {
+        var keys = slots.Select(p => ((ushort)p.Species, p.Form, p.IsShiny)).ToArray();
+        // 用户从首页重新点进来 = 主动重试：清掉上次失败留下的 10 秒退避，立刻再试一次
+        HomeSpriteCacheService.ResetBackoff(keys);
+        _netLoop.Start(
+            fetch:         () => _sprites.PreloadBoxAsync(slots, ThrottledRepaint),
+            stillRelevant: () => box == _boxIndex,
+            stillMissing:  () => HomeSpriteCacheService.HasMissing(keys),
+            onUpdated:     () => _secondary.InvalidateBankCanvas());
     }
 
     // ──────────────────────────────────────────────
