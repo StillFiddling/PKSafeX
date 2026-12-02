@@ -1,0 +1,68 @@
+name: 功能建议
+description: 想要新增或调整什么？先说清场景和现状，比只写一句「希望支持 XX」有用得多。
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提建议前请先确认两件事：
+        1. 上面「问题反馈」那条里说的问题不是 bug——是 bug 请走「问题反馈」表单；
+        2. README 的「与原版的差异」和「已知情况」里没有已经写过「不做」或「排后续」。
+
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景
+      description: 你在什么情况下需要这个功能？越具体越好（存档类型、页面、操作习惯）
+      placeholder: |
+        我主要玩朱紫，用 Eden 模拟器，习惯手柄操作。
+        每次整理箱子要在 6 个箱子之间来回倒腾，现在切箱只能一箱一箱点下一页……
+    validations:
+      required: true
+
+  - type: textarea
+    id: current
+    attributes:
+      label: 现在的做法 / 当前的痛点
+      description: 目前你是怎么绕过这个问题的，卡在哪一步
+      placeholder: 现在只能……，一次要按十几下，容易按错
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的做法
+      description: 你希望它长什么样、放在哪个页面、用哪个键触发。有参考软件也可以写
+    validations:
+      required: true
+
+  - type: dropdown
+    id: device
+    attributes:
+      label: 主要在什么设备上用
+      options:
+        - 手机竖屏
+        - 手机横屏
+        - 平板
+        - 双屏掌机（AYN Thor 等）
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 当前版本
+      description: 设置页最下方能看到
+      placeholder: 例如 1.2.0 / vc79
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充说明
+      description: 可选。例如这个功能是否影响存档写入、是否愿意接受「只读浏览」的折中版本
+    validations:
+      required: false
