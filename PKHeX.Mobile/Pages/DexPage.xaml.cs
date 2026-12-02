@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.Maui.Controls.Shapes;
+using Microsoft.Maui.Networking;
 using PKHeX.Core;
 using PKHeX.Mobile.Services;
 using SkiaSharp;
@@ -9,9 +10,10 @@ namespace PKHeX.Mobile.Pages;
 
 public partial class DexPage : ContentPage
 {
-    private const int Columns      = 6;
+    /// <summary>图鉴列数：竖屏 4 列、横屏 6 列，在 OnDexPaint 里按视口方向切换。</summary>
+    private int _columns = 4;
     private const int TotalSpecies = DexService.MaxSpecies;
-    private static int TotalRows   => (TotalSpecies + Columns - 1) / Columns; // 129
+    private int TotalRows => (TotalSpecies + _columns - 1) / _columns; // 竖屏 257 / 横屏 171
 
     private readonly ISecondaryDisplay        _secondary;
     private readonly SessionState             _session;
@@ -74,6 +76,17 @@ public partial class DexPage : ContentPage
     private float _scrollOffsetPx;
     private int   _cursorSlot; // 0-based; species = _cursorSlot + 1
 
+    // 转屏锚定：列数一变，同一个像素偏移对应的行号就完全不同（4 列 257 行 / 7 列 147 行），
+    // 而 4 和 7 不是倍数，"左上角同一只"根本做不到（每次必差 0~6 只，来回转还会越转越前）。
+    // 所以锚的是"视口顶边对应的物种坐标"（带小数），它是绘制变换 y=pad+row×行高−offset 的精确逆：
+    // 同列数下往返恒等，换列数也不会整行整行地丢。
+    private float _anchorSpeciesF = -1f;  // 顶边物种坐标（1-based，可带小数）；-1 = 没挂锚
+    private bool  _anchorAtTop;           // 转屏前正贴顶：转完钉回 0，别让 pad 换算把首行切掉一角
+    private bool  _pendingAnchor;         // 还有一次锚定没落下去
+    private bool  _awaitLayout;           // 右栏布局已排队、还没应用：这期间量到的尺寸都不可信
+    private int   _stableFrames;          // 画布尺寸连续几帧没变（右栏出现会量到两次不同宽高）
+    private int   _lastPaintW, _lastPaintH;
+
     // Cached layout (set on first paint)
     private float _slotSize;
     private float _rowHeight;
@@ -111,12 +124,48 @@ public partial class DexPage : ContentPage
     // Pan state
     private float _panStartOffset;
 
+    // Fling（抬手后的惯性滚动）：PanGestureRecognizer 只给位移、不给速度，自己在 Running 里采样估速度
+    private const float FlingTau         = 0.35f;  // 速度衰减时间常数（秒），对齐系统列表的恒定阻力感
+    private const float FlingMinStart    = 800f;   // 抬手速度低于此值不启动（px/s）
+    private const float FlingMaxVelocity = 12000f; // 采样抖动限幅（px/s）
+    private const float FlingStopSpeed   = 120f;   // 衰减到此值收尾（px/s）
+    private const int   FlingWarmMaxRows = 20;     // 预判预热上限（HOME 内存 LRU 已放宽到 200 条）
+
+    private readonly List<(long Ticks, float Offset)> _panSamples = [];
+    private IDispatcherTimer?        _flingTimer;
+    private float                    _flingVelocity;
+    private long                     _flingLastTicks;
+    private CancellationTokenSource? _flingWarmCts;
+
+    // 停手后补一次回收：LRU 淘汰只摘引用不 Dispose（见 HomeSpriteCacheService.MemPut 注释），
+    // 被淘汰的 256KB 位图要等 finalize 才还给 native 堆。实机连甩 40 秒后 native 堆 +250MB
+    // 且停手后不再分配、GC 不跑，会一直挂着；所以在"滚动彻底停下"之后补一次全量回收。
+    private CancellationTokenSource? _gcCts;
+    private const int GcIdleDelayMs = 1200;
+
+    // 图鉴专用精灵缓存（B′）：有容量上限的 LRU，淘汰即 Dispose，全部在主线程释放。
+    // 为什么不用全局 LRU：HomeSpriteCacheService.MemPut 淘汰只摘引用不 Dispose（怕别的页面
+    // 跨线程读到已释放位图），滑行时每秒淘汰几十张，被淘汰的 256KB 位图要等 finalize 才还
+    // native 内存（实测连甩 40 秒堆出 300MB+，停手后不分配、GC 不跑就一直挂着）。
+    // 这个缓存只属于图鉴：只有图鉴绘制线程读，淘汰/清空都在主线程 Dispose，所以安全；
+    // 而且解码成果跨甩复用——不会像"每次滑行开一个池"那样刚囤满就整批扔掉、下一甩还得重解。
+    private readonly Dictionary<(ushort Species, byte Form, bool Shiny),
+                                LinkedListNode<((ushort Species, byte Form, bool Shiny) Key, SKBitmap Bmp)>>
+        _dexCacheIndex = [];
+    private readonly LinkedList<((ushort Species, byte Form, bool Shiny) Key, SKBitmap Bmp)> _dexCacheOrder = [];
+    private readonly List<SKBitmap> _dexCacheTrash = [];   // 已淘汰待释放：锁内只入队，主线程统一 Dispose
+    private readonly object _dexCacheLock = new();
+    private const int DexCacheCap = 200;                   // 200×256KB≈50MB，约覆盖 40 行（竖屏 4 列）
+
     public DexPage(ISecondaryDisplay secondary, DexService dex, SessionState session)
     {
         _secondary = secondary;
         _dex       = dex;
         _session   = session;
         InitializeComponent();
+
+        // 右栏出现/收起会让画布尺寸在转屏后再次变化，此时上一帧算的锚点已对应错误几何
+        DexCanvas.SizeChanged += OnCanvasSizeChanged;
 
         _backHandler = () =>
         {
@@ -161,7 +210,13 @@ public partial class DexPage : ContentPage
 
         DiagLog.Add($"[DEX] appear done {Ms(t0):F0}ms");
 
-        _ = PreloadSpritesAsync();
+        // 只预热当前可见窗口（视图还没测量时会由首帧绘制再触发一次）。
+        // 进页面强制重算一次：从箱子/银行回来时共享内存缓存可能已被换走。
+        _preloadLastRow = int.MinValue;
+        RequestWindowPreload(allowNetwork: true);
+
+        // 后台把 1025 只慢慢补全（并发 2、不占内存缓存），滚到没看过的号也能有图
+        StartBackfill();
     }
 
     private static double Ms(long startTicks)
@@ -171,7 +226,10 @@ public partial class DexPage : ContentPage
     {
         base.OnDisappearing();
         DiagLog.Add("[DEX] disappear");
+        StopFling(requestPreload: false);
+        ClearDexCache();      // 离开页面：图鉴专用缓存整批释放（主线程）
         try { _dexCts?.Cancel(); } catch { }
+        try { _backfillCts?.Cancel(); } catch { }
         BackCoordinator.Unbind(_backHandler);
 #if ANDROID
         GamepadRouter.KeyReceived -= OnGamepadKey;
@@ -183,66 +241,254 @@ public partial class DexPage : ContentPage
     private void OnThemeChanged()
         => MainThread.BeginInvokeOnMainThread(() => DexCanvas.InvalidateSurface());
 
-    // ── Sprite preload (background, progressive) ───────────────────────────────
+    // ── Sprite preload (window-driven) ──────────────────────────────────────────
 
     private CancellationTokenSource? _dexCts;
+    private int _preloadFirstRow = int.MinValue;
+    private int _preloadLastRow  = int.MinValue;
+
+    /// <summary>当前是否横屏布局（顶/底栏折叠进右栏）。null = 还没测过。</summary>
+    private bool? _landscape;
+
+    private CancellationTokenSource? _backfillCts;
+
+    /// <summary>横屏：隐藏顶栏/底栏、显示右栏，画布吃满整屏高度；竖屏反之。</summary>
+    private void ApplyOrientationLayout(bool landscape)
+    {
+        StopFling(requestPreload: false); // 转屏时速度/行号语义都变了，惯性作废
+        HeaderBar.IsVisible = !landscape;
+        FooterBar.IsVisible = !landscape;
+        SideRail.IsVisible  = landscape;
+
+        // 横屏画布跨全部三行、只占第一列；竖屏回到中间一行、跨两列
+        Grid.SetRow(DexCanvas, landscape ? 0 : 1);
+        Grid.SetRowSpan(DexCanvas, landscape ? 3 : 1);
+        Grid.SetColumn(DexCanvas, 0);
+        Grid.SetColumnSpan(DexCanvas, landscape ? 1 : 2);
+
+        // 视口尺寸跟着变，预热窗口与滚动位置必须重算
+        _preloadFirstRow = _preloadLastRow = int.MinValue;
+
+        // 布局刚改过：此前量到的尺寸全部作废，等新尺寸稳下来再落锚（否则会按错误的行高锚一次）
+        _awaitLayout = false;
+        if (_anchorSpeciesF >= 0f)
+        {
+            _pendingAnchor = true;
+            _stableFrames  = 0;
+            _lastPaintW    = 0;
+            _lastPaintH    = 0;
+        }
+    }
+
+    /// <summary>当前可见行区间（与绘制用的同一套公式）。</summary>
+    private (int First, int Last) VisibleRows()
+    {
+        if (_viewHeightPx <= 0 || _rowHeight <= 0 || _viewWidthPx <= 0)
+            return (0, -1);
+
+        float pad = _viewWidthPx * 0.025f;
+        int first = Math.Max(0, (int)((_scrollOffsetPx - pad) / _rowHeight));
+        int last  = Math.Min(TotalRows - 1, (int)((_scrollOffsetPx + _viewHeightPx) / _rowHeight) + 1);
+        return (first, last);
+    }
 
     /// <summary>
-    /// 两段式预加载：先只读本地（磁盘 HOME + 内置图）立刻能画出来，
-    /// 再在后台慢慢补网络图；离开页面立即取消，不再出现"进图鉴卡住/打不开"。
+    /// 只预热"可见行 ± 1 行"，滚动/光标变化后重新算窗口。
+    /// 不再全量预加载 1025 只——那会把共享内存缓存（120 条）冲干净，画出来全是问号。
     /// </summary>
-    private async Task PreloadSpritesAsync()
+    private void RequestWindowPreload(bool allowNetwork)
     {
+        var (first, last) = VisibleRows();
+        if (last < first)
+            return; // 视图还没测量出来，等首帧绘制后再触发
+
+        int f = Math.Max(0, first - 1);
+        int l = Math.Min(TotalRows - 1, last + 1);
+        if (f == _preloadFirstRow && l == _preloadLastRow)
+            return;
+
+        _preloadFirstRow = f;
+        _preloadLastRow  = l;
+
         _dexCts?.Cancel();
         var cts = new CancellationTokenSource();
         _dexCts = cts;
-        var ct = cts.Token;
+        _ = PreloadWindowAsync(f, l, allowNetwork, cts.Token);
+    }
+
+    private async Task PreloadWindowAsync(int firstRow, int lastRow, bool allowNetwork, CancellationToken ct)
+    {
+        int firstSpecies = firstRow * _columns + 1;
+        int lastSpecies  = Math.Min(TotalSpecies, (lastRow + 1) * _columns);
+        if (firstSpecies > lastSpecies)
+            return;
+
+        var batch = _speciesPks[(firstSpecies - 1)..lastSpecies].Cast<PKM>().ToArray();
 
         try
         {
-            // 第一段：离线，纯本地。解码 PNG 是同步 CPU 活，必须丢后台，
-            // 否则 1000+ 张图会在主线程上分块跑好几秒（进图鉴后点不动就是这么来的）。
-            for (int start = 0; start < TotalSpecies; start += 30)
-            {
-                if (ct.IsCancellationRequested) return;
-                int count = Math.Min(30, TotalSpecies - start);
-                var batch = _speciesPks[start..(start + count)].Cast<PKM>().ToArray();
-                await Task.Run(async () => await _renderer.PreloadLocalAsync(batch, ct), ct);
-                if (ct.IsCancellationRequested) return;
-                if (start % 150 == 0) DexCanvas.InvalidateSurface();
-            }
-            DexCanvas.InvalidateSurface();
+            // 本地优先：磁盘 HOME + 内置图，解码是 CPU 活，丢后台
+            await Task.Run(async () => await _renderer.PreloadLocalAsync(batch, ct), ct);
+            if (ct.IsCancellationRequested) return;
+            MainThread.BeginInvokeOnMainThread(() => DexCanvas.InvalidateSurface());
 
-            // 第二段：后台补网（失败无所谓，本地图已经显示了）
-            for (int start = 0; start < TotalSpecies; start += 30)
+            // 联网补图只补这个窗口，不再一次拉 1025 张
+            if (!allowNetwork) return;
+            try { await Task.Run(async () => await _renderer.PreloadBoxAsync(batch), ct); } catch { }
+            if (ct.IsCancellationRequested) return;
+            MainThread.BeginInvokeOnMainThread(() => DexCanvas.InvalidateSurface());
+        }
+        catch (OperationCanceledException) { /* 切窗口 / 离开页面，正常结束 */ }
+        catch { /* 预热失败不影响浏览，绘制时还有磁盘/内置兜底 */ }
+    }
+
+    // ── 后台全量补图（低并发，不抢可见窗口的图） ────────────────────────────────
+
+    /// <summary>
+    /// 取网络状态；权限异常时按"有网"处理，让补图自己去失败重试，别整段停掉。
+    /// </summary>
+    private static bool HasInternet()
+    {
+        try { return Connectivity.Current.NetworkAccess == NetworkAccess.Internet; }
+        catch { return true; }
+    }
+
+    private void StartBackfill()    {
+        try { _backfillCts?.Cancel(); } catch { }
+        var cts = new CancellationTokenSource();
+        _backfillCts = cts;
+        _ = BackfillLoopAsync(cts.Token);
+    }
+
+    /// <summary>
+    /// 从 1 号开始，每 40 只一批、并发 2 地补网络图；只写磁盘不写内存缓存，
+    /// 所以不会把当前可见窗口的图从 LRU 里挤掉。离开页面即取消。
+    /// </summary>
+    private async Task BackfillLoopAsync(CancellationToken ct)
+    {
+        const int Batch = 40;
+        int sinceRepaint = 0;
+        int offlineWaits = 0;
+        try
+        {
+            for (int start = 0; start < TotalSpecies; start += Batch)
             {
                 if (ct.IsCancellationRequested) return;
-                int count = Math.Min(30, TotalSpecies - start);
-                var batch = _speciesPks[start..(start + count)].Cast<PKM>().ToArray();
-                try { await Task.Run(async () => await _renderer.PreloadBoxAsync(batch), ct); } catch { }
-                if (ct.IsCancellationRequested) return;
-                if (start % 150 == 0) DexCanvas.InvalidateSurface();
-                await Task.Delay(120, ct);
+
+                // 断网就别空转：最多等 6 轮（约 30 秒）就收工，重进页面会重新开始
+                if (!HasInternet())
+                {
+                    if (++offlineWaits > 6) return;
+                    await Task.Delay(5000, ct).ConfigureAwait(false);
+                    start -= Batch; // 这一批没做，回到同一批重试
+                    continue;
+                }
+                offlineWaits = 0;
+
+                int count = Math.Min(Batch, TotalSpecies - start);
+                var slots = _speciesPks[start..(start + count)]
+                    .Where(p => p.Species != 0)
+                    .Select(p => ((ushort)p.Species, p.Form, p.IsShiny))
+                    .ToArray();
+                if (slots.Length > 0)
+                {
+                    try { await _renderer.PreloadNetworkOnlyAsync(slots, 2, ct).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { return; }
+                    catch { /* 单批失败不影响后面 */ }
+                }
+
+                if (++sinceRepaint >= 4)
+                {
+                    sinceRepaint = 0;
+                    MainThread.BeginInvokeOnMainThread(() => DexCanvas.InvalidateSurface());
+                }
+
+                await Task.Delay(120, ct).ConfigureAwait(false);
             }
-            DexCanvas.InvalidateSurface();
+
+            MainThread.BeginInvokeOnMainThread(() => DexCanvas.InvalidateSurface());
         }
-        catch (OperationCanceledException) { /* 离开页面，正常结束 */ }
-        catch { /* 预加载失败不影响浏览 */ }
+        catch (OperationCanceledException) { /* 离开页面 */ }
+        catch { /* 补图失败不影响浏览 */ }
     }
 
     // ── Canvas painting ────────────────────────────────────────────────────────
-
     private void OnDexPaint(object sender, SKPaintSurfaceEventArgs e)
     {
+        FlushDexTrash(); // 上一帧淘汰下来的图在主线程释放，和绘制不并发
+
+        // 列数响应式：横屏 7 列、竖屏 4 列。列数一变，行号语义就变了，
+        // 必须让预热窗口失效，并按物种号把左上角那一格重新贴顶，否则会跑偏。
+        bool landscape = e.Info.Width > e.Info.Height;
+        int wantColumns = landscape ? 7 : 4;
+        bool columnsChanged = wantColumns != _columns;
+        if (columnsChanged)
+        {
+            // 顺序要紧：此刻 _viewWidthPx/_viewHeightPx 还是旧值，
+            // CaptureRotateAnchor 才能从旧几何里取到"左上角那一格"的物种号
+            CaptureRotateAnchor();
+            StopFling(requestPreload: false); // 列数变了，预热的行区间和光标行号全部失效
+            _columns = wantColumns;
+            _preloadFirstRow = _preloadLastRow = int.MinValue;
+            _pendingAnchor = true;
+            _stableFrames  = 0;
+        }
+
         _viewWidthPx  = e.Info.Width;
         _viewHeightPx = e.Info.Height;
+
+        // 布局切换（顶/底栏 ↔ 右栏）要等这一帧画完再改，避免在绘制里触发重排
+        if (_landscape != landscape)
+        {
+            _landscape = landscape;
+            _awaitLayout = true;
+            Dispatcher.Dispatch(() => ApplyOrientationLayout(landscape));
+        }
+
+        // 尺寸是否又变了：右栏出现前后会量到两次不同的宽高，尺寸没稳之前的锚都会算错
+        if (_awaitLayout)
+        {
+            _lastPaintW   = e.Info.Width;   // 这帧的几何还会被布局推翻，不算数
+            _lastPaintH   = e.Info.Height;
+            _stableFrames = 0;
+        }
+        else if (e.Info.Width != _lastPaintW || e.Info.Height != _lastPaintH)
+        {
+            _lastPaintW = e.Info.Width;
+            _lastPaintH = e.Info.Height;
+            _stableFrames = 0;
+        }
+        else if (_stableFrames < 2)
+        {
+            _stableFrames++;
+        }
 
         // Proportional layout — scales cleanly to any density/screen size
         float pad  = _viewWidthPx * 0.025f;
         float gap  = _viewWidthPx * 0.012f;
-        _slotSize  = (_viewWidthPx - 2 * pad - (Columns - 1) * gap) / Columns;
+        _slotSize  = (_viewWidthPx - 2 * pad - (_columns - 1) * gap) / _columns;
         _rowHeight = _slotSize + gap;
         _canvasTotalHeight = TotalRows * _rowHeight + 2 * pad;
+
+        // 总高度变了（转屏），先把滚动位置夹回合法区间
+        SetScrollOffset(_scrollOffsetPx);
+
+        // 尺寸稳定后再锚，只锚一次：连锚多帧会让画面连跳几下
+        if (_pendingAnchor)
+        {
+            if (_stableFrames >= 1)
+            {
+                AnchorSpeciesToTop(_anchorSpeciesF);
+                _anchorSpeciesF = -1f;
+                _pendingAnchor = false;
+                SchedulePostRotateNetPreload();
+            }
+            else
+            {
+                // 这一帧的几何还会被下一次布局推翻，锚了也白锚；补一帧，保证还有机会落锚
+                Dispatcher.Dispatch(() => DexCanvas.InvalidateSurface());
+            }
+        }
 
         var canvas = e.Surface.Canvas;
         canvas.Clear(ThemeService.PageBg);
@@ -254,11 +500,15 @@ public partial class DexPage : ContentPage
         int firstRow = Math.Max(0, (int)((_scrollOffsetPx - pad) / _rowHeight));
         int lastRow  = Math.Min(TotalRows - 1, (int)((_scrollOffsetPx + _viewHeightPx) / _rowHeight) + 1);
 
+        // 视图尺寸刚测量出来（或上次预热窗口还没建立）：按当前窗口触发一次预热
+        if (_preloadLastRow == int.MinValue)
+            RequestWindowPreload(allowNetwork: true);
+
         for (int row = firstRow; row <= lastRow; row++)
         {
-            for (int col = 0; col < Columns; col++)
+            for (int col = 0; col < _columns; col++)
             {
-                int slot = row * Columns + col;
+                int slot = row * _columns + col;
                 if (slot >= TotalSpecies) break;
 
                 float x = pad + col * (_slotSize + gap);
@@ -331,8 +581,10 @@ public partial class DexPage : ContentPage
         float numStripH  = _slotSize * 0.20f;
         float spriteAreaH = rect.Height - numStripH;
 
-        // Sprite / silhouette
-        var sprite = _renderer.GetSprite(_speciesPks[species - 1]);
+        // Sprite / silhouette（先查图鉴专用缓存：滑行时命中率最高，且不往全局 LRU 里塞）
+        var slotPk = _speciesPks[species - 1];
+        var sprite = GetOrAddDexCache((ushort)slotPk.Species, slotPk.Form, slotPk.IsShiny)
+                     ?? _renderer.GetSprite(slotPk);
         if (sprite.Width > 0 && sprite.Height > 0 && !_renderer.IsBlank(sprite))
         {
             float inner  = spriteAreaH * 0.82f;
@@ -451,13 +703,285 @@ public partial class DexPage : ContentPage
         switch (e.StatusType)
         {
             case GestureStatus.Started:
+                StopFling(requestPreload: false);
+                // 用户上手了就别再按锚点重排，否则会和拖动打架
+                _pendingAnchor = false;
+                _anchorSpeciesF = -1f;
                 _panStartOffset = _scrollOffsetPx;
+                _panSamples.Clear();
+                _panSamples.Add((Environment.TickCount64, _scrollOffsetPx));
                 break;
             case GestureStatus.Running:
                 float density = (float)DeviceDisplay.MainDisplayInfo.Density;
                 SetScrollOffset(_panStartOffset - (float)e.TotalY * density);
+                RecordPanSample();
                 DexCanvas.InvalidateSurface();
                 break;
+            case GestureStatus.Completed:
+            case GestureStatus.Canceled:
+                // 抬手：按最近 120ms 的位移估速度，够快就接着滑一小段，否则直接补图
+                StartFling(EstimateReleaseVelocity());
+                break;
+        }
+    }
+
+    /// <summary>记录一次滚动位置样本；只留最近 120ms，至少留 2 个，最多 24 个。</summary>
+    private void RecordPanSample()
+    {
+        long now = Environment.TickCount64;
+        _panSamples.Add((now, _scrollOffsetPx));
+        while (_panSamples.Count > 2 && now - _panSamples[1].Ticks > 120)
+            _panSamples.RemoveAt(0);
+        if (_panSamples.Count > 24)
+            _panSamples.RemoveRange(0, _panSamples.Count - 24);
+    }
+
+    /// <summary>抬手速度（px/s，正 = 向下滚）。样本太旧（手指停住后才抬手）直接返回 0。</summary>
+    private float EstimateReleaseVelocity()
+    {
+        if (_panSamples.Count < 2) return 0f;
+        if (Environment.TickCount64 - _panSamples[^1].Ticks > 150) return 0f;
+
+        var  first = _panSamples[0];
+        var  last  = _panSamples[^1];
+        long dtMs  = last.Ticks - first.Ticks;
+        if (dtMs < 8) return 0f; // 样本跨度太短，除出来的速度不可信
+
+        float v = (last.Offset - first.Offset) * 1000f / dtMs;
+        return Math.Clamp(v, -FlingMaxVelocity, FlingMaxVelocity);
+    }
+
+    private void StartFling(float velocity)
+    {
+        // 新一轮滚动开始：之前排队的回收作废，别在滑动过程中插 GC
+        try { _gcCts?.Cancel(); } catch { }
+        _gcCts = null;
+
+        if (MathF.Abs(velocity) < FlingMinStart || _rowHeight <= 0)
+        {
+            // 慢拖/轻抬不起甩，同样算"停手"：补一次回收
+            ScheduleGcAfterIdle();
+            RequestWindowPreload(allowNetwork: true);
+            return;
+        }
+
+        // 先按预判落点做本地预热：绘制线程只读内存/已有缩略，不预热就会边滑边解码掉帧
+        WarmFlingRange(velocity);
+
+        _flingVelocity  = velocity;
+        _flingLastTicks = Environment.TickCount64;
+
+        if (_flingTimer is null)
+        {
+            _flingTimer = Dispatcher.CreateTimer();
+            _flingTimer.Interval    = TimeSpan.FromMilliseconds(16);
+            _flingTimer.IsRepeating = true;
+            _flingTimer.Tick       += OnFlingTick;
+        }
+        _flingTimer.Start();
+    }
+
+    private void OnFlingTick(object? sender, EventArgs e)
+    {
+        if (_flingVelocity == 0f) { StopFling(requestPreload: true); return; }
+
+        long  now    = Environment.TickCount64;
+        float realDt = (now - _flingLastTicks) / 1000f;
+        _flingLastTicks = now;
+        if (realDt <= 0f) return;
+
+        // 衰减按"真实经过时间"算（掉帧/切后台回来，速度该掉多少掉多少）；
+        // 位移步长单独钳到 33ms 以内，避免一帧跳出几百像素的瞬移感
+        _flingVelocity *= MathF.Exp(-realDt / FlingTau);
+        float step = MathF.Min(realDt, 0.033f);
+
+        float before = _scrollOffsetPx;
+        SetScrollOffset(before + _flingVelocity * step);
+        DexCanvas.InvalidateSurface();
+
+        bool hitEdge = MathF.Abs(_scrollOffsetPx - before) < 0.01f; // 被 clamp 贴边：直接停，不回弹
+        if (MathF.Abs(_flingVelocity) < FlingStopSpeed || hitEdge)
+            StopFling(requestPreload: true);
+    }
+
+    private void StopFling(bool requestPreload)
+    {
+        bool wasFlinging = _flingVelocity != 0f;
+        _flingVelocity = 0f;
+        _flingTimer?.Stop();
+
+        // 预热任务用独立 CTS：只取消、不 Dispose，避免后台循环里访问到已释放对象
+        try { _flingWarmCts?.Cancel(); } catch { }
+        _flingWarmCts = null;
+
+        if (wasFlinging && requestPreload)
+            RequestWindowPreload(allowNetwork: true);
+
+        if (wasFlinging)
+        {
+            // 缓存不再按每次滑行清空（清了就得重解一遍），只补一次回收；
+            // 缓存的释放交给容量淘汰和离开页面。
+            ScheduleGcAfterIdle();
+        }
+    }
+
+    /// <summary>
+    /// 停止滚动 GcIdleDelayMs 之后，在后台补一次全量回收 + 等待 finalizer。
+    /// 理由：HomeSpriteCacheService.MemPut 淘汰时只摘引用不 Dispose（怕绘制线程读到已释放位图），
+    /// 被淘汰的位图占的 native 内存要等 finalize 才还；甩动期间分配压力大、GC 会自己跑，
+    /// 但一停手就不再分配，那几百 MB 垃圾会一直挂着。延迟是为了避开"停下来立刻又甩"。
+    /// 期间如果重新开始滚动/又停一次，旧的会 Cancel，最多只有一个在排队。
+    /// </summary>
+    private void ScheduleGcAfterIdle()
+    {
+        try { _gcCts?.Cancel(); } catch { }
+        var cts = new CancellationTokenSource();
+        _gcCts = cts;
+
+        _ = Task.Run(async () =>
+        {
+            try { await Task.Delay(GcIdleDelayMs, cts.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
+
+            if (cts.IsCancellationRequested || _flingVelocity != 0f) return;
+
+            long t0 = Environment.TickCount64;
+            try
+            {
+                GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: false);
+                GC.WaitForPendingFinalizers(); // SKBitmap 的 finalizer 才真正把 native 内存还回去
+                GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: false);
+            }
+            catch { }
+            DiagLog.Add($"[DEX] idle gc {Environment.TickCount64 - t0}ms");
+        });
+    }
+
+    /// <summary>
+    /// 惯性总位移 = v0·τ（指数衰减积分）。按落点把要滑到的行提前解码进图鉴专用缓存，
+    /// 走的是 TryDecodeForPool（读盘 + 直接按 256 缩放解码，不联网、不写全局 LRU），范围封顶 20 行。
+    /// </summary>
+    private void WarmFlingRange(float velocity)
+    {
+        var (first, last) = VisibleRows();
+        if (last < first || _rowHeight <= 0) return;
+
+        int rows = (int)MathF.Ceiling(MathF.Abs(velocity) * FlingTau / _rowHeight) + 1;
+        rows = Math.Clamp(rows, 1, FlingWarmMaxRows);
+
+        int f = velocity > 0 ? first : first - rows;
+        int l = velocity > 0 ? last + rows : last;
+        f = Math.Max(0, f);
+        l = Math.Min(TotalRows - 1, l);
+        if (l < f) return;
+
+        int firstSpecies = f * _columns + 1;
+        int lastSpecies  = Math.Min(TotalSpecies, (l + 1) * _columns);
+        if (firstSpecies > lastSpecies) return;
+
+        var slots = _speciesPks[(firstSpecies - 1)..lastSpecies]
+            .Select(p => ((ushort)p.Species, p.Form, p.IsShiny))
+            .ToArray();
+
+        try { _flingWarmCts?.Cancel(); } catch { }
+        var cts = new CancellationTokenSource();
+        _flingWarmCts = cts;
+
+        _ = Task.Run(() =>
+        {
+            foreach (var s in slots)
+            {
+                if (cts.IsCancellationRequested) return;
+                FillDexCache(s.Item1, s.Item2, s.Item3);
+            }
+            MainThread.BeginInvokeOnMainThread(() => DexCanvas.InvalidateSurface());
+        });
+    }
+
+    // ── 图鉴专用精灵缓存（B′） ─────────────────────────────────────────────────
+
+    /// <summary>
+    /// 取一张：命中则提到最近使用并返回；未命中就解码一张放进缓存，超容量淘汰最旧的。
+    /// 解不出（LRU 已有 / 盘上没图）返回 null，调用方回落 GetSprite。
+    /// </summary>
+    private SKBitmap? GetOrAddDexCache(ushort species, byte form, bool shiny)
+    {
+        var key = (species, form, shiny);
+
+        lock (_dexCacheLock)
+        {
+            if (_dexCacheIndex.TryGetValue(key, out var hit))
+            {
+                _dexCacheOrder.Remove(hit);
+                _dexCacheOrder.AddLast(hit);
+                return hit.Value.Bmp;
+            }
+        }
+
+        var bmp = HomeSpriteCacheService.TryDecodeForPool(species, form, shiny);
+        if (bmp is null) return null;
+
+        lock (_dexCacheLock)
+        {
+            if (_dexCacheIndex.TryGetValue(key, out var raced))
+            {
+                // 后台预热抢先塞了同一张：用它的，本份还没发布出去，直接释放安全
+                _dexCacheOrder.Remove(raced);
+                _dexCacheOrder.AddLast(raced);
+                bmp.Dispose();
+                return raced.Value.Bmp;
+            }
+
+            var node = _dexCacheOrder.AddLast((key, bmp));
+            _dexCacheIndex[key] = node;
+
+            while (_dexCacheOrder.Count > DexCacheCap)
+            {
+                var victim = _dexCacheOrder.First!;
+                _dexCacheOrder.RemoveFirst();
+                _dexCacheIndex.Remove(victim.Value.Key);
+                _dexCacheTrash.Add(victim.Value.Bmp);   // 不在锁里 Dispose，交给主线程
+            }
+        }
+        return bmp;
+    }
+
+    /// <summary>预热用：缓存里没有就补一张（图留在缓存里，不返回给调用方）。</summary>
+    private void FillDexCache(ushort species, byte form, bool shiny)
+        => GetOrAddDexCache(species, form, shiny);
+
+    /// <summary>把已淘汰的图清掉。只在主线程调用（绘制/生命周期），和绘制天然不并发。</summary>
+    private void FlushDexTrash()
+    {
+        List<SKBitmap>? pending = null;
+        lock (_dexCacheLock)
+        {
+            if (_dexCacheTrash.Count == 0) return;
+            pending = new List<SKBitmap>(_dexCacheTrash);
+            _dexCacheTrash.Clear();
+        }
+        foreach (var b in pending)
+        {
+            try { b.Dispose(); } catch { }
+        }
+    }
+
+    /// <summary>离开页面：整批释放（主线程）。</summary>
+    private void ClearDexCache()
+    {
+        List<SKBitmap> pending;
+        lock (_dexCacheLock)
+        {
+            pending = new List<SKBitmap>(_dexCacheOrder.Count + _dexCacheTrash.Count);
+            foreach (var n in _dexCacheOrder) pending.Add(n.Bmp);
+            pending.AddRange(_dexCacheTrash);
+            _dexCacheOrder.Clear();
+            _dexCacheIndex.Clear();
+            _dexCacheTrash.Clear();
+        }
+        foreach (var b in pending)
+        {
+            try { b.Dispose(); } catch { }
         }
     }
 
@@ -472,6 +996,13 @@ public partial class DexPage : ContentPage
     private void OnDexTapped(object? sender, TappedEventArgs e)
     {
         if (_slotSize <= 0) return;
+
+        // fling 中点击 = 刹车，不选中：否则"想停下"会顺手跳选一格
+        if (_flingVelocity != 0f)
+        {
+            StopFling(requestPreload: true);
+            return;
+        }
 
         var pos = e.GetPosition(DexCanvas);
         if (pos is null) return;
@@ -500,10 +1031,10 @@ public partial class DexPage : ContentPage
         int col = (int)((xPx - pad) / step);
         int row = (int)((yPx + _scrollOffsetPx - pad) / _rowHeight);
 
-        col = Math.Clamp(col, 0, Columns - 1);
+        col = Math.Clamp(col, 0, _columns - 1);
         row = Math.Max(0, row);
 
-        int slot = row * Columns + col;
+        int slot = row * _columns + col;
         return slot >= 0 && slot < TotalSpecies ? slot : -1;
     }
 
@@ -520,8 +1051,8 @@ public partial class DexPage : ContentPage
     {
         switch (keyCode)
         {
-            case Android.Views.Keycode.DpadUp:    MoveCursor(-Columns);     break;
-            case Android.Views.Keycode.DpadDown:  MoveCursor(+Columns);     break;
+            case Android.Views.Keycode.DpadUp:    MoveCursor(-_columns);   break;
+            case Android.Views.Keycode.DpadDown:  MoveCursor(+_columns);   break;
             case Android.Views.Keycode.DpadLeft:  MoveCursor(-1);           break;
             case Android.Views.Keycode.DpadRight: MoveCursor(+1);           break;
             case Android.Views.Keycode.ButtonL1:  JumpToGen(-1); break;
@@ -539,6 +1070,7 @@ public partial class DexPage : ContentPage
 
     private void JumpToGen(int delta)
     {
+        StopFling(requestPreload: true); // 同上：跳转前把滑动落点的窗口补上
         ushort curSpecies = (ushort)(_cursorSlot + 1);
         int curGen = 0;
         for (int g = 0; g < DexService.Generations.Length; g++)
@@ -557,8 +1089,12 @@ public partial class DexPage : ContentPage
 
     private void MoveCursor(int delta)
     {
-        if (delta == -1 && _cursorSlot % Columns == 0)           return;
-        if (delta == +1 && _cursorSlot % Columns == Columns - 1) return;
+        // 停 fling 后要把"滑动到的新窗口"补一次预热，否则脱手滑过去的那几屏可能长期是问号
+        StopFling(requestPreload: true);
+        SnapCursorIntoView();
+
+        if (delta == -1 && _cursorSlot % _columns == 0)               return;
+        if (delta == +1 && _cursorSlot % _columns == _columns - 1)    return;
         int next = Math.Clamp(_cursorSlot + delta, 0, TotalSpecies - 1);
         if (next == _cursorSlot) return;
         _cursorSlot = next;
@@ -567,11 +1103,118 @@ public partial class DexPage : ContentPage
         DexCanvas.InvalidateSurface();
     }
 
+    /// <summary>
+    /// 拖动/fling 不改光标位置（保持原语义），但光标可能已被滚出视野。
+    /// 按方向键前先把它吸附到视野中心那一行（同列），避免"按一下跳回几百行前"。
+    /// </summary>
+    private void SnapCursorIntoView()
+    {
+        if (_slotSize <= 0 || _rowHeight <= 0 || _viewWidthPx <= 0 || _viewHeightPx <= 0) return;
+
+        var (first, last) = VisibleRows();
+        if (last < first) return;
+
+        int row = _cursorSlot / _columns;
+        if (row >= first && row <= last) return; // 还在视野里，不动
+
+        float pad = _viewWidthPx * 0.025f;
+        int centerRow = Math.Clamp(
+            (int)MathF.Floor((_scrollOffsetPx + _viewHeightPx * 0.5f - pad) / _rowHeight),
+            first, last);
+
+        int slot = centerRow * _columns + (_cursorSlot % _columns);
+        if (slot >= TotalSpecies) slot = TotalSpecies - 1; // 末行不满 _columns 格时往左收
+        if (slot == _cursorSlot) return;
+
+        _cursorSlot = slot;
+        UpdateFooter();
+        // 吸附本身改了光标，必须重绘：否则按到边界键提前 return 时，
+        // 画布上还留旧的蓝色光标框，底栏却已经显示新的编号
+        DexCanvas.InvalidateSurface();
+    }
+
+    /// <summary>
+    /// 转屏前（旧几何还有效时）记下视口顶边对应的物种坐标。
+    /// 取的是绘制公式 y = pad + row×行高 − offset 的反函数，保留小数、不做取整：
+    /// 一取整就会偏早一整行，那正是"来回转一次跑偏 3 行"的根源。
+    /// 不取光标：手指拖动本来就不动光标，那可能是几百行前的位置。
+    /// </summary>
+    private void CaptureRotateAnchor()
+    {
+        var (first, last) = VisibleRows();
+        if (last < first || _rowHeight <= 0f || _viewWidthPx <= 0f)
+        {
+            // 几何还没量出来（正常流程里不会发生）：退回光标所在物种
+            _anchorSpeciesF = _cursorSlot + 1f;
+            _anchorAtTop    = false;
+            return;
+        }
+
+        float pad = _viewWidthPx * 0.025f;
+        float s   = (_scrollOffsetPx - pad) / _rowHeight * _columns + 1f;
+        _anchorSpeciesF = Math.Clamp(s, 0f, TotalSpecies + 1f);
+        _anchorAtTop    = _scrollOffsetPx <= 0.5f;
+    }
+
+    /// <summary>
+    /// 画布尺寸又变了（横屏右栏出现/收起会让它变两次）。上一帧算出的锚点已对应错误几何，
+    /// 作废重来，等这次尺寸对应的帧稳定后再锚。
+    /// </summary>
+    private void OnCanvasSizeChanged(object? sender, EventArgs e)
+    {
+        if (_anchorSpeciesF < 0f) return;
+        _pendingAnchor = true;
+        _stableFrames  = 0;
+        _lastPaintW    = 0;
+        _lastPaintH    = 0;
+    }
+
+    /// <summary>
+    /// 把"顶边物种坐标"还原成新几何下的滚动位置——正是绘制变换的逆运算，
+    /// 所以同列数下与转屏前完全一致，换列数也只差列重排，不会整行地丢。
+    /// </summary>
+    private void AnchorSpeciesToTop(float speciesF)
+    {
+        if (_columns <= 0 || _rowHeight <= 0f) return;
+
+        if (_anchorAtTop)
+        {
+            SetScrollOffset(0f);   // 原本就贴顶：钉回 0，别让 pad 换算把首行切掉一角
+        }
+        else
+        {
+            float pad  = _viewWidthPx * 0.025f;
+            float rowF = (speciesF - 1f) / _columns;
+            SetScrollOffset(pad + rowF * _rowHeight);   // 末尾内容不够时会被夹到底部，属正常
+        }
+
+        _preloadFirstRow = _preloadLastRow = int.MinValue;
+        RequestWindowPreload(allowNetwork: false); // 转屏瞬间不联网，先把本地/内置图铺上
+    }
+
+    /// <summary>
+    /// 转屏锚定刻意不联网，但停稳后得把这一屏缺的 HOME 图补上，否则转过来一直是问号。
+    /// 400ms 后再补，避开转屏的布局/绘制高峰；用户已经开始滚就交给正常窗口预热。
+    /// </summary>
+    private void SchedulePostRotateNetPreload()
+    {
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(400), () =>
+        {
+            if (!IsVisible || _pendingAnchor) return;
+            if (_flingVelocity != 0f || _panSamples.Count > 0) return;
+            _preloadFirstRow = _preloadLastRow = int.MinValue;
+            RequestWindowPreload(allowNetwork: true);
+        });
+    }
+
     private void ScrollToCursor()
     {
         if (_slotSize == 0 || _viewHeightPx == 0) return;
+        // 光标动过就是用户明确要的位置，转屏锚点让位（否则会被拽回左上角那一格）
+        _pendingAnchor = false;
+        _anchorSpeciesF = -1f;
         float pad     = _viewWidthPx * 0.025f;
-        int   row     = _cursorSlot / Columns;
+        int   row     = _cursorSlot / _columns;
         float slotTop = pad + row * _rowHeight;
         float slotBot = slotTop + _slotSize;
 
@@ -579,12 +1222,16 @@ public partial class DexPage : ContentPage
             SetScrollOffset(slotTop - pad);
         else if (slotBot > _scrollOffsetPx + _viewHeightPx)
             SetScrollOffset(slotBot - _viewHeightPx + pad);
+
+        // 光标移出旧窗口时补预热（窗口未变则内部直接返回）
+        RequestWindowPreload(allowNetwork: true);
     }
 
     // ── Scan ──────────────────────────────────────────────────────────────────
 
     private void ScanActiveSave()
     {
+        StopFling(requestPreload: true); // 弹窗前先停滑，别让列表在对话框底下继续跑
         if (_viewSav is null || _progress is null)
         {
             _ = DisplayAlertAsync("无存档", "请先在图鉴页选择一个存档。", "OK");
@@ -609,15 +1256,23 @@ public partial class DexPage : ContentPage
         if (_progress is null)
         {
             CaughtLabel.Text = "未加载存档";
+            RailCaughtLabel.Text = "未加载存档";
             DexNote.IsVisible = false;
+            RailDexNote.IsVisible = false;
             return;
         }
 
         var tail = _progress.HasLegacyOverlay ? " · 含历史" : "";
-        CaughtLabel.Text = $"见 {_progress.SeenCount} · 捕 {_progress.CaughtCount} / {_progress.MaxSpecies}{tail}";
+        string caught = $"见 {_progress.SeenCount} · 捕 {_progress.CaughtCount} / {_progress.MaxSpecies}{tail}";
+        CaughtLabel.Text = caught;
+        RailCaughtLabel.Text = caught;
 
-        DexNote.Text     = _progress.Note ?? "";
-        DexNote.IsVisible = _progress.Note is not null;
+        string note = _progress.Note ?? "";
+        bool hasNote = _progress.Note is not null;
+        DexNote.Text = note;
+        DexNote.IsVisible = hasNote;
+        RailDexNote.Text = note;
+        RailDexNote.IsVisible = hasNote;
     }
 
     private void UpdateFooter()
@@ -628,6 +1283,7 @@ public partial class DexPage : ContentPage
         SpeciesNameLabel.Text = state >= DexState.Seen && species < _strings.specieslist.Length
             ? _strings.specieslist[species]
             : "???";
+        RailSpeciesName.Text = SpeciesNameLabel.Text;
 
         string stateText = state switch
         {
@@ -637,13 +1293,20 @@ public partial class DexPage : ContentPage
             _                   => "未见到",
         };
         SpeciesNumLabel.Text = $"#{species:000} · {stateText}";
+        RailSpeciesNum.Text  = SpeciesNumLabel.Text;
 
         TypePills.Children.Clear();
+        RailTypePills.Children.Clear();
         if (state >= DexState.Seen)
         {
             var (t1, t2) = _typeData[species];
             TypePills.Children.Add(MakeTypePill(t1));
-            if (t2 != t1) TypePills.Children.Add(MakeTypePill(t2));
+            RailTypePills.Children.Add(MakeTypePill(t1));
+            if (t2 != t1)
+            {
+                TypePills.Children.Add(MakeTypePill(t2));
+                RailTypePills.Children.Add(MakeTypePill(t2));
+            }
         }
     }
 
@@ -687,9 +1350,7 @@ public partial class DexPage : ContentPage
         {
             _viewSav  = null;
             _progress = null;
-            SaveChipName.Text = "未加载存档";
-            SaveChipMeta.Text = "点此选择";
-            SaveChipIcon.Source = null;
+            SyncChip();
             UpdateCaughtLabel();
             UpdateFooter();
             DexCanvas.InvalidateSurface();
@@ -703,6 +1364,7 @@ public partial class DexPage : ContentPage
     {
         _viewSav  = sav;
         CaughtLabel.Text = "统计中…";
+        RailCaughtLabel.Text = "统计中…";
 
         // 整个图鉴构建（读 1025 只的捕获/见到状态 + 必要时扫箱子）放到后台线程，
         // 否则首次进入会卡住主线程 3-4 秒，期间所有点击（含返回）都会被吞掉。
@@ -736,19 +1398,24 @@ public partial class DexPage : ContentPage
         var sav = _viewSav;
         if (sav is null)
         {
-            SaveChipName.Text = "未加载存档";
-            SaveChipMeta.Text = "点此选择";
+            foreach (var label in new[] { SaveChipName, RailSaveChipName }) label.Text = "未加载存档";
+            foreach (var label in new[] { SaveChipMeta, RailSaveChipMeta }) label.Text = "点此选择";
             SaveChipIcon.Source = null;
+            RailSaveChipIcon.Source = null;
             return;
         }
 
-        SaveChipName.Text = string.IsNullOrWhiteSpace(sav.OT) ? "未命名训练家" : sav.OT;
-        SaveChipMeta.Text = $"{sav.Version} · {sav.TID16}/{sav.SID16} · {sav.BoxCount}箱";
+        string name = string.IsNullOrWhiteSpace(sav.OT) ? "未命名训练家" : sav.OT;
+        string meta = $"{sav.Version} · {sav.TID16}/{sav.SID16} · {sav.BoxCount}箱";
+        SaveChipName.Text = name;
+        RailSaveChipName.Text = name;
+        SaveChipMeta.Text = meta;
+        RailSaveChipMeta.Text = meta;
 
         var iconFile = GamePage.GetTrainerIconFile(sav);
-        SaveChipIcon.Source = iconFile is null
-            ? null
-            : ImageSource.FromStream(ct => FileSystem.OpenAppPackageFileAsync($"gameicons/{iconFile}").WaitAsync(ct));
+        var source = iconFile is null ? null : GameIconCache.GetSource(iconFile);
+        SaveChipIcon.Source = source;
+        RailSaveChipIcon.Source = source;
     }
 
     private void OnSaveChipTapped(object? sender, TappedEventArgs e) => OpenPicker();
@@ -756,7 +1423,7 @@ public partial class DexPage : ContentPage
     private void OpenPicker()
     {
         if (_pickerOpen) return;
-
+        StopFling(requestPreload: true); // 浮层盖上来就别在下面继续滑，顺带补一次落点预热
         BuildSaveChoices();
         if (_choices.Count == 0)
         {
@@ -814,7 +1481,7 @@ public partial class DexPage : ContentPage
         };
         var iconFile = GamePage.GetTrainerIconFile(c.Version);
         if (iconFile is not null)
-            icon.Source = ImageSource.FromStream(ct => FileSystem.OpenAppPackageFileAsync($"gameicons/{iconFile}").WaitAsync(ct));
+            icon.Source = GameIconCache.GetSource(iconFile);
 
         var name = new Label
         {

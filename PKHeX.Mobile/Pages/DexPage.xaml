@@ -7,10 +7,11 @@
              BackgroundColor="{DynamicResource ThPageBg}"
              Shell.NavBarIsVisible="False">
 
-    <Grid RowDefinitions="Auto,*,Auto">
+    <Grid x:Name="RootGrid" RowDefinitions="Auto,*,Auto" ColumnDefinitions="*,Auto">
 
-        <!-- ── Header：标题 + 当前存档胶囊 ── -->
-        <Grid Grid.Row="0" Padding="16,10,16,8" ColumnDefinitions="*,Auto" ColumnSpacing="10"
+        <!-- ── Header：标题 + 当前存档胶囊（竖屏显示；横屏折叠进右栏） ── -->
+        <Grid x:Name="HeaderBar" Grid.Row="0" Grid.ColumnSpan="2" Padding="16,10,16,8"
+              ColumnDefinitions="*,Auto" ColumnSpacing="10"
               BackgroundColor="{DynamicResource ThPageBg}">
             <VerticalStackLayout Grid.Column="0" Spacing="1" VerticalOptions="Center">
                 <Label Text="图鉴" FontFamily="NunitoBold" FontSize="22"
@@ -54,7 +55,7 @@
         </Grid>
 
         <!-- ── Dex grid (virtual scroll) ── -->
-        <skia:SKCanvasView Grid.Row="1" x:Name="DexCanvas"
+        <skia:SKCanvasView Grid.Row="1" Grid.ColumnSpan="2" x:Name="DexCanvas"
                            PaintSurface="OnDexPaint">
             <skia:SKCanvasView.GestureRecognizers>
                 <PanGestureRecognizer PanUpdated="OnPan" />
@@ -62,8 +63,8 @@
             </skia:SKCanvasView.GestureRecognizers>
         </skia:SKCanvasView>
 
-        <!-- ── Footer: hovered species info ── -->
-        <Border Grid.Row="2"
+        <!-- ── Footer: hovered species info（竖屏显示；横屏折叠进右栏） ── -->
+        <Border x:Name="FooterBar" Grid.Row="2" Grid.ColumnSpan="2"
                 BackgroundColor="{DynamicResource ThCardBg}"
                 StrokeShape="RoundRectangle 0"
                 Stroke="Transparent" Padding="16,10,16,14">
@@ -79,8 +80,61 @@
             </Grid>
         </Border>
 
+        <!-- ── 横屏右栏：顶栏 + 底栏内容纵向合并，画布吃满高度 ── -->
+        <Border x:Name="SideRail" Grid.Column="1" Grid.Row="0" Grid.RowSpan="3"
+                IsVisible="False" WidthRequest="124"
+                BackgroundColor="{DynamicResource ThCardBg}"
+                StrokeShape="RoundRectangle 0" Stroke="Transparent" Padding="12,14,12,12">
+            <Grid RowDefinitions="Auto,Auto,*,Auto">
+
+                <VerticalStackLayout Grid.Row="0" Spacing="1">
+                    <Label Text="图鉴" FontFamily="NunitoBold" FontSize="16"
+                           TextColor="{DynamicResource ThTextPrimary}" />
+                    <Label x:Name="RailCaughtLabel" FontFamily="Nunito" FontSize="10"
+                           TextColor="{DynamicResource ThTextSecondary}" MaxLines="2"
+                           LineBreakMode="TailTruncation" />
+                    <Label x:Name="RailDexNote" FontFamily="Nunito" FontSize="9"
+                           TextColor="{DynamicResource ThTextDim}" MaxLines="2"
+                           LineBreakMode="TailTruncation" IsVisible="False" />
+                </VerticalStackLayout>
+
+                <Border x:Name="RailSaveChip" Grid.Row="1" Margin="0,10,0,0" HeightRequest="46"
+                        Padding="6,4" StrokeShape="RoundRectangle 9"
+                        BackgroundColor="{DynamicResource ThCardBg}"
+                        Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1">
+                    <Border.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnSaveChipTapped" />
+                    </Border.GestureRecognizers>
+                    <Grid ColumnDefinitions="Auto,5,*">
+                        <Border Grid.Column="0" StrokeShape="RoundRectangle 6"
+                                Stroke="#14FFFFFF" StrokeThickness="1"
+                                WidthRequest="20" HeightRequest="20" VerticalOptions="Center">
+                            <Image x:Name="RailSaveChipIcon" WidthRequest="20" HeightRequest="20"
+                                   Aspect="AspectFill" />
+                        </Border>
+                        <VerticalStackLayout Grid.Column="2" Spacing="0" VerticalOptions="Center">
+                            <Label x:Name="RailSaveChipName" FontFamily="NunitoExtraBold" FontSize="11"
+                                   TextColor="{DynamicResource ThTextPrimary}" MaxLines="1"
+                                   LineBreakMode="TailTruncation" />
+                            <Label x:Name="RailSaveChipMeta" FontFamily="Nunito" FontSize="8.5"
+                                   TextColor="{DynamicResource ThTextDim}" MaxLines="1"
+                                   LineBreakMode="TailTruncation" />
+                        </VerticalStackLayout>
+                    </Grid>
+                </Border>
+
+                <VerticalStackLayout Grid.Row="3" Spacing="4">
+                    <Label x:Name="RailSpeciesName" FontFamily="NunitoBold" FontSize="13"
+                           TextColor="{DynamicResource ThTextPrimary}" />
+                    <Label x:Name="RailSpeciesNum" FontFamily="Nunito" FontSize="10"
+                           TextColor="{DynamicResource ThTextSecondary}" />
+                    <VerticalStackLayout x:Name="RailTypePills" Spacing="4" />
+                </VerticalStackLayout>
+            </Grid>
+        </Border>
+
         <!-- ── 存档选择浮层（底部上滑） ── -->
-        <Grid x:Name="SavePickerOverlay" Grid.Row="0" Grid.RowSpan="3"
+        <Grid x:Name="SavePickerOverlay" Grid.Row="0" Grid.RowSpan="3" Grid.ColumnSpan="2"
               IsVisible="False" BackgroundColor="#B3000000">
             <Grid.GestureRecognizers>
                 <TapGestureRecognizer Tapped="OnPickerScrimTapped" />
