@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using Microsoft.Maui.Networking;
 using PKHeX.Core;
 using PKHeX.Mobile.Pages;
 using PKHeX.Mobile.Services;
@@ -30,6 +31,12 @@ public partial class MainPage : ContentPage
     private SaveEntry? _selectedSave;
     private bool _gpNavigating;
     private int  _lastHeroDisplayIndex = -2; // -2 = never shown
+
+    // 队伍立绘加载的代际号：切存档/重进时自增，旧任务回来直接丢弃，避免覆盖新图
+    private int _partyGen;
+
+    /// <summary>队伍条一格：只带图需要的最小信息，避免把 PKM 对象带出后台线程。</summary>
+    private readonly record struct PartySlot(ushort Species, byte Form, bool Shiny);
 
     // Floating card animation
     private IDispatcherTimer? _floatTimer;
@@ -783,7 +790,14 @@ public partial class MainPage : ContentPage
             }
         }
 
+        int shownBefore = _lastHeroDisplayIndex;
         UpdateHeroPreview();
+        // 显示的存档没变时 UpdateHeroPreview 会早退、不重载队伍条，
+        // 之前失败留下的空洞回首页后就永远是空的 —— 这里补一次重载
+        if (_lastHeroDisplayIndex == shownBefore
+            && _lastHeroDisplayIndex >= 0 && _lastHeroDisplayIndex < _saveCards.Count)
+            _ = LoadPartyAsync(_saveCards[_lastHeroDisplayIndex].Entry,
+                               _heroAnimCts?.Token ?? CancellationToken.None);
         UpdateActionHighlight();
         _secondary.ShowMainMenu(_saveCards.Cast<object>().ToList(), _cardCursor);
     }
@@ -936,7 +950,7 @@ public partial class MainPage : ContentPage
         HeroActivePill.IsVisible = card.IsLoaded;
 
         // Party strip
-        _ = LoadPartyAsync(card.Entry);
+        _ = LoadPartyAsync(card.Entry, cts.Token);
 
         StartFloatAnimation();
 
@@ -945,35 +959,122 @@ public partial class MainPage : ContentPage
         await HeroCard.FadeToAsync(1, 160, Easing.CubicOut);
     }
 
-    private async Task LoadPartyAsync(SaveEntry entry)
+    /// <summary>
+    /// 填队伍条立绘。全部走本地缓存优先：
+    /// 缩略命中 → 立刻出图（零网络、零解码）；未命中 → 后台下载（三源抢答 + 落盘 + 生成缩略）后回填。
+    /// 不再用 UriImageSource 直连 raw.githubusercontent，避免个别图永久空白。
+    /// </summary>
+    private async Task LoadPartyAsync(SaveEntry entry, CancellationToken ct = default)
     {
+        int gen = ++_partyGen;
+
         PartyStrip.IsVisible = false;
         foreach (var img in _partyImages)
+        {
+            img.Source    = null;
             img.IsVisible = false;
-
-        var sav = await Task.Run(() =>
-        {
-            var data = entry.RawData.ToArray(); // copy — SwishCrypto decrypts in-place
-            PKHeX.Core.SaveUtil.TryGetSaveFile(data, out var s);
-            return s;
-        });
-        if (sav is null || !sav.HasParty) return;
-
-        var party = sav.PartyData.Where(p => p.Species > 0).ToArray();
-        if (party.Length == 0) return;
-
-        for (int i = 0; i < _partyImages.Length; i++)
-        {
-            if (i < party.Length)
-            {
-                var pk  = party[i];
-                var url = HomeSpriteCacheService.GetHomeUrl((ushort)pk.Species, pk.Form, pk.IsShiny);
-                _partyImages[i].Source    = new UriImageSource { Uri = new Uri(url), CacheValidity = TimeSpan.FromDays(30) };
-                _partyImages[i].IsVisible = true;
-            }
         }
 
+        // 读档 + 解密放后台：RawData 会被 SwishCrypto 就地解密，必须复制
+        PartySlot[] party;
+        try
+        {
+            party = await Task.Run(() =>
+            {
+                try
+                {
+                    var data = entry.RawData.ToArray();
+                    if (!SaveUtil.TryGetSaveFile(data, out var sav) || sav is null || !sav.HasParty)
+                        return Array.Empty<PartySlot>();
+
+                    return sav.PartyData
+                              .Where(p => p.Species > 0)
+                              .Take(_partyImages.Length)
+                              .Select(p => new PartySlot((ushort)p.Species, p.Form, p.IsShiny))
+                              .ToArray();
+                }
+                catch { return Array.Empty<PartySlot>(); }
+            }).ConfigureAwait(true);
+        }
+        catch { return; }
+
+        if (gen != _partyGen || ct.IsCancellationRequested || party.Length == 0) return;
+
+        // 老版本的图可能还躺在旧缓存目录（迁移只在批量下载/精灵包安装时跑过），先补齐
+        try { await HomeSpriteCacheService.EnsureMigratedAsync().ConfigureAwait(true); } catch { }
+
+        if (gen != _partyGen) return;
+
+        // 本地命中先全部刷上：切卡片等于瞬出；占位先固定，出图前后宽度不变，不会左右跳
+        for (int i = 0; i < party.Length; i++)
+        {
+            _partyImages[i].IsVisible = true;
+            if (HomeSpriteCacheService.TryGetLocalImageSource(party[i].Species, party[i].Form, party[i].Shiny)
+                is { } local)
+                _partyImages[i].Source = local;
+        }
         PartyStrip.IsVisible = true;
+
+        // 没网就别排队等超时：本地有多少显示多少
+        if (!HasInternet()) return;
+
+        // 按 (slug, 闪光) 合并下载：队伍里两只同种只下一次，
+        // 也避免被服务层 _inFlight 去重直接返回 null 挡成空格
+        var keys    = new List<PartySlot>();
+        var indexOf = new Dictionary<string, int>(StringComparer.Ordinal);
+        var perSlot = new int[party.Length];
+        for (int i = 0; i < party.Length; i++)
+        {
+            var key = HomeSpriteCacheService.GetHomeSlug(party[i].Species, party[i].Form)
+                      + (party[i].Shiny ? "|s" : "|n");
+            if (!indexOf.TryGetValue(key, out var idx))
+            {
+                idx = keys.Count;
+                indexOf[key] = idx;
+                keys.Add(party[i]);
+            }
+            perSlot[i] = idx;
+        }
+
+        var loaded = new ImageSource?[keys.Count];
+        using var gate = new SemaphoreSlim(2);   // 并发 2：够快，又不和图鉴补图抢带宽
+        var jobs = new Task[keys.Count];
+        for (int i = 0; i < keys.Count; i++)
+        {
+            int slot = i;
+            jobs[i] = Task.Run(async () =>
+            {
+                await gate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    if (ct.IsCancellationRequested) return;
+                    loaded[slot] = await HomeSpriteCacheService
+                        .GetImageSourceAsync(keys[slot].Species, keys[slot].Form, keys[slot].Shiny, ct)
+                        .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { }
+                catch { /* 单张失败不影响其它格 */ }
+                finally { gate.Release(); }
+            });
+        }
+
+        try { await Task.WhenAll(jobs).ConfigureAwait(true); }
+        catch (OperationCanceledException) { return; }
+
+        if (gen != _partyGen) return;
+
+        for (int i = 0; i < party.Length; i++)
+        {
+            if (_partyImages[i].Source is null && loaded[perSlot[i]] is { } src)
+                _partyImages[i].Source = src;
+        }
+    }
+
+    /// <summary>有无可用网络（权限/平台异常按"有"处理，别把图直接掐掉）。</summary>
+    private static bool HasInternet()
+    {
+        try { return Connectivity.Current.NetworkAccess == NetworkAccess.Internet; }
+        catch { return true; }
     }
 
     // ── Floating card animation ──────────────────────────────────────────────
@@ -1590,7 +1691,7 @@ public partial class MainPage : ContentPage
             Entry = entry;
             TrainerName = entry.TrainerName;
             VersionLabel = $"Pokémon {entry.Version}  ·  第 {entry.Generation} 世代";
-            DetailLine = $"初训家 ID {entry.TrainerID}  ·  {entry.BoxCount} 个箱子  ·  {entry.PlayTime}";
+            DetailLine = $"ID {entry.TrainerID}  ·  {entry.BoxCount} 箱  ·  {entry.PlayTime}";
             LastModifiedLabel = FormatRelativeTime(entry.LastModified);
             GameShortName = GetGameShortName(entry.Version);
 
@@ -1602,8 +1703,7 @@ public partial class MainPage : ContentPage
             var iconFile = GetIconFileName(entry.Version);
             if (iconFile != null)
             {
-                IconSource = ImageSource.FromStream(
-                    ct => FileSystem.OpenAppPackageFileAsync($"gameicons/{iconFile}").WaitAsync(ct));
+                IconSource = GameIconCache.GetSource(iconFile);
                 HasIcon = true;
                 HasNoIcon = false;
             }

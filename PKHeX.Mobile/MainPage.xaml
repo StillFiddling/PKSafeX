@@ -245,33 +245,37 @@
                                     Stroke="{Binding CardStroke}"
                                     StrokeThickness="{Binding CardStrokeThickness}"
                                     Padding="0">
-                                <Grid Padding="14,12" ColumnDefinitions="4,48,*,Auto">
+                                <Grid Padding="12,10" ColumnDefinitions="4,40,*,Auto">
                                     <!-- Accent stripe (left edge) -->
                                     <BoxView Grid.Column="0"
                                              Color="{Binding GameColorLight}"
                                              WidthRequest="3"
                                              VerticalOptions="FillAndExpand"
-                                             Margin="-14,0,0,0"
+                                             Margin="-12,0,0,0"
                                              IsVisible="{Binding IsLoaded}" />
 
                                     <!-- Game badge -->
-                                    <Grid Grid.Column="1" WidthRequest="48" HeightRequest="48"
+                                    <Grid Grid.Column="1" WidthRequest="40" HeightRequest="40"
                                           VerticalOptions="Center">
-                                        <Border StrokeShape="RoundRectangle 13"
+                                        <!-- 占位层：始终垫在图标下面。图标还没画出来时显示同色渐变 + 短名，
+                                             出图后被上层 Image 覆盖，避免首屏"空白" -->
+                                        <Border StrokeShape="RoundRectangle 11"
                                                 Stroke="Transparent"
-                                                IsVisible="{Binding HasNoIcon}">
+                                                IsVisible="True">
                                             <Border.Background>
                                                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
                                                     <GradientStop Color="{Binding GameColorDark}" Offset="0" />
                                                     <GradientStop Color="{Binding GameColorLight}" Offset="1" />
                                                 </LinearGradientBrush>
                                             </Border.Background>
+                                            <!-- 短名只在真没有图标时显示；有图标时这层只当底色 -->
                                             <Label Text="{Binding GameShortName}" TextColor="White"
                                                    FontFamily="QuicksandExtraBold" FontSize="15"
+                                                   IsVisible="{Binding HasNoIcon}"
                                                    HorizontalOptions="Center" VerticalOptions="Center"
                                                    HorizontalTextAlignment="Center" />
                                         </Border>
-                                        <Border StrokeShape="RoundRectangle 13"
+                                        <Border StrokeShape="RoundRectangle 11"
                                                 Stroke="Transparent"
                                                 IsVisible="{Binding HasIcon}">
                                             <Image Source="{Binding IconSource}" Aspect="AspectFill" />
@@ -283,12 +287,15 @@
                                                          VerticalOptions="Center">
                                         <Label Text="{Binding TrainerName}"
                                                FontFamily="NunitoExtraBold" FontSize="16"
+                                               MaxLines="1" LineBreakMode="TailTruncation"
                                                TextColor="{Binding TextPrimary}" />
                                         <Label Text="{Binding VersionLabel}"
                                                FontFamily="Nunito" FontSize="12"
+                                               MaxLines="1" LineBreakMode="TailTruncation"
                                                TextColor="{Binding TextSecondary}" />
                                         <Label Text="{Binding DetailLine}"
                                                FontFamily="Nunito" FontSize="10.5"
+                                               MaxLines="1" LineBreakMode="TailTruncation"
                                                TextColor="{Binding TextDim}" />
                                     </VerticalStackLayout>
 

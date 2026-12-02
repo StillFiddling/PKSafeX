@@ -179,8 +179,7 @@ public sealed class SaveSwitcherSheet : Grid
         var iconFile = Pages.GamePage.GetTrainerIconFile(entry.Version);
         if (iconFile is not null)
         {
-            icon.Source = ImageSource.FromStream(
-                ct => FileSystem.OpenAppPackageFileAsync($"gameicons/{iconFile}").WaitAsync(ct));
+            icon.Source = Services.GameIconCache.GetSource(iconFile);
         }
 
         var name = new Label

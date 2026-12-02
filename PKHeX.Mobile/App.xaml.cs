@@ -42,6 +42,9 @@ public partial class App : Application
 
         // 打启动标记：若下次启动它还躺在磁盘上，说明这次启动中途崩了
         CrashLog.MarkBootStarted();
+
+        // 后台预热首页游戏图标（约 1.7 MB），避免首屏图标长时间空白；失败只退回按需读取
+        _ = GameIconCache.PrewarmAsync();
     }
 
     protected override Window CreateWindow(IActivationState? activationState)
