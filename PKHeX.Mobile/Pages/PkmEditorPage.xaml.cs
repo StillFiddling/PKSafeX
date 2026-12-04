@@ -196,6 +196,13 @@ public partial class PkmEditorPage : ContentPage
     private void SwitchTab(int tab)
     {
         _currentTab = tab;
+
+        // 面板由隐藏切到显示时，MAUI 会在 Android 上重新挂载里面的输入控件，并把旧值
+        // 重新灌进原生 View（setText 即使值没变也会回调 TextWatcher），于是面板里的每个
+        // Entry 都会触发一次 TextChanged —— 明明没改东西也会被标成「有改动」。
+        // 这里开一个很短的「重放窗口」跨过一个 layout 帧，窗口内的置脏请求一律忽略。
+        _dirtySuppressUntil = DateTime.UtcNow.AddMilliseconds(120);
+
         StatsPanel.IsVisible  = tab == 0;
         MovesPanel.IsVisible  = tab == 1;
         MetPanel.IsVisible    = tab == 2;
@@ -734,6 +741,8 @@ public partial class PkmEditorPage : ContentPage
 
     private bool _dirty;
     private bool _dirtyHooked;
+    /// <summary>切换页签后的重放窗口（见 <see cref="SwitchTab"/>）：窗口内控件值重放不算改动。</summary>
+    private DateTime _dirtySuppressUntil;
     /// <summary>脏标记事件是否已挂过。页面实例被复用（AddSingleton），只能挂一次。</summary>
     private bool _signalsHooked;
 
@@ -750,6 +759,8 @@ public partial class PkmEditorPage : ContentPage
     private void MarkDirty()
     {
         if (!_dirtyHooked || _dirty) return;
+        // 刚切过页签：这是面板重新挂载导致的控件值重放，不是用户改动。
+        if (DateTime.UtcNow < _dirtySuppressUntil) return;
         _dirty = true;
         RefreshSaveButton();
     }
