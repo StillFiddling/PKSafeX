@@ -197,29 +197,37 @@ public partial class PkmEditorPage : ContentPage
     {
         _currentTab = tab;
 
-        // 面板由隐藏切到显示时，MAUI 会在 Android 上重新挂载里面的输入控件，并把旧值
-        // 重新灌进原生 View（setText 即使值没变也会回调 TextWatcher），于是面板里的每个
-        // Entry 都会触发一次 TextChanged —— 明明没改东西也会被标成「有改动」。
-        // 这里开一个很短的「重放窗口」跨过一个 layout 帧，窗口内的置脏请求一律忽略。
-        _dirtySuppressUntil = DateTime.UtcNow.AddMilliseconds(120);
+        // 面板显示/隐藏会让系统在 layout 阶段重放控件值（setText 即使值没变也会回调
+        // TextWatcher），这类回放不是用户改动。同步阶段的回放直接在闸门里吞掉；
+        // 拖到 layout 之后才到的回放由 MarkDirty 的「按真实值复核」兜住。
+        var hookedWas = _dirtyHooked;
+        _dirtyHooked = false;
+        try
+        {
+            StatsPanel.IsVisible  = tab == 0;
+            MovesPanel.IsVisible  = tab == 1;
+            MetPanel.IsVisible    = tab == 2;
+            OTPanel.IsVisible     = tab == 3;
+            MiscPanel.IsVisible   = tab == 4;
+            LegalPanel.IsVisible  = tab == 5;
 
-        StatsPanel.IsVisible  = tab == 0;
-        MovesPanel.IsVisible  = tab == 1;
-        MetPanel.IsVisible    = tab == 2;
-        OTPanel.IsVisible     = tab == 3;
-        MiscPanel.IsVisible   = tab == 4;
-        LegalPanel.IsVisible  = tab == 5;
+            if (tab == 1)
+                EnsureMovesPopulated();
+            if (tab == 4)
+                EnsureHeldItemsPopulated();
+            if (tab == 5)
+                _ = RunLegalityAsync();
 
-        if (tab == 1)
-            EnsureMovesPopulated();
-        if (tab == 4)
-            EnsureHeldItemsPopulated();
-        if (tab == 5)
-            _ = RunLegalityAsync();
-
-        UpdateTabHighlights();
-        UpdateRowHighlight();
-        _ = TabScrollView.ScrollToAsync(0, 0, false);
+            UpdateTabHighlights();
+            UpdateRowHighlight();
+            _ = TabScrollView.ScrollToAsync(0, 0, false);
+        }
+        finally
+        {
+            _dirtyHooked = hookedWas;
+            // 切完按真实值复核一次：布局回放若已同步到控件，这里就能立刻纠正。
+            RefreshDirtyNow();
+        }
     }
 
     private void UpdateTabHighlights()
@@ -635,8 +643,29 @@ public partial class PkmEditorPage : ContentPage
         }
         // HeldItem picker is populated lazily on tab switch
 
+        // 招式 / 道具选择器是延迟填充的：选项只加一次，但选中项必须按当前这只重定位。
+        // 之前这份重定位只在「第一次打开该页签」时做，于是换到第二只宝可梦后，
+        // 选择器还停在上一只的招式上 —— 一保存就会把别人的招式写进去。
+        if (_movesPopulated) SetMoveSelection(pk);
+        if (_heldItemsPopulated) SetHeldItemSelection(pk);
+
         UpdateDerivedFieldLocks(pk);
         _populating = false;
+        CaptureBaseline();               // 此刻的控件值就是「原始状态」，之后一切以它为准
+    }
+
+    private void SetMoveSelection(PKM pk)
+    {
+        var count = Move1Picker.Items.Count;
+        Move1Picker.SelectedIndex = pk.Move1 < count ? pk.Move1 : 0;
+        Move2Picker.SelectedIndex = pk.Move2 < count ? pk.Move2 : 0;
+        Move3Picker.SelectedIndex = pk.Move3 < count ? pk.Move3 : 0;
+        Move4Picker.SelectedIndex = pk.Move4 < count ? pk.Move4 : 0;
+    }
+
+    private void SetHeldItemSelection(PKM pk)
+    {
+        HeldItemPicker.SelectedIndex = pk.HeldItem < HeldItemPicker.Items.Count ? pk.HeldItem : 0;
     }
 
     /// <summary>
@@ -663,23 +692,30 @@ public partial class PkmEditorPage : ContentPage
         if (_movesPopulated) return;
         _movesPopulated = true;
 
-        var moves = _strings.movelist;
-        foreach (var m in moves)
+        var hookedWas = _dirtyHooked;
+        _dirtyHooked = false;    // 填选项、定位选中项都不是用户改动
+        try
         {
-            var name = string.IsNullOrWhiteSpace(m) ? "—" : m;
-            Move1Picker.Items.Add(name);
-            Move2Picker.Items.Add(name);
-            Move3Picker.Items.Add(name);
-            Move4Picker.Items.Add(name);
+            var moves = _strings.movelist;
+            foreach (var m in moves)
+            {
+                var name = string.IsNullOrWhiteSpace(m) ? "—" : m;
+                Move1Picker.Items.Add(name);
+                Move2Picker.Items.Add(name);
+                Move3Picker.Items.Add(name);
+                Move4Picker.Items.Add(name);
+            }
+
+            if (_pk is { } pk)
+                SetMoveSelection(pk);
+        }
+        finally
+        {
+            _dirtyHooked = hookedWas;
         }
 
-        if (_pk is { } pk)
-        {
-            Move1Picker.SelectedIndex = pk.Move1 < moves.Length ? pk.Move1 : 0;
-            Move2Picker.SelectedIndex = pk.Move2 < moves.Length ? pk.Move2 : 0;
-            Move3Picker.SelectedIndex = pk.Move3 < moves.Length ? pk.Move3 : 0;
-            Move4Picker.SelectedIndex = pk.Move4 < moves.Length ? pk.Move4 : 0;
-        }
+        // 延迟填充前这 4 个选择器是空的（基线 -1），填完的选中项才是原始值。
+        RecaptureBaseline(Move1Picker, Move2Picker, Move3Picker, Move4Picker);
     }
 
     private void EnsureHeldItemsPopulated()
@@ -687,13 +723,24 @@ public partial class PkmEditorPage : ContentPage
         if (_heldItemsPopulated) return;
         _heldItemsPopulated = true;
 
-        HeldItemPicker.Items.Add("None");
-        var items = _strings.itemlist;
-        for (int i = 1; i < items.Length; i++)
-            HeldItemPicker.Items.Add(string.IsNullOrWhiteSpace(items[i]) ? $"#{i}" : items[i]);
+        var hookedWas = _dirtyHooked;
+        _dirtyHooked = false;
+        try
+        {
+            HeldItemPicker.Items.Add("None");
+            var items = _strings.itemlist;
+            for (int i = 1; i < items.Length; i++)
+                HeldItemPicker.Items.Add(string.IsNullOrWhiteSpace(items[i]) ? $"#{i}" : items[i]);
 
-        if (_pk is { } pk)
-            HeldItemPicker.SelectedIndex = pk.HeldItem < HeldItemPicker.Items.Count ? pk.HeldItem : 0;
+            if (_pk is { } pk)
+                SetHeldItemSelection(pk);
+        }
+        finally
+        {
+            _dirtyHooked = hookedWas;
+        }
+
+        RecaptureBaseline(HeldItemPicker);
     }
 
     private void OnSpritePaint(object sender, SKPaintSurfaceEventArgs e)
@@ -741,28 +788,108 @@ public partial class PkmEditorPage : ContentPage
 
     private bool _dirty;
     private bool _dirtyHooked;
-    /// <summary>切换页签后的重放窗口（见 <see cref="SwitchTab"/>）：窗口内控件值重放不算改动。</summary>
-    private DateTime _dirtySuppressUntil;
     /// <summary>脏标记事件是否已挂过。页面实例被复用（AddSingleton），只能挂一次。</summary>
     private bool _signalsHooked;
+    /// <summary>载入时的控件值基线：脏不脏以「当前值和基线比」为准，不靠事件推断。</summary>
+    private readonly Dictionary<object, string> _baseline = new();
+    /// <summary>复核序号，用来丢弃过期的延迟复核。</summary>
+    private int _dirtyEpoch;
 
 #if ANDROID
     /// <summary>系统返回 / 手势返回：与 B 一致 —— 有未保存改动就先问是否保存。</summary>
     private bool HandleBackAction()
     {
+        RefreshDirtyNow();
         if (!_dirty) return false;
         _ = ConfirmLeaveAsync();
         return true;
     }
 #endif
 
+    /// <summary>
+    /// 只表示「收到了一个可能来自用户的改动信号」。真正的脏判定交给
+    /// <see cref="RefreshDirtyNow"/>：控件值必须与载入基线不同，才算改过。
+    /// 这样无论系统在什么时候重放控件值，都不会误报，按钮也不会闪。
+    /// </summary>
     private void MarkDirty()
     {
-        if (!_dirtyHooked || _dirty) return;
-        // 刚切过页签：这是面板重新挂载导致的控件值重放，不是用户改动。
-        if (DateTime.UtcNow < _dirtySuppressUntil) return;
-        _dirty = true;
+        if (!_dirtyHooked || _populating) return;
+        ScheduleDirtyRecheck();
+    }
+
+    /// <summary>等改动停下来再判定；布局重放引发的假信号会在这一步被忽略。</summary>
+    private async void ScheduleDirtyRecheck()
+    {
+        var epoch = ++_dirtyEpoch;
+        try { await Task.Delay(150); }
+        catch (TaskCanceledException) { return; }
+        if (epoch != _dirtyEpoch) return;   // 期间又有新信号，交给最新那次
+        RefreshDirtyNow();
+    }
+
+    /// <summary>按「控件当前值 vs 载入基线」重新判定脏状态，并同步按钮外观。</summary>
+    private void RefreshDirtyNow()
+    {
+        if (!_dirtyHooked || _populating) return;
+        var changed = HasRealChanges();
+        if (changed == _dirty) return;
+        _dirty = changed;
         RefreshSaveButton();
+    }
+
+    /// <summary>当前控件值是否真的与载入基线不同。</summary>
+    private bool HasRealChanges()
+    {
+        if (_pk is null || _baseline.Count == 0) return false;
+        var nodes = new Stack<IVisualTreeElement>();
+        nodes.Push(this);
+        while (nodes.Count > 0)
+        {
+            var el = nodes.Pop();
+            if (el is Entry or Editor or Picker or Switch or CheckBox)
+            {
+                if (_baseline.TryGetValue(el, out var before)
+                    && !string.Equals(before, ReadControlValue(el), StringComparison.Ordinal))
+                    return true;
+            }
+            foreach (var child in el.GetVisualChildren())
+                nodes.Push(child);
+        }
+        return false;
+    }
+
+    private static string ReadControlValue(object el) => el switch
+    {
+        Entry e    => e.Text ?? "",
+        Editor ed  => ed.Text ?? "",
+        Picker p   => p.SelectedIndex.ToString(),
+        Switch s   => s.IsToggled ? "1" : "0",
+        CheckBox b => b.IsChecked ? "1" : "0",
+        _          => "",
+    };
+
+    /// <summary>把当前所有输入控件的值记为基线（在填充完成之后调用）。</summary>
+    private void CaptureBaseline()
+    {
+        _baseline.Clear();
+        var nodes = new Stack<IVisualTreeElement>();
+        nodes.Push(this);
+        while (nodes.Count > 0)
+        {
+            var el = nodes.Pop();
+            if (el is Entry or Editor or Picker or Switch or CheckBox)
+                _baseline[el] = ReadControlValue(el);
+            foreach (var child in el.GetVisualChildren())
+                nodes.Push(child);
+        }
+        _dirtyEpoch++;   // 旧基线上排队的复核作废
+    }
+
+    /// <summary>只刷指定控件的基线（延迟填充的选择器用：填完把当前选中项算作原始值）。</summary>
+    private void RecaptureBaseline(params View[] controls)
+    {
+        foreach (var c in controls)
+            _baseline[c] = ReadControlValue(c);
     }
 
     /// <summary>有改动时按钮点亮成蓝色「保存改动」，没有改动显示灰态「已保存」。</summary>
@@ -900,6 +1027,7 @@ public partial class PkmEditorPage : ContentPage
     /// <summary>返回（含系统返回/滑动返回）：有未保存改动先问是否保存。</summary>
     private async Task<bool> ConfirmLeaveAsync()
     {
+        RefreshDirtyNow();   // 以真实控件值为准，不信事件留下的标记
         if (_dirty)
         {
             bool save = await DisplayAlertAsync("改动尚未保存",
@@ -914,6 +1042,7 @@ public partial class PkmEditorPage : ContentPage
 
     protected override bool OnBackButtonPressed()
     {
+        RefreshDirtyNow();
         if (_dirty)
         {
             _ = ConfirmLeaveAsync();
