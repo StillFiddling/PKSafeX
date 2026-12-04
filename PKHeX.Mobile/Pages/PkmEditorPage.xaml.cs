@@ -127,9 +127,10 @@ public partial class PkmEditorPage : ContentPage
 
         _secondary.Show();
 
-        // 页面是单例复用：进场先把上次残留的 Picker 焦点清掉，
-        // 否则填充数据（重写 SelectedIndex）和系统还原焦点都可能把选择框再弹出来。
-        ClearPickerFocus();
+        // 页面单例复用：进场先复位选择框的打开状态。
+        // 若上一次是「点开选择框后没选就返回」，IsOpen 会被 MAUI 一直留在 true 上，
+        // 处理器重建时 MapIsOpen 就会把选择框再弹一次。
+        ResetPickerDialogs();
 
         if (_session.ActiveSave is null) return;
 
@@ -152,9 +153,8 @@ public partial class PkmEditorPage : ContentPage
         await _sprites.PreloadBoxAsync([_pk]);
         SpriteCanvas.InvalidateSurface();   // 立绘到位后重绘
 
-        // 布局完成后系统可能把焦点还原给上次聚焦的控件；若是 Picker 就会自己弹出选择框。
-        // 进场时再清一次，确保不会「一进来就跳招式列表」。
-        ClearPickerFocus();
+        // 填充与布局过程中若已有选择框被弹开（IsOpen 残留），这里再兜一次底。
+        ResetPickerDialogs();
     }
 
     protected override void OnDisappearing()
@@ -165,9 +165,9 @@ public partial class PkmEditorPage : ContentPage
         GamepadRouter.KeyReceived -= OnGamepadKey;
 #endif
         StopDpadRepeat();
-        // 离开时清掉 Picker 焦点：Android 上 Picker 拿到焦点＝弹出选择框，而页面是单例复用的，
-        // 焦点跟着平台 View 留在原处，下次进场就可能自动再弹一次。
-        ClearPickerFocus();
+        // 离开时把 IsOpen 复位：MAUI 关闭选择框时不会重置它，
+        // 留着 true 会让下次进入本页时处理器重建又把选择框弹出来。
+        ResetPickerDialogs();
         // 复用实例：清掉路由参数残留，下一次没带 party 参数时不会沿用上次的值
         _isParty   = false;
         _boxIndex  = 0;
@@ -175,13 +175,17 @@ public partial class PkmEditorPage : ContentPage
     }
 
     /// <summary>
-    /// 清掉所有 <see cref="Picker"/> 的焦点。
-    /// MAUI 在 Android 上的规则是「Picker 获得焦点＝弹出选择框，失去焦点＝关闭选择框」
-    /// （编辑器里「按 A 打开选择」正是靠 Focus 实现的），所以焦点只要还挂在某个 Picker 上，
-    /// 页面重新显示时就可能再弹一次选择框。这里只处理 Picker，不碰 Entry，
-    /// 避免离场时牵动输入法或输入框的文本提交。
+    /// 把所有 <see cref="Picker"/> 的 <see cref="Picker.IsOpen"/> 复位为 false。
+    ///
+    /// MAUI（10.0.20）的 PickerHandler 只在 OnClick 里把 IsOpen 置 true，
+    /// 关闭对话框时只把 IsFocused 置 false，<b>从不把 IsOpen 写回 false</b>
+    /// （对比 DatePicker/TimePicker 都有对应的 HidePickerDialog）。
+    /// 而 IsOpen 属于属性映射键，处理器每次重建都会跑一遍全量映射，
+    /// MapIsOpen 看到 true 就调 ShowDialog —— 于是「点开过一次选择框」之后，
+    /// 每次进入本页都会自动弹出同一个 Picker 的选择框（内容取自当前数据）。
+    /// 页面是单例复用的，IsOpen 会一直挂在 true 上，所以必须由我们复位。
     /// </summary>
-    private void ClearPickerFocus()
+    private void ResetPickerDialogs()
     {
         var nodes = new Stack<IVisualTreeElement>();
         nodes.Push(this);
@@ -192,11 +196,7 @@ public partial class PkmEditorPage : ContentPage
             {
                 try
                 {
-                    if (picker.IsFocused) picker.Unfocus();
-#if ANDROID
-                    if (picker.Handler?.PlatformView is Android.Views.View pv && pv.IsFocused)
-                        pv.ClearFocus();
-#endif
+                    if (picker.IsOpen) picker.IsOpen = false;
                 }
                 catch { /* 控件可能已脱离视图树，忽略 */ }
             }
