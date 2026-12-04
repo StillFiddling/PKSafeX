@@ -24,6 +24,15 @@ public partial class PkmEditorPage : ContentPage
     private int  _currentTab = 0;
     private LegalityAnalysis? _legalityResult;
 
+    /// <summary>载入时的 PID 文本，用来判断用户是否真的改过 PID 框。</summary>
+    private string _loadedPidText = "";
+    /// <summary>用户是否亲手拨过闪光开关（载入/刷新时的赋值不算）。</summary>
+    private bool _shinyTouched;
+    /// <summary>填充或刷新控件期间为 true，用来吞掉控件自身触发的事件。</summary>
+    private bool _populating;
+    /// <summary>应用改动前的拦截原因（目前只有「性别与物种不匹配」）。</summary>
+    private string? _applyError;
+
     private int[]      _focusRow = new int[6];
     private Border[][] _tabRows  = null!;
     private CancellationTokenSource? _dpadRepeatCts;
@@ -65,6 +74,9 @@ public partial class PkmEditorPage : ContentPage
         LanguagePicker.Items.Add("Spanish (LATAM)");
 
         BuildTabRows();
+
+        // 用户亲手拨开关才算「想改闪光」，避免载入/刷新时的赋值被当成意图。
+        ShinySwitch.Toggled += OnShinyToggled;
     }
 
     private void BuildTabRows()
@@ -296,6 +308,7 @@ public partial class PkmEditorPage : ContentPage
     private void MoveFocus(int delta)
     {
         var rows = _tabRows[_currentTab];
+        if (rows.Length == 0) return;   // 合法性页是只读的，没有可导航行
         int next = Math.Clamp(_focusRow[_currentTab] + delta, 0, rows.Length - 1);
         _focusRow[_currentTab] = next;
         UpdateRowHighlight();
@@ -306,7 +319,9 @@ public partial class PkmEditorPage : ContentPage
 
     private void AdjustCurrentRow(int delta)
     {
-        var row = _tabRows[_currentTab][_focusRow[_currentTab]];
+        var rows = _tabRows[_currentTab];
+        if (rows.Length == 0) return;   // 合法性页没有可调整的控件
+        var row = rows[Math.Clamp(_focusRow[_currentTab], 0, rows.Length - 1)];
         var tag = row.StyleId;
         if (string.IsNullOrEmpty(tag)) return;
 
@@ -360,7 +375,7 @@ public partial class PkmEditorPage : ContentPage
             _          => null,
         };
 
-        if (picker is null) return;
+        if (picker is null || !picker.IsEnabled) return;
         int count = picker.Items.Count;
         if (count == 0) return;
         picker.SelectedIndex = Math.Clamp(picker.SelectedIndex + delta, 0, count - 1);
@@ -528,6 +543,8 @@ public partial class PkmEditorPage : ContentPage
     private void PopulateControls()
     {
         var pk = _pk!;
+        _populating   = true;
+        _shinyTouched = false;
         var speciesName = pk.Species < _strings.specieslist.Length
             ? _strings.specieslist[pk.Species] : pk.Species.ToString();
 
@@ -580,7 +597,8 @@ public partial class PkmEditorPage : ContentPage
 
         // Misc
         HappinessEntry.Text = pk.CurrentFriendship.ToString();
-        PIDEntry.Text = pk.PID.ToString("X8");
+        _loadedPidText = pk.PID.ToString("X8");
+        PIDEntry.Text  = _loadedPidText;
         if (pk is IAppliedMarkings7 m7)
         {
             MarkCircle.IsChecked   = m7.MarkingCircle   != MarkingColor.None;
@@ -609,6 +627,28 @@ public partial class PkmEditorPage : ContentPage
             MarkDiamond.IsChecked  = false;
         }
         // HeldItem picker is populated lazily on tab switch
+
+        UpdateDerivedFieldLocks(pk);
+        _populating = false;
+    }
+
+    /// <summary>
+    /// Gen3/4 的性格、Gen1-3 的性别是对应格式里的派生值，直接赋值会被核心静默丢弃。
+    /// 与其让用户以为改成功，不如置灰并说明原因。
+    /// </summary>
+    private void UpdateDerivedFieldLocks(PKM pk)
+    {
+        var natureLocked = pk.Format is 1 or 2 or 3 or 4;
+        var genderLocked = pk.Format is 1 or 2 or 3;
+        NaturePicker.IsEnabled = !natureLocked;
+        GenderPicker.IsEnabled = !genderLocked;
+        NatureLabel.Text = natureLocked ? "性格（派生）" : "性格";
+        GenderLabel.Text = genderLocked ? "性别（派生）" : "性别";
+    }
+
+    private void OnShinyToggled(object? sender, ToggledEventArgs e)
+    {
+        if (!_populating) _shinyTouched = true;
     }
 
     private void EnsureMovesPopulated()
@@ -683,10 +723,10 @@ public partial class PkmEditorPage : ContentPage
     private async void OnSaveTapped(object? sender, TappedEventArgs e)
         => await SaveAsync(announce: true);
 
-    /// <summary>工具栏 / 手柄的「保存」：写回后返回箱子页（保持原有行为）。</summary>
+    /// <summary>工具栏 / 手柄的「保存」：写回成功才返回箱子页，失败留在本页不丢改动。</summary>
     private async void OnSaveClicked(object? sender, EventArgs e)
     {
-        await SaveAsync(announce: true);
+        if (!await SaveAsync(announce: true)) return;
         await Shell.Current.GoToAsync("..");
     }
 
@@ -732,21 +772,26 @@ public partial class PkmEditorPage : ContentPage
     /// <summary>给所有输入控件挂「一改就置 dirty」的监听；PopulateControls 期间先关掉。</summary>
     private void HookDirtySignals()
     {
-        if (_signalsHooked) return;   // 页面实例复用：事件只挂一次，否则每次进场都会叠加订阅
-        _dirtyHooked = false;
-        HookDirtySignalsRecursive(this);
+        if (!_signalsHooked)
+        {
+            HookDirtySignalsRecursive(this);
+            _signalsHooked = true;
+        }
+        // 事件只挂一次（页面实例复用），但「闸门」每次进场都要重新打开，
+        // 否则第二次进编辑器起，所有改动都不会再置脏。
         _dirtyHooked = true;
-        _signalsHooked = true;
     }
 
     private void HookDirtySignalsRecursive(IVisualTreeElement el)
     {
+        // 只挂「值会变」的控件。以前连 Button 也挂，结果点页签、点返回都算改动，
+        // 明明没改东西也会弹「改动尚未保存」，还会白写一次存档。
+        // ± 按钮不需要单独挂：它们改的是 Entry/Picker，已经由下面的事件接住。
         if (el is Entry entry)         entry.TextChanged           += (_, _) => MarkDirty();
         else if (el is Editor editor)  editor.TextChanged          += (_, _) => MarkDirty();
         else if (el is Picker picker)  picker.SelectedIndexChanged += (_, _) => MarkDirty();
         else if (el is Switch sw)      sw.Toggled                  += (_, _) => MarkDirty();
         else if (el is CheckBox box)   box.CheckedChanged          += (_, _) => MarkDirty();
-        else if (el is Button btn)     btn.Clicked                 += (_, _) => MarkDirty();
 
         foreach (var child in el.GetVisualChildren())
             HookDirtySignalsRecursive(child);
@@ -756,7 +801,11 @@ public partial class PkmEditorPage : ContentPage
     private async Task<bool> SaveAsync(bool announce)
     {
         if (_pk is null || _session.ActiveSave is null) return false;
-        ApplyChanges();
+        if (!TryApplyChanges())
+        {
+            await DisplayAlertAsync("这次没法保存", _applyError ?? "改动未能应用。", "OK");
+            return false;
+        }
 
         if (string.IsNullOrEmpty(_session.ActiveSaveFileUri))
         {
@@ -806,8 +855,7 @@ public partial class PkmEditorPage : ContentPage
                 Toast("已写回存档文件");
             }
 
-            _dirty = false;
-            RefreshSaveButton();
+            RefreshAfterSave();
             return true;
         }
         catch (Exception ex)
@@ -815,6 +863,27 @@ public partial class PkmEditorPage : ContentPage
             await DisplayAlertAsync("写回失败", ex.Message, "OK");
             return false;
         }
+    }
+
+    /// <summary>
+    /// 写回成功后回读控件：闪光开关、PID 文本、个体值（Gen1-2 闪光会改写 DV）、
+    /// 标题与立绘都按真实值重画，别让用户以为改动没生效。
+    /// </summary>
+    private void RefreshAfterSave()
+    {
+        var wasHooked = _dirtyHooked;
+        _dirtyHooked = false;          // 重填控件不算用户改动
+        try { PopulateControls(); }
+        finally { _dirtyHooked = wasHooked; }
+
+        _legalityResult    = null;
+        LegalityBadge.Text = "";
+        SpriteCanvas.InvalidateSurface();
+
+        _dirty = false;
+        RefreshSaveButton();
+
+        if (_currentTab == 5) _ = RunLegalityAsync();   // 合法性结论已过期，当场重算
     }
 
     /// <summary>返回（含系统返回/滑动返回）：有未保存改动先问是否保存。</summary>
@@ -853,30 +922,27 @@ public partial class PkmEditorPage : ContentPage
     private async void OnBackClicked(object sender, EventArgs e)
         => await ConfirmLeaveAsync();
 
-    private void ApplyChanges()
+    /// <summary>
+    /// 把界面上的值写进 <see cref="_pk"/>。返回 false 表示这次改动不能安全应用
+    /// （目前只有「性别与物种不匹配、又要求生成闪光」这一种），原因在 <see cref="_applyError"/>。
+    /// </summary>
+    private bool TryApplyChanges()
     {
         var pk = _pk!;
+        _applyError = null;
 
         pk.Nickname = NicknameEntry.Text ?? pk.Nickname;
 
         if (byte.TryParse(LevelEntry.Text, out var lvl) && lvl is >= 1 and <= 100)
             pk.CurrentLevel = lvl;
 
-        if (NaturePicker.SelectedIndex >= 0)
-        {
+        // Gen3/4 的性格由 PID 派生（PID % 25），条目已在载入时置灰；这里再兜一层。
+        if (NaturePicker.IsEnabled && NaturePicker.SelectedIndex >= 0)
             pk.Nature = (Nature)NaturePicker.SelectedIndex;
-            // StatNature removed in PKHeX 261018 core; Nature is the stat nature by default
-        }
 
-        if (GenderPicker.SelectedIndex >= 0)
+        // Gen1-3 的性别由 PID / 个体值派生，条目已在载入时置灰。
+        if (GenderPicker.IsEnabled && GenderPicker.SelectedIndex >= 0)
             pk.Gender = (byte)GenderPicker.SelectedIndex;
-
-        // Shiny — uses PKM.SetShiny() / SetUnshiny() to keep PID consistent
-        if (ShinySwitch.IsToggled != pk.IsShiny)
-        {
-            if (ShinySwitch.IsToggled) pk.SetShiny();
-            else pk.SetUnshiny();
-        }
 
         if (TryParseRange(IvHpEntry.Text,  0, 31, out var v)) pk.IV_HP  = v;
         if (TryParseRange(IvAtkEntry.Text, 0, 31, out v))     pk.IV_ATK = v;
@@ -918,8 +984,33 @@ public partial class PkmEditorPage : ContentPage
         if (_heldItemsPopulated && HeldItemPicker.SelectedIndex >= 0)
             pk.HeldItem = HeldItemPicker.SelectedIndex;
 
-        if (uint.TryParse(PIDEntry.Text, System.Globalization.NumberStyles.HexNumber, null, out var pid))
+        // PID：只有用户真的改过这个文本框才写入。载入值不算改动 —— 否则会把
+        // SetShiny() 刚算出的闪光 PID 又覆盖回旧值（1.2.0 里「闪光改不动」就是这么产生的）。
+        var pidText = (PIDEntry.Text ?? string.Empty).Trim();
+        uint pid = 0;
+        var pidParsed = pidText.Length > 0
+                        && uint.TryParse(pidText, System.Globalization.NumberStyles.HexNumber, null, out pid);
+        var pidEdited = pidParsed
+                        && !string.Equals(pidText, _loadedPidText, StringComparison.OrdinalIgnoreCase);
+        if (pk.Format <= 2)
+            pidEdited = false;   // Gen1-2 没有真正的 PID（读写都是空实现），这个框只是摆设
+        if (pidEdited)
             pk.PID = pid;
+
+        // 闪光放在最后：它依赖 PID / TID / SID，Gen1-2 还依赖个体值 DV。
+        // 只在用户亲手拨过开关时应用；手动改过 PID 时以 PID 为准，不重算，
+        // 避免两个入口互相覆盖。
+        if (!pidEdited && _shinyTouched && ShinySwitch.IsToggled != pk.IsShiny)
+        {
+            if (!CanRerollShiny(pk))
+            {
+                _applyError = "这只宝可梦的性别显示为「—」，但该物种是有性别的。"
+                            + "闪光需要按性别重算 PID，这种组合算不出来，请先把性别改回 ♂ 或 ♀ 再保存。";
+                return false;
+            }
+            if (ShinySwitch.IsToggled) pk.SetShiny();
+            else pk.SetUnshiny();
+        }
 
         if (pk is IAppliedMarkings7 wm7)
         {
@@ -946,6 +1037,21 @@ public partial class PkmEditorPage : ContentPage
             wm3.MarkingSquare   = MarkSquare.IsChecked;
             wm3.MarkingHeart    = MarkHeart.IsChecked;
         }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Gen1-2 的闪光由个体值决定（不走 PID 循环），Gen6+ 直接随机取 PID；
+    /// 只有 Gen3-5 的重掷循环要求「性别与物种匹配」，性别填成「—」时会永远排不出结果。
+    /// </summary>
+    private static bool CanRerollShiny(PKM pk)
+    {
+        if (pk.Format <= 2) return true;
+        if (pk.Version is 0 || pk.Version >= GameVersion.X) return true;
+        var gt = PersonalTable.B2W2[pk.Species].Gender;
+        if (PersonalInfo.IsSingleGender(gt)) return true;
+        return pk.Gender != 2;
     }
 
     private static bool TryParseRange(string? text, int min, int max, out int value)
