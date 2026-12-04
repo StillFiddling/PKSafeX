@@ -24,6 +24,15 @@ public partial class PkmEditorPage : ContentPage
     private int  _currentTab = 0;
     private LegalityAnalysis? _legalityResult;
 
+    /// <summary>载入时的 PID 文本，用来判断用户是否真的改过 PID 框。</summary>
+    private string _loadedPidText = "";
+    /// <summary>用户是否亲手拨过闪光开关（载入/刷新时的赋值不算）。</summary>
+    private bool _shinyTouched;
+    /// <summary>填充或刷新控件期间为 true，用来吞掉控件自身触发的事件。</summary>
+    private bool _populating;
+    /// <summary>应用改动前的拦截原因（目前只有「性别与物种不匹配」）。</summary>
+    private string? _applyError;
+
     private int[]      _focusRow = new int[6];
     private Border[][] _tabRows  = null!;
     private CancellationTokenSource? _dpadRepeatCts;
@@ -65,6 +74,9 @@ public partial class PkmEditorPage : ContentPage
         LanguagePicker.Items.Add("Spanish (LATAM)");
 
         BuildTabRows();
+
+        // 用户亲手拨开关才算「想改闪光」，避免载入/刷新时的赋值被当成意图。
+        ShinySwitch.Toggled += OnShinyToggled;
     }
 
     private void BuildTabRows()
@@ -115,6 +127,11 @@ public partial class PkmEditorPage : ContentPage
 
         _secondary.Show();
 
+        // 页面单例复用：进场先复位选择框的打开状态。
+        // 若上一次是「点开选择框后没选就返回」，IsOpen 会被 MAUI 一直留在 true 上，
+        // 处理器重建时 MapIsOpen 就会把选择框再弹一次。
+        ResetPickerDialogs();
+
         if (_session.ActiveSave is null) return;
 
         _pk = _isParty
@@ -135,6 +152,9 @@ public partial class PkmEditorPage : ContentPage
 
         await _sprites.PreloadBoxAsync([_pk]);
         SpriteCanvas.InvalidateSurface();   // 立绘到位后重绘
+
+        // 填充与布局过程中若已有选择框被弹开（IsOpen 残留），这里再兜一次底。
+        ResetPickerDialogs();
     }
 
     protected override void OnDisappearing()
@@ -145,10 +165,44 @@ public partial class PkmEditorPage : ContentPage
         GamepadRouter.KeyReceived -= OnGamepadKey;
 #endif
         StopDpadRepeat();
+        // 离开时把 IsOpen 复位：MAUI 关闭选择框时不会重置它，
+        // 留着 true 会让下次进入本页时处理器重建又把选择框弹出来。
+        ResetPickerDialogs();
         // 复用实例：清掉路由参数残留，下一次没带 party 参数时不会沿用上次的值
         _isParty   = false;
         _boxIndex  = 0;
         _slotIndex = 0;
+    }
+
+    /// <summary>
+    /// 把所有 <see cref="Picker"/> 的 <see cref="Picker.IsOpen"/> 复位为 false。
+    ///
+    /// MAUI（10.0.20）的 PickerHandler 只在 OnClick 里把 IsOpen 置 true，
+    /// 关闭对话框时只把 IsFocused 置 false，<b>从不把 IsOpen 写回 false</b>
+    /// （对比 DatePicker/TimePicker 都有对应的 HidePickerDialog）。
+    /// 而 IsOpen 属于属性映射键，处理器每次重建都会跑一遍全量映射，
+    /// MapIsOpen 看到 true 就调 ShowDialog —— 于是「点开过一次选择框」之后，
+    /// 每次进入本页都会自动弹出同一个 Picker 的选择框（内容取自当前数据）。
+    /// 页面是单例复用的，IsOpen 会一直挂在 true 上，所以必须由我们复位。
+    /// </summary>
+    private void ResetPickerDialogs()
+    {
+        var nodes = new Stack<IVisualTreeElement>();
+        nodes.Push(this);
+        while (nodes.Count > 0)
+        {
+            var el = nodes.Pop();
+            if (el is Picker picker)
+            {
+                try
+                {
+                    if (picker.IsOpen) picker.IsOpen = false;
+                }
+                catch { /* 控件可能已脱离视图树，忽略 */ }
+            }
+            foreach (var child in el.GetVisualChildren())
+                nodes.Push(child);
+        }
     }
 
     private void StopDpadRepeat()
@@ -184,23 +238,38 @@ public partial class PkmEditorPage : ContentPage
     private void SwitchTab(int tab)
     {
         _currentTab = tab;
-        StatsPanel.IsVisible  = tab == 0;
-        MovesPanel.IsVisible  = tab == 1;
-        MetPanel.IsVisible    = tab == 2;
-        OTPanel.IsVisible     = tab == 3;
-        MiscPanel.IsVisible   = tab == 4;
-        LegalPanel.IsVisible  = tab == 5;
 
-        if (tab == 1)
-            EnsureMovesPopulated();
-        if (tab == 4)
-            EnsureHeldItemsPopulated();
-        if (tab == 5)
-            _ = RunLegalityAsync();
+        // 面板显示/隐藏会让系统在 layout 阶段重放控件值（setText 即使值没变也会回调
+        // TextWatcher），这类回放不是用户改动。同步阶段的回放直接在闸门里吞掉；
+        // 拖到 layout 之后才到的回放由 MarkDirty 的「按真实值复核」兜住。
+        var hookedWas = _dirtyHooked;
+        _dirtyHooked = false;
+        try
+        {
+            StatsPanel.IsVisible  = tab == 0;
+            MovesPanel.IsVisible  = tab == 1;
+            MetPanel.IsVisible    = tab == 2;
+            OTPanel.IsVisible     = tab == 3;
+            MiscPanel.IsVisible   = tab == 4;
+            LegalPanel.IsVisible  = tab == 5;
 
-        UpdateTabHighlights();
-        UpdateRowHighlight();
-        _ = TabScrollView.ScrollToAsync(0, 0, false);
+            if (tab == 1)
+                EnsureMovesPopulated();
+            if (tab == 4)
+                EnsureHeldItemsPopulated();
+            if (tab == 5)
+                _ = RunLegalityAsync();
+
+            UpdateTabHighlights();
+            UpdateRowHighlight();
+            _ = TabScrollView.ScrollToAsync(0, 0, false);
+        }
+        finally
+        {
+            _dirtyHooked = hookedWas;
+            // 切完按真实值复核一次：布局回放若已同步到控件，这里就能立刻纠正。
+            RefreshDirtyNow();
+        }
     }
 
     private void UpdateTabHighlights()
@@ -296,6 +365,7 @@ public partial class PkmEditorPage : ContentPage
     private void MoveFocus(int delta)
     {
         var rows = _tabRows[_currentTab];
+        if (rows.Length == 0) return;   // 合法性页是只读的，没有可导航行
         int next = Math.Clamp(_focusRow[_currentTab] + delta, 0, rows.Length - 1);
         _focusRow[_currentTab] = next;
         UpdateRowHighlight();
@@ -306,7 +376,9 @@ public partial class PkmEditorPage : ContentPage
 
     private void AdjustCurrentRow(int delta)
     {
-        var row = _tabRows[_currentTab][_focusRow[_currentTab]];
+        var rows = _tabRows[_currentTab];
+        if (rows.Length == 0) return;   // 合法性页没有可调整的控件
+        var row = rows[Math.Clamp(_focusRow[_currentTab], 0, rows.Length - 1)];
         var tag = row.StyleId;
         if (string.IsNullOrEmpty(tag)) return;
 
@@ -360,7 +432,7 @@ public partial class PkmEditorPage : ContentPage
             _          => null,
         };
 
-        if (picker is null) return;
+        if (picker is null || !picker.IsEnabled) return;
         int count = picker.Items.Count;
         if (count == 0) return;
         picker.SelectedIndex = Math.Clamp(picker.SelectedIndex + delta, 0, count - 1);
@@ -528,6 +600,8 @@ public partial class PkmEditorPage : ContentPage
     private void PopulateControls()
     {
         var pk = _pk!;
+        _populating   = true;
+        _shinyTouched = false;
         var speciesName = pk.Species < _strings.specieslist.Length
             ? _strings.specieslist[pk.Species] : pk.Species.ToString();
 
@@ -580,7 +654,8 @@ public partial class PkmEditorPage : ContentPage
 
         // Misc
         HappinessEntry.Text = pk.CurrentFriendship.ToString();
-        PIDEntry.Text = pk.PID.ToString("X8");
+        _loadedPidText = pk.PID.ToString("X8");
+        PIDEntry.Text  = _loadedPidText;
         if (pk is IAppliedMarkings7 m7)
         {
             MarkCircle.IsChecked   = m7.MarkingCircle   != MarkingColor.None;
@@ -609,6 +684,49 @@ public partial class PkmEditorPage : ContentPage
             MarkDiamond.IsChecked  = false;
         }
         // HeldItem picker is populated lazily on tab switch
+
+        // 招式 / 道具选择器是延迟填充的：选项只加一次，但选中项必须按当前这只重定位。
+        // 之前这份重定位只在「第一次打开该页签」时做，于是换到第二只宝可梦后，
+        // 选择器还停在上一只的招式上 —— 一保存就会把别人的招式写进去。
+        if (_movesPopulated) SetMoveSelection(pk);
+        if (_heldItemsPopulated) SetHeldItemSelection(pk);
+
+        UpdateDerivedFieldLocks(pk);
+        _populating = false;
+        CaptureBaseline();               // 此刻的控件值就是「原始状态」，之后一切以它为准
+    }
+
+    private void SetMoveSelection(PKM pk)
+    {
+        var count = Move1Picker.Items.Count;
+        Move1Picker.SelectedIndex = pk.Move1 < count ? pk.Move1 : 0;
+        Move2Picker.SelectedIndex = pk.Move2 < count ? pk.Move2 : 0;
+        Move3Picker.SelectedIndex = pk.Move3 < count ? pk.Move3 : 0;
+        Move4Picker.SelectedIndex = pk.Move4 < count ? pk.Move4 : 0;
+    }
+
+    private void SetHeldItemSelection(PKM pk)
+    {
+        HeldItemPicker.SelectedIndex = pk.HeldItem < HeldItemPicker.Items.Count ? pk.HeldItem : 0;
+    }
+
+    /// <summary>
+    /// Gen3/4 的性格、Gen1-3 的性别是对应格式里的派生值，直接赋值会被核心静默丢弃。
+    /// 与其让用户以为改成功，不如置灰并说明原因。
+    /// </summary>
+    private void UpdateDerivedFieldLocks(PKM pk)
+    {
+        var natureLocked = pk.Format is 1 or 2 or 3 or 4;
+        var genderLocked = pk.Format is 1 or 2 or 3;
+        NaturePicker.IsEnabled = !natureLocked;
+        GenderPicker.IsEnabled = !genderLocked;
+        NatureLabel.Text = natureLocked ? "性格（派生）" : "性格";
+        GenderLabel.Text = genderLocked ? "性别（派生）" : "性别";
+    }
+
+    private void OnShinyToggled(object? sender, ToggledEventArgs e)
+    {
+        if (!_populating) _shinyTouched = true;
     }
 
     private void EnsureMovesPopulated()
@@ -616,23 +734,30 @@ public partial class PkmEditorPage : ContentPage
         if (_movesPopulated) return;
         _movesPopulated = true;
 
-        var moves = _strings.movelist;
-        foreach (var m in moves)
+        var hookedWas = _dirtyHooked;
+        _dirtyHooked = false;    // 填选项、定位选中项都不是用户改动
+        try
         {
-            var name = string.IsNullOrWhiteSpace(m) ? "—" : m;
-            Move1Picker.Items.Add(name);
-            Move2Picker.Items.Add(name);
-            Move3Picker.Items.Add(name);
-            Move4Picker.Items.Add(name);
+            var moves = _strings.movelist;
+            foreach (var m in moves)
+            {
+                var name = string.IsNullOrWhiteSpace(m) ? "—" : m;
+                Move1Picker.Items.Add(name);
+                Move2Picker.Items.Add(name);
+                Move3Picker.Items.Add(name);
+                Move4Picker.Items.Add(name);
+            }
+
+            if (_pk is { } pk)
+                SetMoveSelection(pk);
+        }
+        finally
+        {
+            _dirtyHooked = hookedWas;
         }
 
-        if (_pk is { } pk)
-        {
-            Move1Picker.SelectedIndex = pk.Move1 < moves.Length ? pk.Move1 : 0;
-            Move2Picker.SelectedIndex = pk.Move2 < moves.Length ? pk.Move2 : 0;
-            Move3Picker.SelectedIndex = pk.Move3 < moves.Length ? pk.Move3 : 0;
-            Move4Picker.SelectedIndex = pk.Move4 < moves.Length ? pk.Move4 : 0;
-        }
+        // 延迟填充前这 4 个选择器是空的（基线 -1），填完的选中项才是原始值。
+        RecaptureBaseline(Move1Picker, Move2Picker, Move3Picker, Move4Picker);
     }
 
     private void EnsureHeldItemsPopulated()
@@ -640,13 +765,24 @@ public partial class PkmEditorPage : ContentPage
         if (_heldItemsPopulated) return;
         _heldItemsPopulated = true;
 
-        HeldItemPicker.Items.Add("None");
-        var items = _strings.itemlist;
-        for (int i = 1; i < items.Length; i++)
-            HeldItemPicker.Items.Add(string.IsNullOrWhiteSpace(items[i]) ? $"#{i}" : items[i]);
+        var hookedWas = _dirtyHooked;
+        _dirtyHooked = false;
+        try
+        {
+            HeldItemPicker.Items.Add("None");
+            var items = _strings.itemlist;
+            for (int i = 1; i < items.Length; i++)
+                HeldItemPicker.Items.Add(string.IsNullOrWhiteSpace(items[i]) ? $"#{i}" : items[i]);
 
-        if (_pk is { } pk)
-            HeldItemPicker.SelectedIndex = pk.HeldItem < HeldItemPicker.Items.Count ? pk.HeldItem : 0;
+            if (_pk is { } pk)
+                SetHeldItemSelection(pk);
+        }
+        finally
+        {
+            _dirtyHooked = hookedWas;
+        }
+
+        RecaptureBaseline(HeldItemPicker);
     }
 
     private void OnSpritePaint(object sender, SKPaintSurfaceEventArgs e)
@@ -683,10 +819,10 @@ public partial class PkmEditorPage : ContentPage
     private async void OnSaveTapped(object? sender, TappedEventArgs e)
         => await SaveAsync(announce: true);
 
-    /// <summary>工具栏 / 手柄的「保存」：写回后返回箱子页（保持原有行为）。</summary>
+    /// <summary>工具栏 / 手柄的「保存」：写回成功才返回箱子页，失败留在本页不丢改动。</summary>
     private async void OnSaveClicked(object? sender, EventArgs e)
     {
-        await SaveAsync(announce: true);
+        if (!await SaveAsync(announce: true)) return;
         await Shell.Current.GoToAsync("..");
     }
 
@@ -696,22 +832,109 @@ public partial class PkmEditorPage : ContentPage
     private bool _dirtyHooked;
     /// <summary>脏标记事件是否已挂过。页面实例被复用（AddSingleton），只能挂一次。</summary>
     private bool _signalsHooked;
+    /// <summary>载入时的控件值基线：脏不脏以「当前值和基线比」为准，不靠事件推断。</summary>
+    private readonly Dictionary<object, string> _baseline = new();
+    /// <summary>复核序号，用来丢弃过期的延迟复核。</summary>
+    private int _dirtyEpoch;
 
 #if ANDROID
     /// <summary>系统返回 / 手势返回：与 B 一致 —— 有未保存改动就先问是否保存。</summary>
     private bool HandleBackAction()
     {
+        RefreshDirtyNow();
         if (!_dirty) return false;
         _ = ConfirmLeaveAsync();
         return true;
     }
 #endif
 
+    /// <summary>
+    /// 只表示「收到了一个可能来自用户的改动信号」。真正的脏判定交给
+    /// <see cref="RefreshDirtyNow"/>：控件值必须与载入基线不同，才算改过。
+    /// 这样无论系统在什么时候重放控件值，都不会误报，按钮也不会闪。
+    /// </summary>
     private void MarkDirty()
     {
-        if (!_dirtyHooked || _dirty) return;
-        _dirty = true;
+        if (!_dirtyHooked || _populating) return;
+        ScheduleDirtyRecheck();
+    }
+
+    /// <summary>等改动停下来再判定；布局重放引发的假信号会在这一步被忽略。</summary>
+    private async void ScheduleDirtyRecheck()
+    {
+        var epoch = ++_dirtyEpoch;
+        try { await Task.Delay(150); }
+        catch (TaskCanceledException) { return; }
+        if (epoch != _dirtyEpoch) return;   // 期间又有新信号，交给最新那次
+        RefreshDirtyNow();
+    }
+
+    /// <summary>按「控件当前值 vs 载入基线」重新判定脏状态，并同步按钮外观。</summary>
+    private void RefreshDirtyNow()
+    {
+        if (!_dirtyHooked || _populating) return;
+        var changed = HasRealChanges();
+        if (changed == _dirty) return;
+        _dirty = changed;
         RefreshSaveButton();
+    }
+
+    /// <summary>当前控件值是否真的与载入基线不同。</summary>
+    private bool HasRealChanges()
+    {
+        if (_pk is null || _baseline.Count == 0) return false;
+        var nodes = new Stack<IVisualTreeElement>();
+        nodes.Push(this);
+        while (nodes.Count > 0)
+        {
+            var el = nodes.Pop();
+            // 选择器被系统重置成「未选中」(-1) 不算用户意图：延迟填充期间本来就没有选中项，
+            // 重放时也可能短暂回到 -1。真正的用户操作一定落在 0 或以上。
+            if (el is Picker np && np.SelectedIndex < 0) { /* 跳过比较 */ }
+            else if (el is Entry or Editor or Picker or Switch or CheckBox)
+            {
+                if (_baseline.TryGetValue(el, out var before)
+                    && !string.Equals(before, ReadControlValue(el), StringComparison.Ordinal))
+                    return true;
+            }
+            foreach (var child in el.GetVisualChildren())
+                nodes.Push(child);
+        }
+        return false;
+    }
+
+    private static string ReadControlValue(object el) => el switch
+    {
+        Entry e    => e.Text ?? "",
+        Editor ed  => ed.Text ?? "",
+        Picker p   => p.SelectedIndex.ToString(),
+        Switch s   => s.IsToggled ? "1" : "0",
+        CheckBox b => b.IsChecked ? "1" : "0",
+        _          => "",
+    };
+
+    /// <summary>把当前所有输入控件的值记为基线（在填充完成之后调用）。</summary>
+    private void CaptureBaseline()
+    {
+        _baseline.Clear();
+        var nodes = new Stack<IVisualTreeElement>();
+        nodes.Push(this);
+        while (nodes.Count > 0)
+        {
+            var el = nodes.Pop();
+            if (el is Entry or Editor or Picker or Switch or CheckBox)
+                _baseline[el] = ReadControlValue(el);
+            foreach (var child in el.GetVisualChildren())
+                nodes.Push(child);
+        }
+        _dirtyEpoch++;   // 旧基线上排队的复核作废
+    }
+
+    /// <summary>只刷指定控件的基线（延迟填充的选择器用：填完把当前选中项算作原始值）。</summary>
+    private void RecaptureBaseline(params View[] controls)
+    {
+        foreach (var c in controls)
+            _baseline[c] = ReadControlValue(c);
     }
 
     /// <summary>有改动时按钮点亮成蓝色「保存改动」，没有改动显示灰态「已保存」。</summary>
@@ -732,21 +955,26 @@ public partial class PkmEditorPage : ContentPage
     /// <summary>给所有输入控件挂「一改就置 dirty」的监听；PopulateControls 期间先关掉。</summary>
     private void HookDirtySignals()
     {
-        if (_signalsHooked) return;   // 页面实例复用：事件只挂一次，否则每次进场都会叠加订阅
-        _dirtyHooked = false;
-        HookDirtySignalsRecursive(this);
+        if (!_signalsHooked)
+        {
+            HookDirtySignalsRecursive(this);
+            _signalsHooked = true;
+        }
+        // 事件只挂一次（页面实例复用），但「闸门」每次进场都要重新打开，
+        // 否则第二次进编辑器起，所有改动都不会再置脏。
         _dirtyHooked = true;
-        _signalsHooked = true;
     }
 
     private void HookDirtySignalsRecursive(IVisualTreeElement el)
     {
+        // 只挂「值会变」的控件。以前连 Button 也挂，结果点页签、点返回都算改动，
+        // 明明没改东西也会弹「改动尚未保存」，还会白写一次存档。
+        // ± 按钮不需要单独挂：它们改的是 Entry/Picker，已经由下面的事件接住。
         if (el is Entry entry)         entry.TextChanged           += (_, _) => MarkDirty();
         else if (el is Editor editor)  editor.TextChanged          += (_, _) => MarkDirty();
         else if (el is Picker picker)  picker.SelectedIndexChanged += (_, _) => MarkDirty();
         else if (el is Switch sw)      sw.Toggled                  += (_, _) => MarkDirty();
         else if (el is CheckBox box)   box.CheckedChanged          += (_, _) => MarkDirty();
-        else if (el is Button btn)     btn.Clicked                 += (_, _) => MarkDirty();
 
         foreach (var child in el.GetVisualChildren())
             HookDirtySignalsRecursive(child);
@@ -756,7 +984,11 @@ public partial class PkmEditorPage : ContentPage
     private async Task<bool> SaveAsync(bool announce)
     {
         if (_pk is null || _session.ActiveSave is null) return false;
-        ApplyChanges();
+        if (!TryApplyChanges())
+        {
+            await DisplayAlertAsync("这次没法保存", _applyError ?? "改动未能应用。", "OK");
+            return false;
+        }
 
         if (string.IsNullOrEmpty(_session.ActiveSaveFileUri))
         {
@@ -806,8 +1038,7 @@ public partial class PkmEditorPage : ContentPage
                 Toast("已写回存档文件");
             }
 
-            _dirty = false;
-            RefreshSaveButton();
+            RefreshAfterSave();
             return true;
         }
         catch (Exception ex)
@@ -817,9 +1048,31 @@ public partial class PkmEditorPage : ContentPage
         }
     }
 
+    /// <summary>
+    /// 写回成功后回读控件：闪光开关、PID 文本、个体值（Gen1-2 闪光会改写 DV）、
+    /// 标题与立绘都按真实值重画，别让用户以为改动没生效。
+    /// </summary>
+    private void RefreshAfterSave()
+    {
+        var wasHooked = _dirtyHooked;
+        _dirtyHooked = false;          // 重填控件不算用户改动
+        try { PopulateControls(); }
+        finally { _dirtyHooked = wasHooked; }
+
+        _legalityResult    = null;
+        LegalityBadge.Text = "";
+        SpriteCanvas.InvalidateSurface();
+
+        _dirty = false;
+        RefreshSaveButton();
+
+        if (_currentTab == 5) _ = RunLegalityAsync();   // 合法性结论已过期，当场重算
+    }
+
     /// <summary>返回（含系统返回/滑动返回）：有未保存改动先问是否保存。</summary>
     private async Task<bool> ConfirmLeaveAsync()
     {
+        RefreshDirtyNow();   // 以真实控件值为准，不信事件留下的标记
         if (_dirty)
         {
             bool save = await DisplayAlertAsync("改动尚未保存",
@@ -834,6 +1087,7 @@ public partial class PkmEditorPage : ContentPage
 
     protected override bool OnBackButtonPressed()
     {
+        RefreshDirtyNow();
         if (_dirty)
         {
             _ = ConfirmLeaveAsync();
@@ -853,30 +1107,27 @@ public partial class PkmEditorPage : ContentPage
     private async void OnBackClicked(object sender, EventArgs e)
         => await ConfirmLeaveAsync();
 
-    private void ApplyChanges()
+    /// <summary>
+    /// 把界面上的值写进 <see cref="_pk"/>。返回 false 表示这次改动不能安全应用
+    /// （目前只有「性别与物种不匹配、又要求生成闪光」这一种），原因在 <see cref="_applyError"/>。
+    /// </summary>
+    private bool TryApplyChanges()
     {
         var pk = _pk!;
+        _applyError = null;
 
         pk.Nickname = NicknameEntry.Text ?? pk.Nickname;
 
         if (byte.TryParse(LevelEntry.Text, out var lvl) && lvl is >= 1 and <= 100)
             pk.CurrentLevel = lvl;
 
-        if (NaturePicker.SelectedIndex >= 0)
-        {
+        // Gen3/4 的性格由 PID 派生（PID % 25），条目已在载入时置灰；这里再兜一层。
+        if (NaturePicker.IsEnabled && NaturePicker.SelectedIndex >= 0)
             pk.Nature = (Nature)NaturePicker.SelectedIndex;
-            // StatNature removed in PKHeX 261018 core; Nature is the stat nature by default
-        }
 
-        if (GenderPicker.SelectedIndex >= 0)
+        // Gen1-3 的性别由 PID / 个体值派生，条目已在载入时置灰。
+        if (GenderPicker.IsEnabled && GenderPicker.SelectedIndex >= 0)
             pk.Gender = (byte)GenderPicker.SelectedIndex;
-
-        // Shiny — uses PKM.SetShiny() / SetUnshiny() to keep PID consistent
-        if (ShinySwitch.IsToggled != pk.IsShiny)
-        {
-            if (ShinySwitch.IsToggled) pk.SetShiny();
-            else pk.SetUnshiny();
-        }
 
         if (TryParseRange(IvHpEntry.Text,  0, 31, out var v)) pk.IV_HP  = v;
         if (TryParseRange(IvAtkEntry.Text, 0, 31, out v))     pk.IV_ATK = v;
@@ -918,8 +1169,33 @@ public partial class PkmEditorPage : ContentPage
         if (_heldItemsPopulated && HeldItemPicker.SelectedIndex >= 0)
             pk.HeldItem = HeldItemPicker.SelectedIndex;
 
-        if (uint.TryParse(PIDEntry.Text, System.Globalization.NumberStyles.HexNumber, null, out var pid))
+        // PID：只有用户真的改过这个文本框才写入。载入值不算改动 —— 否则会把
+        // SetShiny() 刚算出的闪光 PID 又覆盖回旧值（1.2.0 里「闪光改不动」就是这么产生的）。
+        var pidText = (PIDEntry.Text ?? string.Empty).Trim();
+        uint pid = 0;
+        var pidParsed = pidText.Length > 0
+                        && uint.TryParse(pidText, System.Globalization.NumberStyles.HexNumber, null, out pid);
+        var pidEdited = pidParsed
+                        && !string.Equals(pidText, _loadedPidText, StringComparison.OrdinalIgnoreCase);
+        if (pk.Format <= 2)
+            pidEdited = false;   // Gen1-2 没有真正的 PID（读写都是空实现），这个框只是摆设
+        if (pidEdited)
             pk.PID = pid;
+
+        // 闪光放在最后：它依赖 PID / TID / SID，Gen1-2 还依赖个体值 DV。
+        // 只在用户亲手拨过开关时应用；手动改过 PID 时以 PID 为准，不重算，
+        // 避免两个入口互相覆盖。
+        if (!pidEdited && _shinyTouched && ShinySwitch.IsToggled != pk.IsShiny)
+        {
+            if (!CanRerollShiny(pk))
+            {
+                _applyError = "这只宝可梦的性别显示为「—」，但该物种是有性别的。"
+                            + "闪光需要按性别重算 PID，这种组合算不出来，请先把性别改回 ♂ 或 ♀ 再保存。";
+                return false;
+            }
+            if (ShinySwitch.IsToggled) pk.SetShiny();
+            else pk.SetUnshiny();
+        }
 
         if (pk is IAppliedMarkings7 wm7)
         {
@@ -946,6 +1222,21 @@ public partial class PkmEditorPage : ContentPage
             wm3.MarkingSquare   = MarkSquare.IsChecked;
             wm3.MarkingHeart    = MarkHeart.IsChecked;
         }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Gen1-2 的闪光由个体值决定（不走 PID 循环），Gen6+ 直接随机取 PID；
+    /// 只有 Gen3-5 的重掷循环要求「性别与物种匹配」，性别填成「—」时会永远排不出结果。
+    /// </summary>
+    private static bool CanRerollShiny(PKM pk)
+    {
+        if (pk.Format <= 2) return true;
+        if (pk.Version is 0 || pk.Version >= GameVersion.X) return true;
+        var gt = PersonalTable.B2W2[pk.Species].Gender;
+        if (PersonalInfo.IsSingleGender(gt)) return true;
+        return pk.Gender != 2;
     }
 
     private static bool TryParseRange(string? text, int min, int max, out int value)

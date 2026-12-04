@@ -110,7 +110,7 @@
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
                             StrokeShape="RoundRectangle 6" Padding="8,6">
                         <Grid ColumnDefinitions="90,38,*,38">
-                            <Label Grid.Column="0" Text="性格"
+                            <Label Grid.Column="0" x:Name="NatureLabel" Text="性格"
                                    VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Pick:Nature"
                                     Clicked="OnPickerDec"
@@ -140,7 +140,7 @@
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
                             StrokeShape="RoundRectangle 6" Padding="8,6">
                         <Grid ColumnDefinitions="90,38,*,38">
-                            <Label Grid.Column="0" Text="性别"
+                            <Label Grid.Column="0" x:Name="GenderLabel" Text="性别"
                                    VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Pick:Gender"
                                     Clicked="OnPickerDec"
