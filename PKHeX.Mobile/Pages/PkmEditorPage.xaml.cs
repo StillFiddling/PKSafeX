@@ -846,7 +846,10 @@ public partial class PkmEditorPage : ContentPage
         while (nodes.Count > 0)
         {
             var el = nodes.Pop();
-            if (el is Entry or Editor or Picker or Switch or CheckBox)
+            // 选择器被系统重置成「未选中」(-1) 不算用户意图：延迟填充期间本来就没有选中项，
+            // 重放时也可能短暂回到 -1。真正的用户操作一定落在 0 或以上。
+            if (el is Picker np && np.SelectedIndex < 0) { /* 跳过比较 */ }
+            else if (el is Entry or Editor or Picker or Switch or CheckBox)
             {
                 if (_baseline.TryGetValue(el, out var before)
                     && !string.Equals(before, ReadControlValue(el), StringComparison.Ordinal))
