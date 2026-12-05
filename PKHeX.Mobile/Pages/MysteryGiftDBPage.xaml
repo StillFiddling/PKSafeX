@@ -7,10 +7,10 @@
 
     <!-- 第 1 列是横屏右栏（竖屏时宽度为 0，等于不存在） -->
     <Grid x:Name="RootGrid" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto"
-          ColumnDefinitions="*,Auto" BackgroundColor="{DynamicResource ThPageBg}">
+          ColumnDefinitions="*,0" BackgroundColor="{DynamicResource ThPageBg}">
 
-        <!-- Header -->
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto"
+        <!-- Header（横屏藏起来，标题让位给列表） -->
+        <Grid x:Name="HeaderBar" Grid.Row="0" ColumnDefinitions="*,Auto"
               BackgroundColor="{DynamicResource ThCardBg}"
               Padding="18,14,18,12">
             <Label Text="神秘礼物"
@@ -24,8 +24,8 @@
                    VerticalOptions="Center" />
         </Grid>
 
-        <!-- 礼物库（自备卡） -->
-        <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="10"
+        <!-- 礼物库（自备卡）：横屏时整行藏起来，内容搬进右栏 -->
+        <Grid x:Name="LibraryBar" Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="10"
               Padding="16,10,16,2" BackgroundColor="{DynamicResource ThCardBg}">
             <VerticalStackLayout Grid.Column="0" Spacing="1" VerticalOptions="Center">
                 <Label x:Name="LibraryCountLabel" FontFamily="Nunito" FontSize="11"
@@ -89,6 +89,7 @@
         <CollectionView Grid.Row="4" x:Name="GiftList"
                         SelectionMode="Single"
                         SelectionChanged="OnGiftSelected"
+                        Scrolled="OnGiftListScrolled"
                         BackgroundColor="Transparent"
                         Margin="14,6,14,0">
             <CollectionView.ItemsLayout>
@@ -174,23 +175,32 @@
                    TextColor="{DynamicResource ThTextPrimary}" />
         </Border>
 
-        <!-- ── 横屏右栏：导入礼物卡 + 我接收的礼物 平时在顶栏/底栏，横屏时搬到这里 ── -->
+        <!-- ── 横屏右栏：自备礼物卡信息（含导入）+ 我接收的礼物 ── -->
         <Border x:Name="SideRail" Grid.Column="1" Grid.RowSpan="6"
                 IsVisible="False" WidthRequest="150"
                 BackgroundColor="{DynamicResource ThCardBg}"
                 Stroke="{DynamicResource ThDivider}" StrokeThickness="1"
                 StrokeShape="RoundRectangle 0" Padding="12,14,12,12">
             <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
-                <Border StrokeShape="RoundRectangle 8" Padding="10,8"
-                        BackgroundColor="{DynamicResource ThHintBg}"
-                        Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1">
-                    <Border.GestureRecognizers>
-                        <TapGestureRecognizer Tapped="OnImportTapped" />
-                    </Border.GestureRecognizers>
-                    <Label Text="导入礼物卡" FontFamily="NunitoBold" FontSize="11"
-                           HorizontalTextAlignment="Center"
-                           TextColor="{DynamicResource ThTextPrimary}" />
-                </Border>
+                <VerticalStackLayout Grid.Row="0" Spacing="6">
+                    <Label Text="自备礼物卡" FontFamily="NunitoBold" FontSize="10"
+                           TextColor="{DynamicResource ThTextDim}" CharacterSpacing="1" />
+                    <Label x:Name="RailCountLabel" FontFamily="Nunito" FontSize="11"
+                           TextColor="{DynamicResource ThTextSecondary}" Text="0 张" />
+                    <Label x:Name="RailPathLabel" FontFamily="Nunito" FontSize="8"
+                           TextColor="{DynamicResource ThTextDim}"
+                           LineBreakMode="MiddleTruncation" MaxLines="2" />
+                    <Border StrokeShape="RoundRectangle 8" Padding="10,8"
+                            BackgroundColor="{DynamicResource ThHintBg}"
+                            Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnImportTapped" />
+                        </Border.GestureRecognizers>
+                        <Label Text="导入礼物卡" FontFamily="NunitoBold" FontSize="11"
+                               HorizontalTextAlignment="Center"
+                               TextColor="{DynamicResource ThTextPrimary}" />
+                    </Border>
+                </VerticalStackLayout>
 
                 <Border Grid.Row="2" StrokeShape="RoundRectangle 10" Padding="10,10"
                         BackgroundColor="{DynamicResource ThHintBg}"

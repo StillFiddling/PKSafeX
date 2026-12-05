@@ -76,6 +76,10 @@ public partial class MysteryGiftDBPage : ContentPage
             ? $"自备礼物卡：{count} 张（已并入列表）"
             : "自备礼物卡：0 张，点右侧导入";
         LibraryPathLabel.Text = MysteryGiftLibraryService.LibraryPath;
+
+        // 横屏右栏同一份信息
+        RailCountLabel.Text = count > 0 ? $"{count} 张（已并入列表）" : "0 张";
+        RailPathLabel.Text  = MysteryGiftLibraryService.LibraryPath;
     }
 
     private async void OnImportTapped(object? sender, TappedEventArgs e)
@@ -104,37 +108,89 @@ public partial class MysteryGiftDBPage : ContentPage
     }
 
     private bool? _landscape;
+    private int _orientToken;
+    private int _topIndex;
+
+    /// <summary>方向滞回阈值：长短边差不到 20% 就当「中间态」，保持原方向不动。</summary>
+    private const double OrientRatio = 1.2;
 
     protected override void OnSizeAllocated(double width, double height)
     {
         base.OnSizeAllocated(width, height);
         if (width <= 0 || height <= 0) return;
 
-        var landscape = width > height;
+        // 不用计时器猜方向：转屏过程中会连着来几个中间尺寸（如 375×340），
+        // 那些尺寸长短边差不多，用倍数阈值直接挡住；
+        // 只有明确超过 20% 才算换方向，避免中途套错一次横屏把列表量窄。
+        bool landscape;
+        if (_landscape is null)
+            landscape = width > height;
+        else if (width >= height * OrientRatio)
+            landscape = true;
+        else if (height >= width * OrientRatio)
+            landscape = false;
+        else
+            return;
+
         if (_landscape == landscape) return;
         _landscape = landscape;
+        _orientToken++;   // 作废上一次还没跑的滚动还原
         ApplyOrientationLayout(landscape);
     }
 
     /// <summary>
-    /// 横屏：右栏（150）出来，「导入礼物卡」和「我接收的礼物」两个入口都搬到右栏；
-    /// 竖屏反过来，第 1 列宽度归 0，等于不存在，原布局一点不变。
+    /// 横屏：右栏（150）出来，自备礼物卡信息 + 导入 + 我接收的礼物都在右栏，
+    /// 左边只剩搜索条和卡片列表；竖屏第 1 列直接给 0 宽，等于不存在。
+    /// 竖屏这里不能用 Auto：右栏虽然 IsVisible=false，Auto 还是可能按它的
+    /// WidthRequest=150 占位；显式 0 最稳。
     /// </summary>
     private void ApplyOrientationLayout(bool landscape)
     {
         RootGrid.ColumnDefinitions.Clear();
         RootGrid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
         RootGrid.ColumnDefinitions.Add(new ColumnDefinition(
-            landscape ? new GridLength(150) : GridLength.Auto));
+            landscape ? new GridLength(150) : new GridLength(0)));
 
         SideRail.IsVisible      = landscape;
+        HeaderBar.IsVisible     = !landscape;
+        LibraryBar.IsVisible    = !landscape;
         ImportButton.IsVisible  = !landscape;
         ReceivedEntry.IsVisible = !landscape;
+
+        RebuildGiftItems();
+    }
+
+    /// <summary>
+    /// 列宽变了以后，Android 那边的列表项未必会按新宽度重新量，
+    /// 会保持上一次量到的窄宽度。换一个 ItemsSource 实例强制重建一轮，
+    /// 再把滚动位置还原回去。
+    /// </summary>
+    private void RebuildGiftItems()
+    {
+        if (_filtered.Count == 0) return;
+        var top = _topIndex;
+        var token = _orientToken;
+        GiftList.ItemsSource = _filtered.ToList();
+        if (top > 0 && top < _filtered.Count)
+        {
+            Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(80), () =>
+            {
+                if (token != _orientToken) return;   // 期间又转屏/退出页面，就别再滚了
+                GiftList.ScrollTo(top, -1, ScrollToPosition.Start, false);
+            });
+        }
+    }
+
+    private void OnGiftListScrolled(object? sender, ItemsViewScrolledEventArgs e)
+    {
+        if (e.FirstVisibleItemIndex >= 0) _topIndex = e.FirstVisibleItemIndex;
     }
 
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        // 作废还没跑完的转屏延迟回调，别在已离场的页面上动列表
+        _orientToken++;
         // 补图任务随页面退出取消，别再往已离场的行上写数据
         _spriteCts?.Cancel();
         _spriteCts?.Dispose();
@@ -325,6 +381,7 @@ public partial class MysteryGiftDBPage : ContentPage
 
         if (_highlightedEntry is not null) { _highlightedEntry.IsHighlighted = false; _highlightedEntry = null; }
         _gpIndex = -1;
+        _topIndex = 0;   // 筛选后列表从顶部开始，转屏时别把旧位置还原回来
         GiftList.ItemsSource = _filtered;
     }
 
