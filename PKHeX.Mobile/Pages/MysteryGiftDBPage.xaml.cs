@@ -13,6 +13,7 @@ public partial class MysteryGiftDBPage : ContentPage
     private int _gpIndex = -1;
     private GiftEntry? _highlightedEntry;
     private DateTime _lastListNav = DateTime.MinValue;
+    private CancellationTokenSource? _spriteCts;
 
     private readonly SessionState _session;
 
@@ -37,6 +38,7 @@ public partial class MysteryGiftDBPage : ContentPage
             BuildIndex();
         ApplyFilter();
         UpdateSupportBanner();
+        StartShinySpriteTopUps();
     }
 
     /// <summary>
@@ -95,6 +97,7 @@ public partial class MysteryGiftDBPage : ContentPage
         BuildIndex();
         UpdateLibraryBar();
         ApplyFilter();
+        StartShinySpriteTopUps();
 
         await DisplayAlertAsync("已导入", $"{message}。当前自备卡 {MysteryGiftLibraryService.CountFiles()} 张。", "OK");
 #endif
@@ -103,6 +106,10 @@ public partial class MysteryGiftDBPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        // 补图任务随页面退出取消，别再往已离场的行上写数据
+        _spriteCts?.Cancel();
+        _spriteCts?.Dispose();
+        _spriteCts = null;
 #if ANDROID
         GamepadRouter.KeyReceived -= OnGamepadKey;
 #endif
@@ -190,19 +197,82 @@ public partial class MysteryGiftDBPage : ContentPage
         }
     }
 
-    /// <summary>本地 HOME 图优先（离线可用），没有才回落到网络；闪光必须带 shiny 位取图。</summary>
-    private static ImageSource LocalSpriteFirst(ushort species, byte form, bool shiny)
+    /// <summary>
+    /// 同步取图，只碰本地文件，**绝不返回网络 Uri**：
+    /// 闪光 → 闪光本地图；没有就退普通本地图占位，等 <see cref="TopUpShinySpritesAsync"/> 补真图。
+    /// （之前这里回落到 UriImageSource 直连 raw.githubusercontent，那域名在国内不通，
+    /// 结果没本地缓存的闪光礼物整片空白。）
+    /// </summary>
+    private static ImageSource? LocalSpriteFirst(ushort species, byte form, bool shiny)
     {
-        // 交给统一服务：它会按 shiny 选缩略/原图文件名，闪光走 -s 变体。
-        // 之前这里自己拼 "{slug}.png"，闪光礼物永远命中普通图（看起来像"取不到闪光图"）。
         if (HomeSpriteCacheService.TryGetLocalImageSource(species, form, shiny) is { } local)
             return local;
 
-        return new UriImageSource
+        // 闪光图还没落盘：先用普通图顶着，避免空白格；真图到了会替换掉
+        return shiny ? HomeSpriteCacheService.TryGetLocalImageSource(species, form, false) : null;
+    }
+
+    /// <summary>
+    /// 后台把缺的闪光图补下来（走统一管线：三源抢答 → 落盘 → 生成缩略）。
+    /// 礼包库里同一只宝可梦重复几十条，先按 slug 去重，只下真正缺的那几张。
+    /// </summary>
+    private void StartShinySpriteTopUps()
+    {
+        _spriteCts?.Cancel();
+        _spriteCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _spriteCts = cts;
+        _ = TopUpShinySpritesAsync(cts.Token);
+    }
+
+    private async Task TopUpShinySpritesAsync(CancellationToken ct)
+    {
+        var groups = new Dictionary<string, List<GiftEntry>>(StringComparer.Ordinal);
+        foreach (var e in _all)
         {
-            Uri = new Uri(HomeSpriteCacheService.GetHomeUrl(species, form, shiny)),
-            CacheValidity = TimeSpan.FromDays(30),
-        };
+            if (!e.IsShiny || e.Gift.Species == 0) continue;
+            if (HomeSpriteCacheService.TryGetLocalImageSource(e.Gift.Species, e.Gift.Form, true) is not null) continue;
+
+            var key = HomeSpriteCacheService.GetHomeSlug(e.Gift.Species, e.Gift.Form);
+            if (!groups.TryGetValue(key, out var list)) groups[key] = list = [];
+            list.Add(e);
+        }
+        if (groups.Count == 0) return;
+
+        using var gate = new SemaphoreSlim(3);
+        var tasks = new List<Task>(groups.Count);
+        try
+        {
+            foreach (var list in groups.Values)
+            {
+                await gate.WaitAsync(ct).ConfigureAwait(false);
+                var group = list; // 闭包捕获
+                tasks.Add(Task.Run(async () =>
+                {
+                    try
+                    {
+                        var first = group[0];
+                        var src = await HomeSpriteCacheService
+                            .GetImageSourceAsync(first.Gift.Species, first.Gift.Form, true, ct)
+                            .ConfigureAwait(false);
+                        if (src is null || ct.IsCancellationRequested) return;
+
+                        // 每条 GiftEntry 各自绑定，替换只影响自己那一行；
+                        // 但 PropertyChanged 必须回主线程发，否则 Android 上改绑定会炸。
+                        MainThread.BeginInvokeOnMainThread(() =>
+                        {
+                            if (ct.IsCancellationRequested) return;
+                            foreach (var e in group) e.SpriteSource = src;
+                        });
+                    }
+                    catch (OperationCanceledException) { }
+                    catch (Exception ex) { DiagLog.Add("[gift] 闪光图失败 " + ex.Message); }
+                    finally { gate.Release(); }
+                }, ct));
+            }
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { }
     }
 
     private void ApplyFilter()
@@ -610,7 +680,22 @@ public class GiftEntry(MysteryGift gift, string title, string subInfo,
     public string Title        { get; } = title;
     public string SubInfo      { get; } = subInfo;
     public string GenLabel     { get; } = genLabel;
-    public ImageSource? SpriteSource { get; } = spriteSource;
+
+    /// <summary>「必定闪光」的卡：左侧星标绑这个，别再各处重复算 Gift.IsShiny。</summary>
+    public bool IsShiny { get; } = gift.IsShiny;
+
+    private ImageSource? _spriteSource = spriteSource;
+    /// <summary>可替换：闪光图是异步补下来的，到手后替换掉占位的普通图。</summary>
+    public ImageSource? SpriteSource
+    {
+        get => _spriteSource;
+        set
+        {
+            if (ReferenceEquals(_spriteSource, value)) return;
+            _spriteSource = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SpriteSource)));
+        }
+    }
 
     private bool _isHighlighted;
     public bool IsHighlighted

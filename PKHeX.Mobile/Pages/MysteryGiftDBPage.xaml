@@ -122,10 +122,17 @@
                                 </DataTrigger>
                             </Border.Triggers>
                         <Grid ColumnDefinitions="56,*,Auto" Padding="10,8" ColumnSpacing="10">
-                            <Image Grid.Column="0"
-                                   Source="{Binding SpriteSource}"
-                                   WidthRequest="56" HeightRequest="46"
-                                   Aspect="AspectFit" />
+                            <Grid Grid.Column="0" WidthRequest="56" HeightRequest="46">
+                                <Image Source="{Binding SpriteSource}"
+                                       WidthRequest="56" HeightRequest="46"
+                                       Aspect="AspectFit" />
+                                <!-- 闪光星标：沿用编辑器标题里的「★」，只标「必定闪光」的卡片 -->
+                                <Label Text="★" FontSize="10"
+                                       IsVisible="{Binding IsShiny}"
+                                       TextColor="{DynamicResource ThTextPrimary}"
+                                       InputTransparent="True"
+                                       HorizontalOptions="Start" VerticalOptions="Start" />
+                            </Grid>
                             <VerticalStackLayout Grid.Column="1" VerticalOptions="Center" Spacing="2">
                                 <Label Text="{Binding Title}"
                                        FontFamily="NunitoExtraBold" FontSize="13"

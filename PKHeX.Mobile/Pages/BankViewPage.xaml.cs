@@ -53,6 +53,7 @@ public partial class BankViewPage : ContentPage
     private float[]                  _radarCurrent = new float[6];
     private float                    _radarVisMax  = 255f;
     private CancellationTokenSource? _radarAnimCts;
+    private CancellationTokenSource? _spriteCts;
 
     // Radar colors — same order as GamePage
     private static readonly SKColor[] StatColors =
@@ -115,6 +116,9 @@ public partial class BankViewPage : ContentPage
         ThemeService.ThemeChanged -= OnThemeChanged;
         _netLoop.Cancel();
         _radarAnimCts?.Cancel();
+        _spriteCts?.Cancel();
+        _spriteCts?.Dispose();
+        _spriteCts = null;
     }
 
     private void OnThemeChanged()
@@ -197,12 +201,13 @@ public partial class BankViewPage : ContentPage
             }
             else
             {
-                var spriteUrl = HomeSpriteCacheService.GetHomeUrl((ushort)pk.Species, pk.Form, pk.IsShiny);
-                HomeSpriteImage.Source = new UriImageSource
-                {
-                    Uri = new Uri(spriteUrl),
-                    CacheValidity = TimeSpan.FromDays(30),
-                };
+                // 本地没命中：走统一取图管线（三源抢答 → 落盘 → 缩略），
+                // 不再用 UriImageSource 直连 raw.githubusercontent —— 那个域名国内不通，会一直空白。
+                HomeSpriteImage.Source = null;
+                _spriteCts?.Cancel();
+                _spriteCts?.Dispose();
+                var cts = _spriteCts = new CancellationTokenSource();
+                _ = LoadSpriteAsync((ushort)pk.Species, pk.Form, pk.IsShiny, cts.Token);
             }
             StartRadarAnimation(GetRadarStats(_previewPk));
         }
@@ -210,9 +215,26 @@ public partial class BankViewPage : ContentPage
         {
             HomeSpriteImage.Source = null;
             _radarAnimCts?.Cancel();
+            _spriteCts?.Cancel();
             _radarCurrent = new float[6];
             RadarCanvas.InvalidateSurface();
         }
+    }
+
+    private async Task LoadSpriteAsync(ushort species, byte form, bool shiny, CancellationToken ct)
+    {
+        try
+        {
+            var src = await HomeSpriteCacheService.GetImageSourceAsync(species, form, shiny, ct).ConfigureAwait(false);
+            if (src is null || ct.IsCancellationRequested) return;
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (ct.IsCancellationRequested) return;
+                HomeSpriteImage.Source = src;
+            });
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { DiagLog.Add("[bank] 详情图失败 " + ex.Message); }
     }
 
     private void UpdateInfoLabels()
