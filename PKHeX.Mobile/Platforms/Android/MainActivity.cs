@@ -118,6 +118,11 @@ public class MainActivity : MauiAppCompatActivity
     private float _prevLX,   _prevLY;
     private float _prevRX;   // right stick horizontal
 
+    // 扳机（①-01）：走模拟轴的手柄 L2/R2 不报键码，这里把轴转成虚拟按键
+    private float _prevLT = -1f, _prevRT = -1f;
+    private long  _lastL2KeyTick, _lastR2KeyTick;      // 手柄自己报过键码就去重
+    private long  _lastL2SynthTick, _lastR2SynthTick;  // 合成侧 50ms 去抖
+
     // 轴诊断（临时，1.3.0 ①-02/①-03 定映射用）：只在设置页打开诊断时记录
     private float _logLT, _logRT, _logBRK, _logGAS;
     private float _logZ, _logRX, _logRZ, _logHatX, _logHatY;
@@ -142,6 +147,10 @@ public class MainActivity : MauiAppCompatActivity
 
             if ((e.Source & (InputSourceType.Gamepad | InputSourceType.Joystick)) != 0)
             {
+                // 记下这只手柄会不会自己报 L2/R2 键码：会报的就不合成虚拟键，避免双触发
+                if (e.KeyCode == Keycode.ButtonL2) _lastL2KeyTick = Environment.TickCount64;
+                else if (e.KeyCode == Keycode.ButtonR2) _lastR2KeyTick = Environment.TickCount64;
+
                 // 长按重复：系统会持续补发 RepeatCount>0 的 Down，页面只判 action==Down，
                 // 于是按住 L2/A 就变成连翻页、连环弹窗。这里只放行第一次 Down。
                 if (e.Action == KeyEventActions.Down && e.RepeatCount > 0)
@@ -239,8 +248,14 @@ public class MainActivity : MauiAppCompatActivity
             FireAxis(e.GetAxisValue(Axis.X),    ref _prevLX,   Keycode.DpadLeft, Keycode.DpadRight);
             FireAxis(e.GetAxisValue(Axis.Y),    ref _prevLY,   Keycode.DpadUp,   Keycode.DpadDown);
 
-            // Right stick horizontal → box scroll
-            FireRightStick(e.GetAxisValue(Axis.Z), ref _prevRX);
+            // Right stick horizontal → box scroll（①-02：读 Rz，Z 可能是左扳机，已弃用）
+            FireRightStick(e.GetAxisValue(Axis.Rz), ref _prevRX);
+
+            // 扳机 → 虚拟 L2/R2（①-01）：轴名各手柄不同，两种都读，取变化大的那个
+            float lt = Math.Max(e.GetAxisValue(Axis.Ltrigger), e.GetAxisValue(Axis.Brake));
+            float rt = Math.Max(e.GetAxisValue(Axis.Rtrigger), e.GetAxisValue(Axis.Gas));
+            FireTrigger(lt, ref _prevLT, Keycode.ButtonL2, _lastL2KeyTick, ref _lastL2SynthTick);
+            FireTrigger(rt, ref _prevRT, Keycode.ButtonR2, _lastR2KeyTick, ref _lastR2SynthTick);
 
             // 轴诊断：记录扳机/右摇杆实际落在哪根轴上（限流 + 只记变化明显的帧）
             LogAxesIfChanged(e);
@@ -295,11 +310,39 @@ public class MainActivity : MauiAppCompatActivity
                     $"Z={z:F2} RX={rx:F2} RZ={rz:F2} HAT=({hx:F1},{hy:F1})");
     }
 
+    /// <summary>右摇杆翻箱阈值：比方向键高一些，避免轻微晃动就翻页（①-02 定稿 0.7）。</summary>
+    private const float StickScrollThreshold = 0.7f;
+
+    /// <summary>
+    /// 扳机模拟轴 → 虚拟 L2/R2。按下阈 0.5、松开阈 0.35（迟滞，防止在阈值附近抖出连发），
+    /// 合成侧 50ms 去抖；如果这只手柄本身会报 L2/R2 键码（200ms 内见过），就完全交给键码，不重复合成。
+    /// </summary>
+    private static void FireTrigger(float value, ref float prev, Keycode key,
+                                    long lastKeyTick, ref long lastSynthTick)
+    {
+        const float PressThreshold   = 0.5f;
+        const float ReleaseThreshold = 0.35f;
+
+        float p = prev;
+        prev = value;
+
+        bool down = value >= PressThreshold && p < PressThreshold;
+        bool up   = value <= ReleaseThreshold && p > ReleaseThreshold;
+        if (!down && !up) return;
+
+        long now = Environment.TickCount64;
+        if (now - lastSynthTick < 50) return;   // 去抖
+        if (now - lastKeyTick  < 200) return;   // 手柄会自己报键码，别重复
+
+        lastSynthTick = now;
+        GamepadRouter.Dispatch(key, down ? KeyEventActions.Down : KeyEventActions.Up);
+    }
+
     private static void FireRightStick(float value, ref float prev)
     {
-        if      (value < -AxisThreshold && prev >= -AxisThreshold)
+        if      (value < -StickScrollThreshold && prev >= -StickScrollThreshold)
             GamepadRouter.DispatchBoxScroll(-1);
-        else if (value >  AxisThreshold && prev <=  AxisThreshold)
+        else if (value >  StickScrollThreshold && prev <=  StickScrollThreshold)
             GamepadRouter.DispatchBoxScroll(+1);
         prev = value;
     }
