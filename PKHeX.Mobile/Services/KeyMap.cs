@@ -34,31 +34,21 @@ public static class KeyMap
     /// <summary>叫声：原 R3，改为 R1。</summary>
     public const Keycode CryKey = Keycode.ButtonR1;
 
-    /// <summary>进银行：原 R1，改为 R2。</summary>
+    /// <summary>进银行 / 出银行：跨域搬运的两个方向（L2 回箱子、R2 去银行）。</summary>
     public const Keycode BankInKey = Keycode.ButtonR2;
-
-    /// <summary>出银行：原 L1，改为 L2。</summary>
     public const Keycode BankOutKey = Keycode.ButtonL2;
-
-    public const Keycode BoxPrevKey = Keycode.ButtonL1;
-    public const Keycode BoxNextKey = Keycode.ButtonR1;
 
     public const Keycode MenuKey   = Keycode.ButtonStart;
     public const Keycode SelectKey = Keycode.ButtonSelect;
-
-    /// <summary>右摇杆按下（旧版叫声键位，保留常量以防回退）。</summary>
-    public const Keycode StickClickRightKey = Keycode.ButtonThumbr;
 
     // ── 带提示键名的绑定（底部提示条用）──
     public static readonly KeyBinding Confirm = new(ConfirmKey, "A");
     public static readonly KeyBinding Cancel  = new(CancelKey, "B");
     public static readonly KeyBinding Alt     = new(AltKey, "X");
     public static readonly KeyBinding Grab    = new(GrabKey, "Y");
-    public static readonly KeyBinding Cry     = new(CryKey, "R");
+    public static readonly KeyBinding Cry     = new(CryKey, "R1");
     public static readonly KeyBinding BankIn  = new(BankInKey, "R2");
     public static readonly KeyBinding BankOut = new(BankOutKey, "L2");
-    public static readonly KeyBinding BoxPrev = new(BoxPrevKey, "L1");
-    public static readonly KeyBinding BoxNext = new(BoxNextKey, "R1");
     public static readonly KeyBinding Menu    = new(MenuKey, "≡");
     public static readonly KeyBinding Select  = new(SelectKey, "Select");
 }
@@ -76,6 +66,6 @@ public static class KeyMap
     public static readonly KeyBinding Confirm = new("A");
     public static readonly KeyBinding Cancel  = new("B");
     public static readonly KeyBinding Grab    = new("Y");
-    public static readonly KeyBinding Cry     = new("R");
+    public static readonly KeyBinding Cry     = new("R1");
 }
 #endif

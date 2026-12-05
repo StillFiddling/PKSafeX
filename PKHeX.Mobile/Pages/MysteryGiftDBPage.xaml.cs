@@ -26,6 +26,8 @@ public partial class MysteryGiftDBPage : ContentPage
     {
         base.OnAppearing();
 #if ANDROID
+        // 先 - 再 +：避免页面复用/重复进入时挂上第二份订阅
+        GamepadRouter.KeyReceived -= OnGamepadKey;
         GamepadRouter.KeyReceived += OnGamepadKey;
 #endif
         MysteryGiftLibraryService.EnsureLoaded();

@@ -121,6 +121,8 @@ public partial class PkmEditorPage : ContentPage
         base.OnAppearing();
 
 #if ANDROID
+        // 先 - 再 +：编辑器是单例页面，复用进场时不能挂上第二份订阅
+        GamepadRouter.KeyReceived -= OnGamepadKey;
         GamepadRouter.KeyReceived += OnGamepadKey;
         BackCoordinator.Bind(HandleBackAction);
 #endif

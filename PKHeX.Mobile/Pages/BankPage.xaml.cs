@@ -149,7 +149,7 @@ public partial class BankPage : ContentPage
             _session.PendingMove = null;
             _ = SwapToGame();
         }));
-        LsHints.Add(HintChips.Create("R", "#60C0FF", UiText.HintCry, PlayCurrentSlotCry));
+        LsHints.Add(HintChips.Create("R1", "#60C0FF", UiText.HintCry, PlayCurrentSlotCry));
 
         // 用户定稿：银行页不需要「管理/设置」徽章，横屏这一枚已删除（竖屏 HintBar 仍保留 4 枚）
     }
@@ -316,6 +316,9 @@ public partial class BankPage : ContentPage
         GamepadRouter.BoxScrollRequested -= OnBoxScroll;
 #endif
         ThemeService.ThemeChanged -= OnThemeChanged;
+        // 副屏的箱子管理菜单属于本页：离开时必须关掉，否则回到箱子页它仍挂在副屏上，
+        // 而且 SecondScreenPage 的按键订阅还开着，会继续吃掉方向键/A。
+        _secondary.HideBankManageMenu();
         _netLoop.Cancel();
         BackCoordinator.Unbind(HandleBackAction);
 #if ANDROID

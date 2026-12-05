@@ -25,6 +25,8 @@ public partial class FolderManagerPage : ContentPage
     {
         base.OnAppearing();
 #if ANDROID
+        // 先 - 再 +：页面被复用/重复进入时不会挂上第二份订阅
+        GamepadRouter.KeyReceived -= OnGamepadKey;
         GamepadRouter.KeyReceived += OnGamepadKey;
 #endif
         UpdatePermissionBanner();

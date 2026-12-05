@@ -633,7 +633,7 @@ public partial class GamePage : ContentPage
         LsHints.Add(HintChips.Create("A", "#34D990", UiText.HintSelect,       () => OnHintKeyPressed("A")));
         LsHints.Add(HintChips.Create("Y", "#6BABFF", UiText.HintGrab,         () => OnHintKeyPressed("Y")));
         LsHints.Add(HintChips.Create("B", "#FF6B9D", UiText.HintBack,         () => OnHintKeyPressed("B")));
-        LsHints.Add(HintChips.Create("R", "#60C0FF", UiText.HintCry,          () => OnHintKeyPressed("R")));
+        LsHints.Add(HintChips.Create("R1", "#60C0FF", UiText.HintCry,          () => OnHintKeyPressed("R1")));
 
         // X 徽章已按用户反馈取消：详情浮层统一由 A（选中）打开，浮层右上角「切换」换视图。
         // 手柄上开动作菜单的键是 Start（不是 ≡），徽章按真实键名写

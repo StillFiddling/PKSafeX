@@ -122,7 +122,7 @@ public partial class GamePage
             "A"  => KeyMap.ConfirmKey,
             "Y"  => KeyMap.GrabKey,
             "B"  => KeyMap.CancelKey,
-            "R"  => KeyMap.CryKey,
+            "R1" => KeyMap.CryKey,
             _    => (Android.Views.Keycode?)null,
         };
         if (code is null) return;
