@@ -22,6 +22,8 @@ public static class UiText
     public const string HintSelect     = "选中";
     public const string HintSelectPlace = "选中/放入";
     public const string HintGrab       = "抓取";
+    public const string HintGrabPlace  = "抓取/放入";
+    public const string HintNextBox    = "下一箱";
     public const string HintGrabOrGift = "抓取/礼物";
     public const string HintBack       = "返回";
     public const string HintSave       = "保存";
@@ -41,12 +43,12 @@ public static class UiText
     // ── 箱子页 ──
     public const string SearchSpecies   = "搜索物种…";
     public const string SearchItems     = "搜索道具…";
-    public const string BoxHintSubtitle = "右摇杆 左右换箱  |  L2/R2 进银行";
+    public const string BoxHintSubtitle = "右摇杆 左右换箱  |  R2 进银行";
 
     // ── 银行页 / 顶部存档条 ──
     public const string NoSaveLoaded = "没有加载存档";
     // 与箱子页同款操作提示（右摇杆换箱 + 返回箱子页的按键）
-    public const string BankHintSubtitle = "右摇杆 左右换箱  |  L2/R2 回箱子";
+    public const string BankHintSubtitle = "右摇杆 左右换箱  |  L2 回箱子";
 
     public static string SaveMeta(int tid, int sid, int boxes) =>
         $"初训家 ID {tid}/{sid} · 箱子 {boxes} 个";

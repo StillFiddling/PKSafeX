@@ -138,18 +138,14 @@ public partial class BankPage : ContentPage
     {
         if (LsHints.Count > 0) return;
 
-        LsHints.Add(HintChips.Create("A", "#34D990", UiText.HintSelectPlace, HandleActivate));
-        LsHints.Add(HintChips.Create("Y", "#6BABFF", UiText.HintGrab, () =>
-        {
-            if (_cursorSlot < _currentSlots.Length && _currentSlots[_cursorSlot]?.Species > 0)
-                EnterWithdrawMode();
-        }));
-        LsHints.Add(HintChips.Create("B", "#FF6B9D", UiText.HintBack, () =>
+        LsHints.Add(HintChips.Create("A", "#34D990", UiText.HintGrabPlace, HandleActivate));
+        LsHints.Add(HintChips.Create("Y", "#6BABFF", UiText.HintCry, PlayCurrentSlotCry));
+        LsHints.Add(HintChips.Create("L2", "#FF6B9D", UiText.HintBack, () =>
         {
             _session.PendingMove = null;
-            _ = SwapToGame();
+            _ = SwapToGame(-1);
         }));
-        LsHints.Add(HintChips.Create("R1", "#60C0FF", UiText.HintCry, PlayCurrentSlotCry));
+        LsHints.Add(HintChips.Create("R1", "#60C0FF", UiText.HintNextBox, () => OnNextBox(this, EventArgs.Empty)));
 
         // 用户定稿：银行页不需要「管理/设置」徽章，横屏这一枚已删除（竖屏 HintBar 仍保留 4 枚）
     }
@@ -566,22 +562,82 @@ public partial class BankPage : ContentPage
     //  Touch input
     // ──────────────────────────────────────────────
 
-    private void OnBankTapped(object sender, TappedEventArgs e)
+    // 触屏与手柄 A 同一套语义：轻点＝抓取/放入，长按＝详情（1.3.0 定稿 §2.2 / §2.4）
+    private const int HoldMs = 450;
+    private const double TapSlopDp = 8d;
+    private Point _tapDownPt;
+    private bool _tapPressed, _tapMoved, _tapHoldFired;
+
+    private void OnBankTouch(object? sender, SkiaSharp.Views.Maui.SKTouchEventArgs e)
     {
-        if (sender is not View view) return;
-        var point = e.GetPosition(view);
-        if (point is null) return;
+        float density = (float)DeviceDisplay.MainDisplayInfo.Density;
+        if (density <= 0f) density = 1f;
+        var dp = new Point(e.Location.X / density, e.Location.Y / density);
 
-        float slotSize = (float)Math.Min(view.Width / Columns, view.Height / Rows);
-        float offX = (float)(view.Width  - slotSize * Columns) / 2f;
-        float offY = (float)(view.Height - slotSize * Rows)    / 2f;
-        int col   = (int)((point.Value.X - offX) / slotSize);
-        int row   = (int)((point.Value.Y - offY) / slotSize);
+        switch (e.ActionType)
+        {
+            case SkiaSharp.Views.Maui.SKTouchAction.Pressed:
+                _tapPressed   = true;
+                _tapMoved     = false;
+                _tapHoldFired = false;
+                _tapDownPt    = dp;
+                {
+                    int idx = HitSlotAt(dp);
+                    if (idx >= 0) { _cursorSlot = idx; BankCanvas.InvalidateSurface(); UpdateHoverLabel(); }
+                }
+                Dispatcher.StartTimer(TimeSpan.FromMilliseconds(HoldMs), () =>
+                {
+                    if (!_tapPressed || _tapMoved || _tapHoldFired) return false;
+                    _tapHoldFired = true;
+                    ShowCursorDetail();
+                    return false;
+                });
+                e.Handled = true;
+                break;
+
+            case SkiaSharp.Views.Maui.SKTouchAction.Moved:
+                if (_tapPressed)
+                {
+                    double dx = dp.X - _tapDownPt.X, dy = dp.Y - _tapDownPt.Y;
+                    if (dx * dx + dy * dy > TapSlopDp * TapSlopDp) _tapMoved = true;
+                }
+                break;
+
+            case SkiaSharp.Views.Maui.SKTouchAction.Released:
+            {
+                bool tap = _tapPressed && !_tapMoved && !_tapHoldFired;
+                _tapPressed = false;
+                if (tap)
+                {
+                    int idx = HitSlotAt(dp);
+                    if (idx >= 0) _cursorSlot = idx;
+                    HandleActivate();
+                }
+                e.Handled = true;
+                break;
+            }
+
+            case SkiaSharp.Views.Maui.SKTouchAction.Cancelled:
+                _tapPressed = false;
+                break;
+        }
+    }
+
+    private int HitSlotAt(Point dp)
+    {
+        if (BankCanvas.Width <= 0 || BankCanvas.Height <= 0) return -1;
+
+        float slotSize = (float)Math.Min(BankCanvas.Width / Columns, BankCanvas.Height / Rows);
+        if (slotSize <= 0f) return -1;
+        float offX = (float)(BankCanvas.Width  - slotSize * Columns) / 2f;
+        float offY = (float)(BankCanvas.Height - slotSize * Rows)    / 2f;
+
+        int col = (int)((dp.X - offX) / slotSize);
+        int row = (int)((dp.Y - offY) / slotSize);
+        if (col < 0 || col >= Columns || row < 0 || row >= Rows) return -1;
+
         int index = row * Columns + col;
-        if ((uint)index >= BankService.SlotsPerBox) return;
-
-        _cursorSlot = index;
-        HandleActivate();
+        return (uint)index < (uint)BankService.SlotsPerBox ? index : -1;
     }
 
     // ──────────────────────────────────────────────
@@ -589,23 +645,64 @@ public partial class BankPage : ContentPage
     // ──────────────────────────────────────────────
 
 #if ANDROID
+    // A 的「短按＝抓取/放入、长按＝详情」需要 Down/Up 配对
+    private bool _aHolding, _aHoldFired;
+
     private void OnGamepadKey(Android.Views.Keycode keyCode, Android.Views.KeyEventActions action)
     {
+        if (keyCode == KeyMap.ConfirmKey)
+        {
+            if (action == Android.Views.KeyEventActions.Down) { ArmHoldA(); return; }
+            if (action == Android.Views.KeyEventActions.Up)   { ReleaseA(); return; }
+            return;
+        }
+
         if (action != Android.Views.KeyEventActions.Down) return;
         MainThread.BeginInvokeOnMainThread(() => HandleGamepadKey(keyCode));
     }
 
+    private void ArmHoldA()
+    {
+        if (_aHolding) return;
+        _aHolding   = true;
+        _aHoldFired = false;
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            Dispatcher.StartTimer(TimeSpan.FromMilliseconds(HoldMs), () =>
+            {
+                if (!_aHolding || _aHoldFired) return false;
+                _aHoldFired = true;
+                ShowCursorDetail();
+                return false;
+            });
+        });
+    }
+
+    private void ReleaseA()
+    {
+        if (!_aHolding) return;
+        bool fired = _aHoldFired;
+        _aHolding   = false;
+        _aHoldFired = false;
+        if (fired) return;
+        MainThread.BeginInvokeOnMainThread(() => HandleGamepadKey(KeyMap.ConfirmKey));
+    }
+
     private void HandleGamepadKey(Android.Views.Keycode keyCode)
     {
+        // 详情浮层（§2.4）：A 取出到箱子页、B 关闭、Y 叫声；X 显式留空（取出已由 A 承担，避免一键两用）
         if (_detailVisible)
         {
             switch (keyCode)
             {
-                case Android.Views.Keycode.ButtonB:
                 case Android.Views.Keycode.ButtonA:
+                    _ = WithdrawFromDetailAsync(); return;
+                case Android.Views.Keycode.ButtonB:
                     _ = HideDetailAsync(); return;
                 case KeyMap.CryKey:
                     PlayDetailCry(); return;
+                case KeyMap.AltKey:
+                    return;   // X：定稿在银行详情卡里没有可独占的动作，显式留空
             }
             return;
         }
@@ -616,27 +713,30 @@ public partial class BankPage : ContentPage
             case Android.Views.Keycode.DpadLeft:  MoveCursor(-1);       break;
             case Android.Views.Keycode.DpadRight: MoveCursor(+1);       break;
 
+            // 定稿 §2.2：A ＝ 抓取 / 放入
             case Android.Views.Keycode.ButtonA:
                 HandleActivate(); break;
 
-            case Android.Views.Keycode.ButtonY:
-                if (_moveMode) { CancelMoveMode(); break; }
-                if (_cursorSlot < _currentSlots.Length && _currentSlots[_cursorSlot]?.Species > 0)
-                    EnterWithdrawMode(); break;
-
+            // 定稿 §2.2：B 空闲不承担返回（返回只走 L2）
             case Android.Views.Keycode.ButtonB:
                 if (_moveMode) { CancelMoveMode(); break; }
                 if (_selectedSlot >= 0) { DeselectSlot(); break; }
-                _session.PendingMove = null; // cancel any pending deposit
-                _ = SwapToGame();
                 break;
 
-            case KeyMap.BankOutKey: _ = SwapToGame(-1); break;
-            case KeyMap.BankInKey: _ = SwapToGame(+1); break;
+            // 定稿 §2.2：X ＝ 取出银行（带回箱子页）
+            case KeyMap.AltKey:
+                WithdrawCursorToGame(); break;
 
+            // 定稿 §2.2：Y ＝ 叫声
             case KeyMap.CryKey:
-                PlayCurrentSlotCry();   // 统一入口：会清防抖，同只连按也能重播
-                break;
+                PlayCurrentSlotCry(); break;
+
+            // 定稿 §2.2：L1/R1 ＝ 上一 / 下一银行箱
+            case Android.Views.Keycode.ButtonL1: OnPrevBox(this, EventArgs.Empty); break;
+            case Android.Views.Keycode.ButtonR1: OnNextBox(this, EventArgs.Empty); break;
+
+            // 定稿 §2.2：L2 ＝ 回箱子页；R2 留空
+            case KeyMap.BankOutKey: _ = SwapToGame(-1); break;
 
             case Android.Views.Keycode.ButtonSelect:
                 OpenBankManageMenu(); break;
@@ -660,6 +760,7 @@ public partial class BankPage : ContentPage
     //  Actions
     // ──────────────────────────────────────────────
 
+    /// <summary>定稿 §2.2：A / 触屏轻点 ＝ 抓取 / 放入（详情改由长按触发）。</summary>
     private async void HandleActivate()
     {
         // Deposit mode: arriving from game with a Pokémon to place
@@ -678,17 +779,50 @@ public partial class BankPage : ContentPage
             return;
         }
 
-            // 正常模式：选中并弹出详情浮层（与箱子页同款布局）
+        // 正常模式：抓起光标格这只
         if (_cursorSlot < _currentSlots.Length && _currentSlots[_cursorSlot]?.Species > 0)
         {
-            SelectSlot(_cursorSlot);
-            _ = ShowDetailAsync(_currentSlots[_cursorSlot]!);
+            EnterWithdrawMode();
+            return;
         }
-        else
-        {
-            // 空白格只清选中，不再每次弹「不能新建」提示（与箱子页行为一致）
-            DeselectSlot();
-        }
+
+        // 空白格只清选中，不弹「不能新建」提示
+        DeselectSlot();
+    }
+
+    /// <summary>定稿 §2.4：长按 A / 长按格子 ＝ 打开详情。</summary>
+    private async void ShowCursorDetail()
+    {
+        if (_session.PendingMove != null && !_session.PendingFromBank) return;
+        if (_moveMode) return;
+        if (_detailVisible) return;
+        if (_cursorSlot >= _currentSlots.Length) return;
+
+        var pk = _currentSlots[_cursorSlot];
+        if (pk is null || pk.Species == 0) return;
+
+        SelectSlot(_cursorSlot);
+        await ShowDetailAsync(pk);
+    }
+
+    /// <summary>定稿 §2.2：X ＝ 把光标格这只取出到箱子页（不改存档，只带走待放入）。</summary>
+    private async void WithdrawCursorToGame()
+    {
+        if (_detailVisible || _moveMode) return;
+        if (_cursorSlot >= _currentSlots.Length) return;
+
+        var pk = _currentSlots[_cursorSlot];
+        if (pk is null || pk.Species == 0) return;
+
+        Haptic();
+        DeselectSlot();
+
+        _session.PendingMove       = pk.Clone();
+        _session.PendingFromBank   = true;
+        _session.PendingSourceBox  = _boxIndex;
+        _session.PendingSourceSlot = _cursorSlot;
+
+        await SwapToGame(-1);
     }
 
     // ──────────────────────────────────────────────

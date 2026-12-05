@@ -256,8 +256,12 @@ public partial class MysteryGiftDBPage : ContentPage
                     _ = InjectGift(_filtered[_gpIndex]);
                 break;
 
+            // 定稿 §2.5：X ＝ 导入礼物卡，Y ＝ 我接收的礼物（搜索不再绑手柄）
+            case Android.Views.Keycode.ButtonX:
+                OnImportTapped(this, null!); break;
+
             case Android.Views.Keycode.ButtonY:
-                SearchEntry.Focus(); break;
+                OnReceivedTapped(this, null!); break;
         }
     }
 #endif

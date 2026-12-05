@@ -113,21 +113,17 @@ public partial class GamePage
         return Color.FromArgb(fallback);
     }
 
+    // 徽章本身也是按键：点一下就等于按对应的手柄键（1.3.0 定稿 §2.1 的键位）
     private void OnHintKeyPressed(string key)
     {
         Haptic();
-#if ANDROID
-        var code = key switch
+        switch (key)
         {
-            "A"  => KeyMap.ConfirmKey,
-            "Y"  => KeyMap.GrabKey,
-            "B"  => KeyMap.CancelKey,
-            "R1" => KeyMap.CryKey,
-            _    => (Android.Views.Keycode?)null,
-        };
-        if (code is null) return;
-        HandleGamepadKey(code.Value);
-#endif
+            case "A":  PrimaryAction();         break;
+            case "Y":  PlayCryForCurrentSlot(); break;
+            case "B":  BackAction();            break;
+            case "R1": OnNextBox(this, EventArgs.Empty); break;
+        }
     }
 
     // ──────────────────────────────────────────────

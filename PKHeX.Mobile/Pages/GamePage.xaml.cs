@@ -630,12 +630,12 @@ public partial class GamePage : ContentPage
     {
         if (LsHints.Count > 0) return;
 
-        LsHints.Add(HintChips.Create("A", "#34D990", UiText.HintSelect,       () => OnHintKeyPressed("A")));
-        LsHints.Add(HintChips.Create("Y", "#6BABFF", UiText.HintGrab,         () => OnHintKeyPressed("Y")));
-        LsHints.Add(HintChips.Create("B", "#FF6B9D", UiText.HintBack,         () => OnHintKeyPressed("B")));
-        LsHints.Add(HintChips.Create("R1", "#60C0FF", UiText.HintCry,          () => OnHintKeyPressed("R1")));
+        LsHints.Add(HintChips.Create("A", "#34D990", UiText.HintGrabPlace,  () => OnHintKeyPressed("A")));
+        LsHints.Add(HintChips.Create("Y", "#6BABFF", UiText.HintCry,        () => OnHintKeyPressed("Y")));
+        LsHints.Add(HintChips.Create("B", "#FF6B9D", UiText.HintBack,       () => OnHintKeyPressed("B")));
+        LsHints.Add(HintChips.Create("R1", "#60C0FF", UiText.HintNextBox,   () => OnHintKeyPressed("R1")));
 
-        // X 徽章已按用户反馈取消：详情浮层统一由 A（选中）打开，浮层右上角「切换」换视图。
+        // X 徽章已按用户反馈取消：详情浮层统一由长按 A 打开，浮层右上角「切换」换视图。
         // 手柄上开动作菜单的键是 Start（不是 ≡），徽章按真实键名写
         LsHints.Add(HintChips.Create(UiText.KeyStartChar, "#F0C040", UiText.HintEdit, OpenActionMenu));
     }
@@ -1807,27 +1807,72 @@ public partial class GamePage : ContentPage
     //  Touch input
     // ──────────────────────────────────────────────
 
-    private void OnBoxTapped(object sender, TappedEventArgs e)
+    // 触屏与手柄 A 走同一套语义：轻点＝抓取/放入，长按＝详情（1.3.0 定稿 §2.1）
+    private const int HoldMs = 450;
+    private const float TapSlopPx = 16f;
+    private SkiaSharp.SKPoint _tapDownPt;
+    private bool _tapPressed, _tapMoved, _tapHoldFired;
+
+    private void OnBoxTouch(object? sender, SkiaSharp.Views.Maui.SKTouchEventArgs e)
     {
-        if (_sav is null || sender is not View view) return;
+        if (_sav is null) return;
 
-        var point = e.GetPosition(view);
-        if (point is null) return;
+        switch (e.ActionType)
+        {
+            case SkiaSharp.Views.Maui.SKTouchAction.Pressed:
+                _tapPressed   = true;
+                _tapMoved     = false;
+                _tapHoldFired = false;
+                _tapDownPt    = e.Location;
+                {
+                    int idx = HitSlotAt(e.Location);
+                    if (idx >= 0) _cursorSlot = idx;
+                }
+                Dispatcher.StartTimer(TimeSpan.FromMilliseconds(HoldMs), () =>
+                {
+                    if (!_tapPressed || _tapMoved || _tapHoldFired) return false;
+                    _tapHoldFired = true;
+                    OpenCursorDetail();
+                    return false;
+                });
+                e.Handled = true;
+                break;
 
-        // Use density to convert dp touch coords to pixel coords
-        float density = (float)DeviceDisplay.MainDisplayInfo.Density;
-        float px = (float)point.Value.X * density;
-        float py = (float)point.Value.Y * density;
+            case SkiaSharp.Views.Maui.SKTouchAction.Moved:
+                if (_tapPressed)
+                {
+                    float dx = e.Location.X - _tapDownPt.X, dy = e.Location.Y - _tapDownPt.Y;
+                    if (dx * dx + dy * dy > TapSlopPx * TapSlopPx) _tapMoved = true;
+                }
+                break;
 
-        // Hit-test against pre-computed slot rects
-        int index = -1;
+            case SkiaSharp.Views.Maui.SKTouchAction.Released:
+            {
+                bool tap = _tapPressed && !_tapMoved && !_tapHoldFired;
+                _tapPressed = false;
+                if (tap) PrimaryActionAt(e.Location);
+                e.Handled = true;
+                break;
+            }
+
+            case SkiaSharp.Views.Maui.SKTouchAction.Cancelled:
+                _tapPressed = false;
+                break;
+        }
+    }
+
+    private int HitSlotAt(SkiaSharp.SKPoint p)
+    {
         int hitMax = _searchMode ? _searchResults.Length : _currentBox.Length;
         for (int i = 0; i < _slotRects.Length && i < hitMax; i++)
-        {
-            if (_slotRects[i].Contains(px, py)) { index = i; break; }
-        }
+            if (_slotRects[i].Contains(p.X, p.Y)) return i;
+        return -1;
+    }
 
-        if ((uint)index >= (uint)hitMax) return;
+    private void PrimaryActionAt(SkiaSharp.SKPoint p)
+    {
+        int index = HitSlotAt(p);
+        if (index < 0) return;
 
         _cursorSlot = index;
 
@@ -1837,24 +1882,9 @@ public partial class GamePage : ContentPage
             return;
         }
 
-        if (_moveMode)
-        {
-            ExecuteMove();
-            return;
-        }
-
         UpdateTopPanel();
         UpdateInfoBar();
-
-        if (_currentBox[index].Species != 0)
-        {
-            // 点格子只负责选中并打开详情；「再点一次进编辑器」的旧快捷已取消（用户 2026-11-26 定）
-            SelectSlot(index);
-        }
-        else
-        {
-            DeselectSlot();
-        }
+        PrimaryAction();
     }
 
     private void NavigateToSearchResult(int index)
@@ -1875,10 +1905,54 @@ public partial class GamePage : ContentPage
     // ──────────────────────────────────────────────
 
 #if ANDROID
+    // A 的「短按＝抓取/落子、长按＝详情」需要 Down/Up 配对，其余键仍是 Down 即响应
+    private bool _aHolding, _aHoldFired;
+
     private void OnGamepadKey(Android.Views.Keycode keyCode, Android.Views.KeyEventActions action)
     {
+        if (keyCode == KeyMap.ConfirmKey)
+        {
+            if (action == Android.Views.KeyEventActions.Down) { ArmHoldA(); return; }
+            if (action == Android.Views.KeyEventActions.Up)   { ReleaseA(); return; }
+            return;
+        }
+
         if (action != Android.Views.KeyEventActions.Down) return;
         MainThread.BeginInvokeOnMainThread(() => HandleGamepadKey(keyCode));
+    }
+
+    private void ArmHoldA()
+    {
+        if (_aHolding) return;
+        _aHolding    = true;
+        _aHoldFired  = false;
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            Dispatcher.StartTimer(TimeSpan.FromMilliseconds(HoldMs), () =>
+            {
+                if (!_aHolding || _aHoldFired) return false;
+                _aHoldFired = true;
+                HandleLongA();
+                return false;
+            });
+        });
+    }
+
+    private void ReleaseA()
+    {
+        if (!_aHolding) return;
+        bool fired = _aHoldFired;
+        _aHolding   = false;
+        _aHoldFired = false;
+        if (fired) return;
+        MainThread.BeginInvokeOnMainThread(() => HandleGamepadKey(KeyMap.ConfirmKey));
+    }
+
+    /// <summary>长按 A：只在箱子/队伍网格里开详情；菜单、物品页、浮层里长按无意义。</summary>
+    private void HandleLongA()
+    {
+        if (_itemsTabActive || _menuOpen || _phoneSheetVisible) return;
+        OpenCursorDetail();
     }
 
     private void HandleGamepadKey(Android.Views.Keycode keyCode)
@@ -1908,6 +1982,23 @@ public partial class GamePage : ContentPage
             return;
         }
 
+        // 详情浮层（§2.4）：只留 A 进编辑、B 关闭、Y 叫声、X 存入；其余全部屏蔽
+        if (_isPhone && _phoneSheetVisible)
+        {
+            switch (keyCode)
+            {
+                case Android.Views.Keycode.ButtonB:
+                    _ = HidePhoneDetailSheetAsync(); DeselectSlot(); break;
+                case KeyMap.CryKey:
+                    OnPhoneSheetCry(); break;
+                case KeyMap.AltKey:
+                    OnPhoneSheetDepositTapped(null, null!); break;
+                case Android.Views.Keycode.ButtonA:
+                    _ = EditFromPhoneSheetAsync(); break;
+            }
+            return;
+        }
+
         switch (keyCode)
         {
             case Android.Views.Keycode.DpadUp:    MoveCursor(-Columns); break;
@@ -1916,38 +2007,87 @@ public partial class GamePage : ContentPage
             case Android.Views.Keycode.DpadRight: MoveCursor(+1);       break;
 
             case Android.Views.Keycode.ButtonA:
-                if (_moveMode) { ExecuteMove(); break; }
-                if (_searchMode) { NavigateToSearchResult(_cursorSlot); break; }
-                if (_cursorSlot < _currentBox.Length && _currentBox[_cursorSlot].Species != 0)
-                    SelectSlot(_cursorSlot);   // 与点击一致：A 只打开详情，不再直达编辑器
-                break;
+                PrimaryAction(); break;
 
             case Android.Views.Keycode.ButtonB:
-                if (_moveMode) { CancelMoveMode(); break; }
-                if (_selectedSlot >= 0) DeselectSlot();
-                else OnMenuClicked(this, EventArgs.Empty);
-                break;
+                BackAction(); break;
 
-            case KeyMap.BankOutKey: _ = SwapToBank(-1); break;
+            // 定稿 §2.1：R2 进银行，L2 留空
             case KeyMap.BankInKey: _ = SwapToBank(+1); break;
 
-            case Android.Views.Keycode.ButtonX:
-                // 数据库页已删除（②-08）：竖屏不再有 X→搜索这条路，搜索走画布内的搜索框。
-                // 定稿里 X 是「X = 详情卡存入/取出」的快捷键，落地见 ②-06（等手柄实机验收）。
-                break;
-            case Android.Views.Keycode.ButtonY:
-                if (_moveMode) { CancelMoveMode(); break; }
-                if (_searchMode) break;
-                // Y 只有抓取：光标在空格时不跳礼物页（用户 2026-11-26 定稿）
-                if (_cursorSlot < _currentBox.Length && _currentBox[_cursorSlot].Species != 0)
-                    EnterMoveMode();
-                break;
+            // 定稿 §2.1：X ＝ 光标格存入银行（等同详情卡「存入银行」）
+            case KeyMap.AltKey: DepositCursorToBank(); break;
+
+            // 定稿 §2.1：Y ＝ 叫声
+            case KeyMap.CryKey: PlayCryForCurrentSlot(); break;
+
+            // 定稿 §2.1：L1/R1 ＝ 上一箱 / 下一箱（1 号箱 L1 进队伍）
+            case Android.Views.Keycode.ButtonL1: OnPrevBox(this, EventArgs.Empty); break;
+            case Android.Views.Keycode.ButtonR1: OnNextBox(this, EventArgs.Empty); break;
+
             case Android.Views.Keycode.ButtonSelect: OnSettingsClicked(this, EventArgs.Empty); break;
             case Android.Views.Keycode.ButtonStart:  OpenActionMenu(); break;
-            case KeyMap.CryKey: PlayCryForCurrentSlot(); break;
         }
     }
 #endif
+
+    // 下面这些是「语义动作」，手柄与触屏共用，所以放在 #if ANDROID 之外
+
+    /// <summary>主动作（手柄 A / 触屏轻点共用）：抓取 → 落子/互换；空格无动作。</summary>
+    private void PrimaryAction()
+    {
+        if (_searchMode) { NavigateToSearchResult(_cursorSlot); return; }
+        if (_moveMode)   { ExecuteMove(); return; }
+
+        if ((uint)_cursorSlot < (uint)_currentBox.Length && _currentBox[_cursorSlot].Species != 0)
+            EnterMoveMode();
+        else
+            DeselectSlot();
+    }
+
+    /// <summary>长按 A / 长按格子：打开光标格的详情。</summary>
+    private void OpenCursorDetail()
+    {
+        if (_searchMode || _moveMode) return;
+        if ((uint)_cursorSlot < (uint)_currentBox.Length && _currentBox[_cursorSlot].Species != 0)
+            SelectSlot(_cursorSlot);
+    }
+
+    /// <summary>B：取消移动 → 取消选中 → 回首页。</summary>
+    private async void BackAction()
+    {
+        if (_moveMode)                { CancelMoveMode(); return; }
+        if (_selectedSlot >= 0)       { DeselectSlot();   return; }
+        if (HandleBackAction())       return;
+        try { await Shell.Current.GoToAsync("..", false); } catch { /* 已在首页 */ }
+    }
+
+    private async Task EditFromPhoneSheetAsync()
+    {
+        await HidePhoneDetailSheetAsync();
+        await OpenEditor();
+    }
+
+    /// <summary>X：把光标格的宝可梦带去银行页（不再只能从详情卡里点）。</summary>
+    private async void DepositCursorToBank()
+    {
+        if (_sav is null || _searchMode || _moveMode) return;
+        if ((uint)_cursorSlot >= (uint)_currentBox.Length) return;
+
+        var pk = _currentBox[_cursorSlot];
+        if (pk is null || pk.Species == 0) return;
+
+        Haptic();
+        DeselectSlot();
+
+        _session.PendingMove       = pk.Clone();
+        _session.PendingFromBank   = false;
+        _session.PendingSourceBox  = _boxIndex == -1 ? -2 : _boxIndex;
+        _session.PendingSourceSlot = _cursorSlot;
+        _session.BankSlideDir      = -1;
+
+        await Shell.Current.GoToAsync(nameof(BankPage), false);
+    }
 
     private static void Haptic() { try { HapticFeedback.Default.Perform(HapticFeedbackType.Click); } catch { } }
 

@@ -238,11 +238,10 @@ public partial class FolderManagerPage : ContentPage
                 MoveCursor(+1); break;
             case Android.Views.Keycode.ButtonX:
                 RemoveFocused(); break;
-            case Android.Views.Keycode.ButtonL1:
-            case Android.Views.Keycode.Button5:
+            // 定稿 §2.8：文件夹页改为 L2 = 添加文件夹、R2 = 添加文件，L1/R1 空出来
+            case Android.Views.Keycode.ButtonL2:
                 OnAddFolderClicked(this, EventArgs.Empty); break;
-            case Android.Views.Keycode.ButtonR1:
-            case Android.Views.Keycode.Button6:
+            case Android.Views.Keycode.ButtonR2:
                 OnAddFileClicked(this, EventArgs.Empty); break;
         }
     }

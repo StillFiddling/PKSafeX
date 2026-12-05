@@ -1545,6 +1545,7 @@ public partial class MainPage : ContentPage
     private void MoveDown()
     {
         Haptic();
+        if (_saveCards.Count == 0) return;
         if (_focusSection == 0)
         {
             if (_saveCards.Count > 0 && _cardCursor < _saveCards.Count - 1)
@@ -1556,11 +1557,7 @@ public partial class MainPage : ContentPage
                 SaveCardsList.ScrollTo(_cardCursor, -1, ScrollToPosition.MakeVisible, false);
                 UpdateHeroPreview();
             }
-            else
-            {
-                CycleZone(1);
-                return;
-            }
+            // 定稿 §2.9：走到最后一张卡片就停住，不再跨区跳进功能按键区
         }
         // 格子区只有一行，向下不再移动
         UpdateActionHighlight();
@@ -1569,7 +1566,8 @@ public partial class MainPage : ContentPage
     private void MoveLeft()
     {
         Haptic();
-        if (_focusSection != 1) return;
+        // 定稿 §2.9：卡片区按左右直接切到功能按键区（首次停第 1 个，之后保持上次位置）
+        if (_focusSection != 1) { EnterActionSection(); return; }
         _actionCursor = (_actionCursor - 1 + _actionTiles.Length) % _actionTiles.Length;
         UpdateActionHighlight();
     }
@@ -1577,8 +1575,18 @@ public partial class MainPage : ContentPage
     private void MoveRight()
     {
         Haptic();
-        if (_focusSection != 1) return;
+        if (_focusSection != 1) { EnterActionSection(); return; }
         _actionCursor = (_actionCursor + 1) % _actionTiles.Length;
+        UpdateActionHighlight();
+    }
+
+    private void EnterActionSection()
+    {
+        if (_actionTiles.Length == 0) return;
+        _focusSection = 1;
+        _gpNavigating = true;
+        SaveCardsList.SelectedItem = null;
+        _gpNavigating = false;
         UpdateActionHighlight();
     }
 

@@ -29,10 +29,12 @@ public static class KeyMap
     public const Keycode ConfirmKey = Keycode.ButtonA;
     public const Keycode CancelKey  = Keycode.ButtonB;
     public const Keycode AltKey     = Keycode.ButtonX;
-    public const Keycode GrabKey    = Keycode.ButtonY;
 
-    /// <summary>叫声：原 R3，改为 R1。</summary>
-    public const Keycode CryKey = Keycode.ButtonR1;
+    /// <summary>抓取/落子：1.3.0 定稿起与 A 合并，长按 A 才开详情。</summary>
+    public const Keycode GrabKey    = Keycode.ButtonA;
+
+    /// <summary>叫声：R3 → R1 → 1.3.0 定稿改为 Y（R1 让给「下一箱」）。</summary>
+    public const Keycode CryKey = Keycode.ButtonY;
 
     /// <summary>进银行 / 出银行：跨域搬运的两个方向（L2 回箱子、R2 去银行）。</summary>
     public const Keycode BankInKey = Keycode.ButtonR2;
@@ -41,16 +43,22 @@ public static class KeyMap
     public const Keycode MenuKey   = Keycode.ButtonStart;
     public const Keycode SelectKey = Keycode.ButtonSelect;
 
+    /// <summary>同级上一个 / 下一个：箱子页换箱、银行页换银行箱都用这一对。</summary>
+    public const Keycode PrevBoxKey = Keycode.ButtonL1;
+    public const Keycode NextBoxKey = Keycode.ButtonR1;
+
     // ── 带提示键名的绑定（底部提示条用）──
     public static readonly KeyBinding Confirm = new(ConfirmKey, "A");
     public static readonly KeyBinding Cancel  = new(CancelKey, "B");
     public static readonly KeyBinding Alt     = new(AltKey, "X");
-    public static readonly KeyBinding Grab    = new(GrabKey, "Y");
-    public static readonly KeyBinding Cry     = new(CryKey, "R1");
+    public static readonly KeyBinding Grab    = new(GrabKey, "A");
+    public static readonly KeyBinding Cry     = new(CryKey, "Y");
     public static readonly KeyBinding BankIn  = new(BankInKey, "R2");
     public static readonly KeyBinding BankOut = new(BankOutKey, "L2");
     public static readonly KeyBinding Menu    = new(MenuKey, "≡");
     public static readonly KeyBinding Select  = new(SelectKey, "Select");
+    public static readonly KeyBinding PrevBox = new(PrevBoxKey, "L1");
+    public static readonly KeyBinding NextBox = new(NextBoxKey, "R1");
 }
 #else
 namespace PKHeX.Mobile.Services;
@@ -65,7 +73,9 @@ public static class KeyMap
 {
     public static readonly KeyBinding Confirm = new("A");
     public static readonly KeyBinding Cancel  = new("B");
-    public static readonly KeyBinding Grab    = new("Y");
-    public static readonly KeyBinding Cry     = new("R1");
+    public static readonly KeyBinding Grab    = new("A");
+    public static readonly KeyBinding Cry     = new("Y");
+    public static readonly KeyBinding PrevBox = new("L1");
+    public static readonly KeyBinding NextBox = new("R1");
 }
 #endif

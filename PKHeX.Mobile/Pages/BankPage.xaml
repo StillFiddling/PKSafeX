@@ -123,10 +123,9 @@
 
             <!-- ── Bank grid ── -->
             <skia:SKCanvasView Grid.Row="4" x:Name="BankCanvas"
-                               PaintSurface="OnBankPaintSurface">
-                <skia:SKCanvasView.GestureRecognizers>
-                    <TapGestureRecognizer Tapped="OnBankTapped" />
-                </skia:SKCanvasView.GestureRecognizers>
+                               PaintSurface="OnBankPaintSurface"
+                               EnableTouchEvents="True"
+                               Touch="OnBankTouch">
             </skia:SKCanvasView>
 
             <!-- ── Info bar（与箱子页同款：两行 Grid、同边距、同字号） ── -->

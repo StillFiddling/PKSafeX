@@ -455,10 +455,8 @@
             <skia:SKCanvasView Grid.Row="4"
                                x:Name="BoxCanvas"
                                PaintSurface="OnBoxPaintSurface"
-                               EnableTouchEvents="False">
-                <skia:SKCanvasView.GestureRecognizers>
-                    <TapGestureRecognizer Tapped="OnBoxTapped" />
-                </skia:SKCanvasView.GestureRecognizers>
+                               EnableTouchEvents="True"
+                               Touch="OnBoxTouch">
             </skia:SKCanvasView>
 
             <!-- 横屏专用：放大镜（浮在画布左上角、正好落在 ◀▶ 行下方，不占格子高度） -->
@@ -503,7 +501,7 @@
                                            TextColor="#34D990"
                                            HorizontalOptions="Center" VerticalOptions="Center" />
                                 </Border>
-                                <Label Text="{x:Static svc:UiText.HintSelect}" FontFamily="Nunito" FontSize="11"
+                                <Label Text="{x:Static svc:UiText.HintGrabPlace}" FontFamily="Nunito" FontSize="11"
                                        TextColor="#C8D2E8" VerticalOptions="Center" />
                             </HorizontalStackLayout>
                         </Border>
@@ -520,7 +518,7 @@
                                            TextColor="#6BABFF"
                                            HorizontalOptions="Center" VerticalOptions="Center" />
                                 </Border>
-                                <Label Text="{x:Static svc:UiText.HintGrab}" FontFamily="Nunito" FontSize="11"
+                                <Label Text="{x:Static svc:UiText.HintCry}" FontFamily="Nunito" FontSize="11"
                                        TextColor="#C8D2E8" VerticalOptions="Center" />
                             </HorizontalStackLayout>
                         </Border>
@@ -550,11 +548,11 @@
                             <HorizontalStackLayout Spacing="4" VerticalOptions="Center">
                                 <Border StrokeShape="RoundRectangle 4" BackgroundColor="#0B1524"
                                         StrokeThickness="0" Padding="5,2">
-                                    <Label Text="R" FontFamily="NunitoExtraBold" FontSize="9"
+                                    <Label Text="R1" FontFamily="NunitoExtraBold" FontSize="9"
                                            TextColor="#60C0FF"
                                            HorizontalOptions="Center" VerticalOptions="Center" />
                                 </Border>
-                                <Label Text="{x:Static svc:UiText.HintCry}" FontFamily="Nunito" FontSize="11"
+                                <Label Text="{x:Static svc:UiText.HintNextBox}" FontFamily="Nunito" FontSize="11"
                                        TextColor="#C8D2E8" VerticalOptions="Center" />
                             </HorizontalStackLayout>
                         </Border>

@@ -369,18 +369,14 @@ public partial class BankPage
     private void BuildHintBar()
     {
         HintBar.Children.Clear();
-        HintBar.Children.Add(HintKey(KeyMap.Confirm, HintPalette.AccentConfirm, UiText.HintSelectPlace, () => HandleActivate()));
-        HintBar.Children.Add(HintKey(KeyMap.Grab, HintPalette.AccentGrab, UiText.HintGrab, () =>
-        {
-            if (_cursorSlot < _currentSlots.Length && _currentSlots[_cursorSlot]?.Species > 0)
-                EnterWithdrawMode();
-        }));
-        HintBar.Children.Add(HintKey(KeyMap.Cancel, HintPalette.AccentCancel, UiText.HintBack, () =>
+        HintBar.Children.Add(HintKey(KeyMap.Confirm, HintPalette.AccentConfirm, UiText.HintGrabPlace, () => HandleActivate()));
+        HintBar.Children.Add(HintKey(KeyMap.Cry, HintPalette.AccentCry, UiText.HintCry, PlayCurrentSlotCry));
+        HintBar.Children.Add(HintKey(KeyMap.BankOut, HintPalette.AccentCancel, UiText.HintBack, () =>
         {
             _session.PendingMove = null;
-            _ = SwapToGame();
+            _ = SwapToGame(-1);
         }));
-        HintBar.Children.Add(HintKey(KeyMap.Cry, HintPalette.AccentCry, UiText.HintCry, PlayCurrentSlotCry));
+        HintBar.Children.Add(HintKey(KeyMap.NextBox, HintPalette.AccentGrab, UiText.HintNextBox, () => OnNextBox(this, EventArgs.Empty)));
     }
 
     private Border HintKey(PKHeX.Mobile.Services.KeyBinding binding, Color accent, string text, Action action)
