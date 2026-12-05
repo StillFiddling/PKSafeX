@@ -118,10 +118,12 @@ public class MainActivity : MauiAppCompatActivity
     private float _prevLX,   _prevLY;
     private float _prevRX;   // right stick horizontal
 
-    // 扳机（①-01）：走模拟轴的手柄 L2/R2 不报键码，这里把轴转成虚拟按键
+    // 扳机（①-01）：只有"不报键码、只报轴"的手柄才需要把轴合成成虚拟 L2/R2
     private float _prevLT = -1f, _prevRT = -1f;
     private long  _lastL2KeyTick, _lastR2KeyTick;      // 手柄自己报过键码就去重
     private long  _lastL2SynthTick, _lastR2SynthTick;  // 合成侧 50ms 去抖
+    private bool  _l2KeySeen, _r2KeySeen;              // 粘性：一旦确认有键码，永久关闭该键合成
+    private bool  _keyCapProbed;                       // 设备键位能力只探一次
 
     // 轴诊断（临时，1.3.0 ①-02/①-03 定映射用）：只在设置页打开诊断时记录
     private float _logLT, _logRT, _logBRK, _logGAS;
@@ -148,8 +150,8 @@ public class MainActivity : MauiAppCompatActivity
             if ((e.Source & (InputSourceType.Gamepad | InputSourceType.Joystick)) != 0)
             {
                 // 记下这只手柄会不会自己报 L2/R2 键码：会报的就不合成虚拟键，避免双触发
-                if (e.KeyCode == Keycode.ButtonL2) _lastL2KeyTick = Environment.TickCount64;
-                else if (e.KeyCode == Keycode.ButtonR2) _lastR2KeyTick = Environment.TickCount64;
+                if (e.KeyCode == Keycode.ButtonL2) { _lastL2KeyTick = Environment.TickCount64; _l2KeySeen = true; }
+                else if (e.KeyCode == Keycode.ButtonR2) { _lastR2KeyTick = Environment.TickCount64; _r2KeySeen = true; }
 
                 // 长按重复：系统会持续补发 RepeatCount>0 的 Down，页面只判 action==Down，
                 // 于是按住 L2/A 就变成连翻页、连环弹窗。这里只放行第一次 Down。
@@ -248,14 +250,21 @@ public class MainActivity : MauiAppCompatActivity
             FireAxis(e.GetAxisValue(Axis.X),    ref _prevLX,   Keycode.DpadLeft, Keycode.DpadRight);
             FireAxis(e.GetAxisValue(Axis.Y),    ref _prevLY,   Keycode.DpadUp,   Keycode.DpadDown);
 
-            // Right stick horizontal → box scroll（①-02：读 Rz，Z 可能是左扳机，已弃用）
-            FireRightStick(e.GetAxisValue(Axis.Rz), ref _prevRX);
+            // Right stick horizontal → box scroll（①-02 实测：Xbox 布局横轴 Z、竖轴 Rz，竖轴不接功能）
+            FireRightStick(PickStickAxis(e, Axis.Z, Axis.Rx), ref _prevRX);
 
-            // 扳机 → 虚拟 L2/R2（①-01）：轴名各手柄不同，两种都读，取变化大的那个
-            float lt = Math.Max(e.GetAxisValue(Axis.Ltrigger), e.GetAxisValue(Axis.Brake));
-            float rt = Math.Max(e.GetAxisValue(Axis.Rtrigger), e.GetAxisValue(Axis.Gas));
-            FireTrigger(lt, ref _prevLT, Keycode.ButtonL2, _lastL2KeyTick, ref _lastL2SynthTick);
-            FireTrigger(rt, ref _prevRT, Keycode.ButtonR2, _lastR2KeyTick, ref _lastR2SynthTick);
+            // 扳机 → 虚拟 L2/R2（①-01）：先确认这只手柄会不会自己报 L2/R2 键码，会报就完全不合成
+            ProbeTriggerKeys(e);
+            if (!_l2KeySeen)
+            {
+                float lt = Math.Max(e.GetAxisValue(Axis.Ltrigger), e.GetAxisValue(Axis.Brake));
+                FireTrigger(lt, ref _prevLT, Keycode.ButtonL2, _lastL2KeyTick, ref _lastL2SynthTick);
+            }
+            if (!_r2KeySeen)
+            {
+                float rt = Math.Max(e.GetAxisValue(Axis.Rtrigger), e.GetAxisValue(Axis.Gas));
+                FireTrigger(rt, ref _prevRT, Keycode.ButtonR2, _lastR2KeyTick, ref _lastR2SynthTick);
+            }
 
             // 轴诊断：记录扳机/右摇杆实际落在哪根轴上（限流 + 只记变化明显的帧）
             LogAxesIfChanged(e);
@@ -314,8 +323,9 @@ public class MainActivity : MauiAppCompatActivity
     private const float StickScrollThreshold = 0.7f;
 
     /// <summary>
-    /// 扳机模拟轴 → 虚拟 L2/R2。按下阈 0.5、松开阈 0.35（迟滞，防止在阈值附近抖出连发），
-    /// 合成侧 50ms 去抖；如果这只手柄本身会报 L2/R2 键码（200ms 内见过），就完全交给键码，不重复合成。
+    /// 扳机模拟轴 → 虚拟 L2/R2，只对"不报键码"的手柄生效（调用方已用 _l2KeySeen/_r2KeySeen 拦过）。
+    /// 按下阈 0.5、松开阈 0.35（迟滞，防止在阈值附近抖出连发），合成侧 50ms 去抖，
+    /// 再加 200ms 键码去重兜底：万一设备能力探测漏判，也不会与真实键码撞成双触发。
     /// </summary>
     private static void FireTrigger(float value, ref float prev, Keycode key,
                                     long lastKeyTick, ref long lastSynthTick)
@@ -336,6 +346,48 @@ public class MainActivity : MauiAppCompatActivity
 
         lastSynthTick = now;
         GamepadRouter.Dispatch(key, down ? KeyEventActions.Down : KeyEventActions.Up);
+    }
+
+    /// <summary>
+    /// 只探一次：问设备"你有没有 L2/R2 键位"。声明了键位的，说明它会自己报键码，
+    /// 就不要合成，否则一次按压会被当成两次（键码一次 + 轴合成一次）。
+    /// 没声明键位的，才走下面的轴合成兜底。
+    /// </summary>
+    private void ProbeTriggerKeys(MotionEvent e)
+    {
+        if (_keyCapProbed) return;
+        _keyCapProbed = true;
+        var dev = e.Device;
+        if (dev is null) return;
+        _l2KeySeen |= DeviceHasKey(dev, Keycode.ButtonL2);
+        _r2KeySeen |= DeviceHasKey(dev, Keycode.ButtonR2);
+    }
+
+    /// <summary>设备是否声明了某个键位（HasKeys 返回逐键 bool 数组，个别设备会抛，统一吞掉）。</summary>
+    private static bool DeviceHasKey(Android.Views.InputDevice dev, Keycode key)
+    {
+        try
+        {
+            var r = dev.HasKeys((int)key);
+            return r is { Length: > 0 } && r[0];
+        }
+        catch { return false; }
+    }
+
+    /// <summary>候选摇杆轴取值；量程不含负值的（0~1 的扳机轴）直接当 0，不会被误用。</summary>
+    private static float StickCandidate(MotionEvent e, Axis axis)
+    {
+        var range = e.Device?.GetMotionRange(axis);
+        if (range is not null && range.Min > -0.1f) return 0f;
+        return e.GetAxisValue(axis);
+    }
+
+    /// <summary>在两根候选轴里取绝对值更大的那根，换手柄不用再改代码。</summary>
+    private static float PickStickAxis(MotionEvent e, Axis primary, Axis fallback)
+    {
+        float a = StickCandidate(e, primary);
+        float b = StickCandidate(e, fallback);
+        return Math.Abs(b) > Math.Abs(a) ? b : a;
     }
 
     private static void FireRightStick(float value, ref float prev)
