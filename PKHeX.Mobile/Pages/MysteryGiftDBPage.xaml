@@ -165,8 +165,8 @@
                    TextColor="{DynamicResource ThTextPrimary}" />
         </Border>
 
-        <!-- 礼物槽列表浮层 -->
-        <Grid x:Name="ReceivedOverlay" Grid.RowSpan="5" IsVisible="False"
+        <!-- 礼物槽列表浮层：根 Grid 共 6 行，必须整张盖住，否则最后一行（底部入口）还能点穿 -->
+        <Grid x:Name="ReceivedOverlay" Grid.RowSpan="6" IsVisible="False"
               BackgroundColor="#B3000000">
             <Grid.GestureRecognizers>
                 <TapGestureRecognizer Tapped="OnReceivedBackdropTapped" />

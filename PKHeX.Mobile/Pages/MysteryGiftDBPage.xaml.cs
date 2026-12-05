@@ -175,7 +175,7 @@ public partial class MysteryGiftDBPage : ContentPage
                     ? _strings.specieslist[gift.Species] : gift.Species.ToString();
                 subInfo = $"{speciesName}  Lv.{gift.Level}";
 
-                sprite = LocalSpriteFirst(gift.Species, gift.Form);
+                sprite = LocalSpriteFirst(gift.Species, gift.Form, gift.IsShiny);
             }
             else if (!gift.IsEntity)
             {
@@ -190,16 +190,17 @@ public partial class MysteryGiftDBPage : ContentPage
         }
     }
 
-    /// <summary>本地 HOME 图优先（离线可用），没有才回落到网络。</summary>
-    private static ImageSource LocalSpriteFirst(ushort species, byte form)
+    /// <summary>本地 HOME 图优先（离线可用），没有才回落到网络；闪光必须带 shiny 位取图。</summary>
+    private static ImageSource LocalSpriteFirst(ushort species, byte form, bool shiny)
     {
-        var slug  = HomeSpriteCacheService.GetHomeSlug(species, form);
-        var local = Path.Combine(HomeSpriteCacheService.CacheRootPath, $"{slug}.png");
-        if (File.Exists(local)) return ImageSource.FromFile(local);
+        // 交给统一服务：它会按 shiny 选缩略/原图文件名，闪光走 -s 变体。
+        // 之前这里自己拼 "{slug}.png"，闪光礼物永远命中普通图（看起来像"取不到闪光图"）。
+        if (HomeSpriteCacheService.TryGetLocalImageSource(species, form, shiny) is { } local)
+            return local;
 
         return new UriImageSource
         {
-            Uri = new Uri(HomeSpriteCacheService.GetHomeUrl(species, form, false)),
+            Uri = new Uri(HomeSpriteCacheService.GetHomeUrl(species, form, shiny)),
             CacheValidity = TimeSpan.FromDays(30),
         };
     }
