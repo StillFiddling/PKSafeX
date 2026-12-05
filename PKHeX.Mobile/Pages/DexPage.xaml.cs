@@ -1059,6 +1059,10 @@ public partial class DexPage : ContentPage
             case Android.Views.Keycode.ButtonR1:  JumpToGen(+1); break;
             case Android.Views.Keycode.ButtonY:
                 OpenPicker(); break;
+            case Android.Views.Keycode.ButtonA:
+                // 浮层（选择器）开着时 A 也能关，和 B 等效；浮层外 A 不承担动作（见 ②-12）
+                if (_pickerOpen) ClosePicker();
+                break;
             case Android.Views.Keycode.ButtonB:
                 if (_pickerOpen) { ClosePicker(); break; }
                 _ = Shell.Current.GoToAsync(".."); break;

@@ -189,12 +189,21 @@ public partial class BankViewPage : ContentPage
         if (_previewPk?.Species > 0)
         {
             var pk = _previewPk;
-            var spriteUrl = HomeSpriteCacheService.GetHomeUrl((ushort)pk.Species, pk.Form, pk.IsShiny);
-            HomeSpriteImage.Source = new UriImageSource
+            // 本地缓存优先：命中就秒出，弱网/断网也不会空着；没命中再退回网络 Uri。
+            // 之前这里直连 UriImageSource，弱网时长时间空白，也没走统一的缓存体系。
+            if (HomeSpriteCacheService.TryGetLocalImageSource((ushort)pk.Species, pk.Form, pk.IsShiny) is { } local)
             {
-                Uri = new Uri(spriteUrl),
-                CacheValidity = TimeSpan.FromDays(30),
-            };
+                HomeSpriteImage.Source = local;
+            }
+            else
+            {
+                var spriteUrl = HomeSpriteCacheService.GetHomeUrl((ushort)pk.Species, pk.Form, pk.IsShiny);
+                HomeSpriteImage.Source = new UriImageSource
+                {
+                    Uri = new Uri(spriteUrl),
+                    CacheValidity = TimeSpan.FromDays(30),
+                };
+            }
             StartRadarAnimation(GetRadarStats(_previewPk));
         }
         else

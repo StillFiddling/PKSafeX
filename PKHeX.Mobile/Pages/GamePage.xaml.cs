@@ -1932,8 +1932,8 @@ public partial class GamePage : ContentPage
             case KeyMap.BankInKey: _ = SwapToBank(+1); break;
 
             case Android.Views.Keycode.ButtonX:
-                // 横屏已取消 X 视图（详情统一由 A 打开）；竖屏沿用原行为（进数据库页）
-                if (!_isLandscapePhone) OnSearchClicked(this, EventArgs.Empty);
+                // 数据库页已删除（②-08）：竖屏不再有 X→搜索这条路，搜索走画布内的搜索框。
+                // 定稿里 X 是「X = 详情卡存入/取出」的快捷键，落地见 ②-06（等手柄实机验收）。
                 break;
             case Android.Views.Keycode.ButtonY:
                 if (_moveMode) { CancelMoveMode(); break; }
@@ -2732,9 +2732,6 @@ public partial class GamePage : ContentPage
 
     private async void OnMenuClicked(object sender, EventArgs e)
         => await Shell.Current.GoToAsync("..");
-
-    private async void OnSearchClicked(object sender, EventArgs e)
-        => await Shell.Current.GoToAsync(nameof(DatabasePage));
 
     private async void OnGiftsClicked(object sender, EventArgs e)
         => await Shell.Current.GoToAsync(nameof(MysteryGiftDBPage));

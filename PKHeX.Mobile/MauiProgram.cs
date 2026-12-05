@@ -43,7 +43,6 @@ public static class MauiProgram
         builder.Services.AddTransient<Pages.WelcomePage>();
         builder.Services.AddTransient<Pages.DexPage>();
         builder.Services.AddTransient<Pages.SettingsPage>();
-        builder.Services.AddTransient<Pages.DatabasePage>();
         builder.Services.AddTransient<Pages.MysteryGiftDBPage>();
         builder.Services.AddTransient<Pages.BoxPage>();
 
