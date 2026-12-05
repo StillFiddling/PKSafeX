@@ -124,7 +124,17 @@ public partial class MysteryGiftDBPage : ContentPage
         // 只有明确超过 20% 才算换方向，避免中途套错一次横屏把列表量窄。
         bool landscape;
         if (_landscape is null)
-            landscape = width > height;
+        {
+            // 首次没有「原方向」可参考：长短边明确就按阈值定；
+            // 落在死角（近方形窗口 / 分屏）才问系统方向，绝不靠猜。
+            if (width >= height * OrientRatio)
+                landscape = true;
+            else if (height >= width * OrientRatio)
+                landscape = false;
+            else
+                landscape = DeviceDisplay.Current.MainDisplayInfo.Orientation
+                            == DisplayOrientation.Landscape;
+        }
         else if (width >= height * OrientRatio)
             landscape = true;
         else if (height >= width * OrientRatio)
