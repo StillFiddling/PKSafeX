@@ -133,9 +133,11 @@ public partial class MysteryGiftDBPage : ContentPage
             return;
 
         if (_landscape == landscape) return;
+        var first = _landscape is null;   // 首次进来只定方向，不动列表
         _landscape = landscape;
         _orientToken++;   // 作废上一次还没跑的滚动还原
         ApplyOrientationLayout(landscape);
+        if (!first) RebuildGiftItems();
     }
 
     /// <summary>
@@ -143,42 +145,54 @@ public partial class MysteryGiftDBPage : ContentPage
     /// 左边只剩搜索条和卡片列表；竖屏第 1 列直接给 0 宽，等于不存在。
     /// 竖屏这里不能用 Auto：右栏虽然 IsVisible=false，Auto 还是可能按它的
     /// WidthRequest=150 占位；显式 0 最稳。
+    /// 目标宽度和现状一致时（竖屏首进就是 XAML 默认的 *,0）什么都不碰，
+    /// 免得在首屏那一次布局里重建列定义，把列表量成空白。
     /// </summary>
     private void ApplyOrientationLayout(bool landscape)
     {
-        RootGrid.ColumnDefinitions.Clear();
-        RootGrid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
-        RootGrid.ColumnDefinitions.Add(new ColumnDefinition(
-            landscape ? new GridLength(150) : new GridLength(0)));
+        var target = landscape ? 150d : 0d;
+        var current = RootGrid.ColumnDefinitions.Count == 2
+            ? RootGrid.ColumnDefinitions[1].Width.Value
+            : double.NaN;
+        if (!current.Equals(target))
+        {
+            RootGrid.ColumnDefinitions.Clear();
+            RootGrid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+            RootGrid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(target)));
+        }
 
         SideRail.IsVisible      = landscape;
         HeaderBar.IsVisible     = !landscape;
         LibraryBar.IsVisible    = !landscape;
         ImportButton.IsVisible  = !landscape;
         ReceivedEntry.IsVisible = !landscape;
-
-        RebuildGiftItems();
     }
 
     /// <summary>
     /// 列宽变了以后，Android 那边的列表项未必会按新宽度重新量，
     /// 会保持上一次量到的窄宽度。换一个 ItemsSource 实例强制重建一轮，
     /// 再把滚动位置还原回去。
+    /// 重建要等这一轮布局跑完再做，不能塞在 OnSizeAllocated 里同步改，
+    /// 否则首屏会拿到一次非法测量，表现就是卡片整片空白。
     /// </summary>
     private void RebuildGiftItems()
     {
         if (_filtered.Count == 0) return;
         var top = _topIndex;
         var token = _orientToken;
-        GiftList.ItemsSource = _filtered.ToList();
-        if (top > 0 && top < _filtered.Count)
+        Dispatcher.Dispatch(() =>
         {
-            Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(80), () =>
+            if (token != _orientToken) return;
+            GiftList.ItemsSource = _filtered.ToList();
+            if (top > 0 && top < _filtered.Count)
             {
-                if (token != _orientToken) return;   // 期间又转屏/退出页面，就别再滚了
-                GiftList.ScrollTo(top, -1, ScrollToPosition.Start, false);
-            });
-        }
+                Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(80), () =>
+                {
+                    if (token != _orientToken) return;   // 期间又转屏/退出页面，就别再滚了
+                    GiftList.ScrollTo(top, -1, ScrollToPosition.Start, false);
+                });
+            }
+        });
     }
 
     private void OnGiftListScrolled(object? sender, ItemsViewScrolledEventArgs e)
