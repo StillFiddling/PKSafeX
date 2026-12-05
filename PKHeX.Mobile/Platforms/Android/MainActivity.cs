@@ -118,6 +118,12 @@ public class MainActivity : MauiAppCompatActivity
     private float _prevLX,   _prevLY;
     private float _prevRX;   // right stick horizontal
 
+    // 轴诊断（临时，1.3.0 ①-02/①-03 定映射用）：只在设置页打开诊断时记录
+    private float _logLT, _logRT, _logBRK, _logGAS;
+    private float _logZ, _logRX, _logRZ, _logHatX, _logHatY;
+    private long  _lastAxisLogTick;
+    private bool  _axisDeviceLogged;
+
     private const float AxisThreshold = 0.45f;
 
     // ── Key events (digital buttons + digital D-pad) ──────────────────────
@@ -136,6 +142,14 @@ public class MainActivity : MauiAppCompatActivity
 
             if ((e.Source & (InputSourceType.Gamepad | InputSourceType.Joystick)) != 0)
             {
+                // 长按重复：系统会持续补发 RepeatCount>0 的 Down，页面只判 action==Down，
+                // 于是按住 L2/A 就变成连翻页、连环弹窗。这里只放行第一次 Down。
+                if (e.Action == KeyEventActions.Down && e.RepeatCount > 0)
+                {
+                    DiagLog.Add($"[KEY] repeat-drop {e.KeyCode} n={e.RepeatCount}");
+                    return true;
+                }
+
                 bool handled = GamepadRouter.Dispatch(e.KeyCode, e.Action);
                 if (handled)
                     DiagLog.Add($"[KEY] consumed {e.KeyCode} src={(int)e.Source} act={e.Action}");
@@ -228,10 +242,57 @@ public class MainActivity : MauiAppCompatActivity
             // Right stick horizontal → box scroll
             FireRightStick(e.GetAxisValue(Axis.Z), ref _prevRX);
 
+            // 轴诊断：记录扳机/右摇杆实际落在哪根轴上（限流 + 只记变化明显的帧）
+            LogAxesIfChanged(e);
+
             return true;
         }
 
         return base.DispatchGenericMotionEvent(e);
+    }
+
+    /// <summary>
+    /// 轴诊断（临时）：把扳机/摇杆在每一根常见轴上的读数打进诊断日志，
+    /// 用来确认这只手柄的 L2/R2 是报轴还是报键码、右摇杆横轴是 RX 还是 Z。
+    /// 只在"诊断开关已打开"且"有轴明显变化"时记录，并对记录频率限流。
+    /// </summary>
+    private void LogAxesIfChanged(MotionEvent e)
+    {
+        if (!DiagLog.Enabled) return;
+
+        float lt  = e.GetAxisValue(Axis.Ltrigger);
+        float rt  = e.GetAxisValue(Axis.Rtrigger);
+        float brk = e.GetAxisValue(Axis.Brake);
+        float gas = e.GetAxisValue(Axis.Gas);
+        float z   = e.GetAxisValue(Axis.Z);
+        float rx  = e.GetAxisValue(Axis.Rx);
+        float rz  = e.GetAxisValue(Axis.Rz);
+        float hx  = e.GetAxisValue(Axis.HatX);
+        float hy  = e.GetAxisValue(Axis.HatY);
+
+        static bool Near(float a, float b) => Math.Abs(a - b) < 0.15f;
+        if (Near(lt, _logLT) && Near(rt, _logRT) && Near(brk, _logBRK) && Near(gas, _logGAS)
+            && Near(z, _logZ) && Near(rx, _logRX) && Near(rz, _logRZ)
+            && Near(hx, _logHatX) && Near(hy, _logHatY))
+            return;
+
+        long now = Environment.TickCount64;
+        if (now - _lastAxisLogTick < 120) return;   // 限流：最多约 8 行/秒
+        _lastAxisLogTick = now;
+
+        _logLT = lt; _logRT = rt; _logBRK = brk; _logGAS = gas;
+        _logZ = z; _logRX = rx; _logRZ = rz; _logHatX = hx; _logHatY = hy;
+
+        if (!_axisDeviceLogged)
+        {
+            _axisDeviceLogged = true;
+            var dev = e.Device;
+            DiagLog.Add($"[AXIS] 设备={dev?.Name ?? "?"} vendor={dev?.VendorId ?? -1} product={dev?.ProductId ?? -1} " +
+                        $"轴数={dev?.MotionRanges?.Count ?? -1} src={(int)e.Source}");
+        }
+
+        DiagLog.Add($"[AXIS] LT={lt:F2} RT={rt:F2} BRK={brk:F2} GAS={gas:F2} " +
+                    $"Z={z:F2} RX={rx:F2} RZ={rz:F2} HAT=({hx:F1},{hy:F1})");
     }
 
     private static void FireRightStick(float value, ref float prev)
