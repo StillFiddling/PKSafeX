@@ -103,6 +103,35 @@ public partial class MysteryGiftDBPage : ContentPage
 #endif
     }
 
+    private bool? _landscape;
+
+    protected override void OnSizeAllocated(double width, double height)
+    {
+        base.OnSizeAllocated(width, height);
+        if (width <= 0 || height <= 0) return;
+
+        var landscape = width > height;
+        if (_landscape == landscape) return;
+        _landscape = landscape;
+        ApplyOrientationLayout(landscape);
+    }
+
+    /// <summary>
+    /// 横屏：右栏（150）出来，「导入礼物卡」和「我接收的礼物」两个入口都搬到右栏；
+    /// 竖屏反过来，第 1 列宽度归 0，等于不存在，原布局一点不变。
+    /// </summary>
+    private void ApplyOrientationLayout(bool landscape)
+    {
+        RootGrid.ColumnDefinitions.Clear();
+        RootGrid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+        RootGrid.ColumnDefinitions.Add(new ColumnDefinition(
+            landscape ? new GridLength(150) : GridLength.Auto));
+
+        SideRail.IsVisible      = landscape;
+        ImportButton.IsVisible  = !landscape;
+        ReceivedEntry.IsVisible = !landscape;
+    }
+
     protected override void OnDisappearing()
     {
         base.OnDisappearing();

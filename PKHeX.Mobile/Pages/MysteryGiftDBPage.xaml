@@ -5,7 +5,9 @@
              Shell.NavBarIsVisible="False"
              BackgroundColor="{DynamicResource ThPageBg}">
 
-    <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" BackgroundColor="{DynamicResource ThPageBg}">
+    <!-- 第 1 列是横屏右栏（竖屏时宽度为 0，等于不存在） -->
+    <Grid x:Name="RootGrid" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto"
+          ColumnDefinitions="*,Auto" BackgroundColor="{DynamicResource ThPageBg}">
 
         <!-- Header -->
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto"
@@ -34,7 +36,7 @@
                        LineBreakMode="HeadTruncation" />
             </VerticalStackLayout>
 
-            <Border Grid.Column="1" StrokeShape="RoundRectangle 8" Padding="12,6"
+            <Border x:Name="ImportButton" Grid.Column="1" StrokeShape="RoundRectangle 8" Padding="12,6"
                     BackgroundColor="{DynamicResource ThHintBg}"
                     Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1"
                     VerticalOptions="Center">
@@ -159,8 +161,8 @@
             </CollectionView.EmptyView>
         </CollectionView>
 
-        <!-- 底部：我接收的礼物 -->
-        <Border Grid.Row="5" Margin="14,6,14,10" Padding="14,10"
+        <!-- 底部：我接收的礼物（横屏时藏起来，入口搬到右栏） -->
+        <Border x:Name="ReceivedEntry" Grid.Row="5" Margin="14,6,14,10" Padding="14,10"
                 StrokeShape="RoundRectangle 10"
                 BackgroundColor="{DynamicResource ThHintBg}"
                 Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1">
@@ -172,8 +174,39 @@
                    TextColor="{DynamicResource ThTextPrimary}" />
         </Border>
 
+        <!-- ── 横屏右栏：导入礼物卡 + 我接收的礼物 平时在顶栏/底栏，横屏时搬到这里 ── -->
+        <Border x:Name="SideRail" Grid.Column="1" Grid.RowSpan="6"
+                IsVisible="False" WidthRequest="150"
+                BackgroundColor="{DynamicResource ThCardBg}"
+                Stroke="{DynamicResource ThDivider}" StrokeThickness="1"
+                StrokeShape="RoundRectangle 0" Padding="12,14,12,12">
+            <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+                <Border StrokeShape="RoundRectangle 8" Padding="10,8"
+                        BackgroundColor="{DynamicResource ThHintBg}"
+                        Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1">
+                    <Border.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnImportTapped" />
+                    </Border.GestureRecognizers>
+                    <Label Text="导入礼物卡" FontFamily="NunitoBold" FontSize="11"
+                           HorizontalTextAlignment="Center"
+                           TextColor="{DynamicResource ThTextPrimary}" />
+                </Border>
+
+                <Border Grid.Row="2" StrokeShape="RoundRectangle 10" Padding="10,10"
+                        BackgroundColor="{DynamicResource ThHintBg}"
+                        Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1">
+                    <Border.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnReceivedTapped" />
+                    </Border.GestureRecognizers>
+                    <Label Text="我接收的礼物" FontFamily="NunitoBold" FontSize="11"
+                           HorizontalTextAlignment="Center" LineBreakMode="WordWrap"
+                           TextColor="{DynamicResource ThTextPrimary}" />
+                </Border>
+            </Grid>
+        </Border>
+
         <!-- 礼物槽列表浮层：根 Grid 共 6 行，必须整张盖住，否则最后一行（底部入口）还能点穿 -->
-        <Grid x:Name="ReceivedOverlay" Grid.RowSpan="6" IsVisible="False"
+        <Grid x:Name="ReceivedOverlay" Grid.RowSpan="6" Grid.ColumnSpan="2" IsVisible="False"
               BackgroundColor="#B3000000">
             <Grid.GestureRecognizers>
                 <TapGestureRecognizer Tapped="OnReceivedBackdropTapped" />
