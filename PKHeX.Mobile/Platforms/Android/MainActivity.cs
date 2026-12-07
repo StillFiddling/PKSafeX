@@ -160,6 +160,16 @@ public class MainActivity : MauiAppCompatActivity
                 return base.DispatchKeyEvent(e);
             }
 
+            // 返回键必须交给系统 → OnBackPressedDispatcher → QuitConfirmBackCallback。
+            // 三键/键盘返回的 Source 是 Keyboard(0x101)，同样带 CLASS_BUTTON 位，
+            // 会被下面的手柄判断命中、让 GamepadRouter 按「订阅即吞」吃掉，
+            // 表现为按返回键毫无反应（vivo Y200i 反馈）。
+            if (e.KeyCode == Keycode.Back)
+            {
+                DiagLog.Add($"[KEY] back -> 交给系统 src={(int)e.Source} act={e.Action}");
+                return base.DispatchKeyEvent(e);
+            }
+
             if ((e.Source & (InputSourceType.Gamepad | InputSourceType.Joystick)) != 0)
             {
                 // 记下这只手柄会不会自己报 L2/R2 键码：会报的就不合成虚拟键，避免双触发
@@ -191,9 +201,23 @@ public class MainActivity : MauiAppCompatActivity
     {
         try
         {
-            OnBackPressedDispatcher?.AddCallback(this, new QuitConfirmBackCallback(this));
+            var dispatcher = OnBackPressedDispatcher;
+            if (dispatcher is null)
+            {
+                // 用 ?. 会静默跳过，出问题时日志里什么都看不到，这里必须显式判空
+                DiagLog.Add("[BACK] dispatcher-null");
+                CrashLog.Write("Back.Register", new InvalidOperationException("OnBackPressedDispatcher is null"));
+                return;
+            }
+
+            dispatcher.AddCallback(this, new QuitConfirmBackCallback(this));
+            DiagLog.Add("[BACK] registered");
         }
-        catch { }
+        catch (Exception ex)
+        {
+            DiagLog.Add($"[BACK] register-fail {ex.GetType().Name}");
+            CrashLog.Write("Back.Register", ex);
+        }
     }
 
     private sealed class QuitConfirmBackCallback : AndroidX.Activity.OnBackPressedCallback
@@ -206,15 +230,25 @@ public class MainActivity : MauiAppCompatActivity
 
         public override void HandleOnBackPressed()
         {
+            DiagLog.Add("[BACK] enter");
+
             // 防抖：一次按压可能被多处同时处理，600ms 内重复的返回直接忽略
             var now = DateTime.UtcNow;
             var gap = (now - _lastBack).TotalMilliseconds;
-            if (gap < 600) return;
+            if (gap < 600)
+            {
+                DiagLog.Add("[BACK] debounce-drop");
+                return;
+            }
             _lastBack = now;
 
             // 当前页面若注册了「B 语义」的返回动作（关浮层 / 问是否保存 / 取消移动…），
             // 先交给它处理；它不处理才走下面的默认返回。
-            if (Services.BackCoordinator.TryHandle()) return;
+            if (Services.BackCoordinator.TryHandle())
+            {
+                DiagLog.Add("[BACK] consumed-by-page");
+                return;
+            }
 
             var shell = Microsoft.Maui.Controls.Shell.Current;
             var page = shell?.CurrentPage;
@@ -222,6 +256,7 @@ public class MainActivity : MauiAppCompatActivity
             // 首页：先提示、再按一次退出
             if (page is PKHeX.Mobile.MainPage main)
             {
+                DiagLog.Add("[BACK] mainpage");
                 main.GoBackOrQuit();
                 return;
             }
@@ -232,17 +267,25 @@ public class MainActivity : MauiAppCompatActivity
                 try
                 {
                     var sh = Microsoft.Maui.Controls.Shell.Current;
-                    if (sh is null) return;
+                    if (sh is null)
+                    {
+                        DiagLog.Add("[BACK] shell-null");
+                        return;
+                    }
                     if (sh.Navigation.NavigationStack.Count > 1)
                     {
+                        DiagLog.Add($"[BACK] pop stack={sh.Navigation.NavigationStack.Count}");
                         await sh.GoToAsync("..", false);
                         return;
                     }
+                    DiagLog.Add("[BACK] go-root");
                     await sh.GoToAsync("//MainPage");
                 }
-                catch
+                catch (Exception ex)
                 {
                     // 导航失败时不退出应用，留给用户手动操作
+                    DiagLog.Add($"[BACK] fail {ex.GetType().Name}");
+                    CrashLog.Write("Back", ex);
                 }
             });
         }

@@ -31,6 +31,8 @@ public partial class MysteryGiftDBPage : ContentPage
         GamepadRouter.KeyReceived -= OnGamepadKey;
         GamepadRouter.KeyReceived += OnGamepadKey;
 #endif
+        // 系统返回/手势返回与手柄 B 走同一个出口：浮层开着先关浮层
+        BackCoordinator.Bind(HandleBackAction);
         MysteryGiftLibraryService.EnsureLoaded();
         UpdateLibraryBar();
 
@@ -222,6 +224,18 @@ public partial class MysteryGiftDBPage : ContentPage
 #if ANDROID
         GamepadRouter.KeyReceived -= OnGamepadKey;
 #endif
+        BackCoordinator.Unbind(HandleBackAction);
+    }
+
+    /// <summary>系统返回 / 预测性返回：浮层开着先关浮层（返回 true 表示已消费），空闲时交回默认返回。</summary>
+    private bool HandleBackAction()
+    {
+        if (ReceivedOverlay.IsVisible)
+        {
+            ReceivedOverlay.IsVisible = false;
+            return true;
+        }
+        return false;
     }
 
 #if ANDROID
