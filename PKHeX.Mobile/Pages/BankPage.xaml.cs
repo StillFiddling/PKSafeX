@@ -850,7 +850,7 @@ public partial class BankPage : ContentPage
                     if (_menuCursor > 0) { _menuCursor--; UpdateBankMenuHighlight(); Haptic(); }
                     return;
                 case Android.Views.Keycode.DpadDown:
-                    if (_menuCursor < 3) { _menuCursor++; UpdateBankMenuHighlight(); Haptic(); }
+                    if (_menuCursor < 4) { _menuCursor++; UpdateBankMenuHighlight(); Haptic(); }
                     return;
                 case Android.Views.Keycode.ButtonA:
                     _ = ActivateBankMenuItemAsync();
@@ -1509,7 +1509,7 @@ public partial class BankPage : ContentPage
         BankMenuPanel.BackgroundColor = ThemeColor("ThActionMenuPanel", "#0D1528");
         BankMenuPanel.Stroke          = ThemeColor("ThActionMenuStroke", "#2A3F70");
         var textPrimary = ThemeColor("ThTextPrimary", "#EDF0FF");
-        foreach (var label in new[] { BankMenuLabel_RemoveSlot, BankMenuLabel_Rename, BankMenuLabel_Add, BankMenuLabel_Delete })
+        foreach (var label in new[] { BankMenuLabel_RemoveSlot, BankMenuLabel_Rename, BankMenuLabel_Add, BankMenuLabel_Delete, BankMenuLabel_WithdrawBox })
             label.TextColor = textPrimary;
 
         BankMenuOverlay.Opacity       = 0;
@@ -1540,7 +1540,7 @@ public partial class BankPage : ContentPage
         var focusBg  = ThemeColor("ThSettingsRowFocus", "#182845");
         var accent   = ThemeColor("ThAccent",           "#3B8BFF");
 
-        var items = new[] { BankMenuItem_RemoveSlot, BankMenuItem_Rename, BankMenuItem_Add, BankMenuItem_Delete };
+        var items = new[] { BankMenuItem_WithdrawBox, BankMenuItem_Rename, BankMenuItem_Add, BankMenuItem_Delete, BankMenuItem_RemoveSlot };
         for (int i = 0; i < items.Length; i++)
         {
             items[i].BackgroundColor = i == _menuCursor ? focusBg : normalBg;
@@ -1555,10 +1555,11 @@ public partial class BankPage : ContentPage
         await CloseBankMenuAsync();
         switch (item)
         {
-            case 0: await RemoveCurrentSlotAsync(); break;
+            case 0: await WithdrawWholeBoxAsync();  break;
             case 1: await PromptRenameBox();        break;
             case 2: AddBox();                       break;
             case 3: await PromptRemoveBox();        break;
+            case 4: await RemoveCurrentSlotAsync(); break;
         }
     }
 
@@ -1576,16 +1577,154 @@ public partial class BankPage : ContentPage
     }
 
     private void OnBankMenuOverlayTapped(object? sender, TappedEventArgs e) => _ = CloseBankMenuAsync();
-    private void OnBankMenuRemoveSlotTapped(object? sender, TappedEventArgs e) => _ = ActivateBankMenuItemAsync(0);
+    private void OnBankMenuRemoveSlotTapped(object? sender, TappedEventArgs e) => _ = ActivateBankMenuItemAsync(4);
     private void OnBankMenuRenameTapped(object? sender, TappedEventArgs e)     => _ = ActivateBankMenuItemAsync(1);
     private void OnBankMenuAddTapped(object? sender, TappedEventArgs e)        => _ = ActivateBankMenuItemAsync(2);
     private void OnBankMenuDeleteTapped(object? sender, TappedEventArgs e)     => _ = ActivateBankMenuItemAsync(3);
+    private void OnBankMenuWithdrawBoxTapped(object? sender, TappedEventArgs e) => _ = ActivateBankMenuItemAsync(0);
 
     private static Color ThemeColor(string key, string fallback)
     {
         if (Application.Current?.Resources.TryGetValue(key, out var v) == true && v is Color c)
             return c;
         return Color.FromArgb(fallback);
+    }
+
+    // ──────────────────────────────────────────────
+    //  整箱取出到游戏箱（Start 菜单第 5 项）
+    // ──────────────────────────────────────────────
+
+    /// <summary>
+    /// 把当前显示的银行箱整箱搬回游戏存档：槽位按同一序号对齐，只搬非空格。
+    /// 用户 2026-12-07 定稿：银行箱可以稀疏；目标游戏箱必须整箱为空（没有空箱就拒绝，绝不覆盖）。
+    /// 两阶段：先写回存档 → 成功后才清空银行这批格子。
+    /// </summary>
+    private async Task WithdrawWholeBoxAsync()
+    {
+        var sav = _session.ActiveSave;
+        if (sav is null)
+        {
+            await ShowTipAsync(UiText.NeedSaveFirst);
+            return;
+        }
+
+        var moves = new List<(int Slot, PKM Pk)>();
+        for (int i = 0; i < _currentSlots.Length; i++)
+        {
+            var pk = _currentSlots[i];
+            if (pk is null || pk.Species == 0) continue;
+            moves.Add((i, pk));
+        }
+        if (moves.Count == 0)
+        {
+            await DisplayAlertAsync("整箱取出", $"银行箱 {_boxIndex + 1} 是空的，没有可取出的宝可梦。", "好");
+            return;
+        }
+
+        int targetBox = FindFirstEmptyGameBox(sav);
+        if (targetBox < 0)
+        {
+            await DisplayAlertAsync("整箱取出",
+                "当前存档没有整箱为空的箱子。整箱取出只能放进空箱，请先清空一个箱子再试。\n（银行未做任何改动）",
+                "好");
+            return;
+        }
+
+        // 形态转换预检：任一只转不过来就整批中止，银行与存档都不动
+        var targets = new List<(int Slot, PKM Pk)>(moves.Count);
+        foreach (var (slot, pk) in moves)
+        {
+            var target = pk;
+            if (pk.GetType() != sav.PKMType)
+            {
+                var converted = EntityConverter.ConvertToType(pk, sav.PKMType, out _);
+                if (converted is null)
+                {
+                    await DisplayAlertAsync("无法整箱取出",
+                        $"第 {slot + 1} 格（{SpeciesNameOf(pk)}，{pk.GetType().Name}）无法传送到当前游戏（{sav.PKMType.Name}）。\n银行与存档均未改动。",
+                        "好");
+                    return;
+                }
+                target = converted;
+            }
+            targets.Add((slot, target));
+        }
+
+        string bankName = _boxIndex < _bank.Boxes.Count ? _bank.Boxes[_boxIndex].Name : $"银行 {_boxIndex + 1}";
+
+        bool ok = await DisplayAlertAsync("整箱取出到游戏箱？",
+            $"{bankName} 的 {targets.Count} 只将取出到箱子 {targetBox + 1}（该箱当前为空）。\n\n"
+          + "确认后：先写回存档，成功后才清空银行这批格子。\n"
+          + "取消后：银行与存档都不做改动。",
+            "确认取出", "取消");
+        if (!ok) return;
+
+        _session.SaveWriteBusy = true;
+        bool saveWritten = false;
+        try
+        {
+            // 阶段 1：写回存档（整箱 30 格一次提交，与单只取出同一条 ApplyAndWriteAsync 路径）
+            var result = await SaveSyncService.ApplyAndWriteAsync(_session, s =>
+            {
+                foreach (var (slot, pk) in targets)
+                    s.SetBoxSlotAtIndex(pk, targetBox, slot);
+            });
+
+            if (result is SaveWriteResult.NoUri or SaveWriteResult.StaleUnreadable)
+                throw new InvalidOperationException(result == SaveWriteResult.NoUri
+                    ? "找不到原存档文件位置，请改用「导出」。"
+                    : "存档已被游戏更新且无法解析，请回首页重新加载存档后再试。");
+
+            saveWritten = true;
+
+            // 阶段 2：存档已落盘，才清空银行来源格
+            foreach (var (slot, _) in targets)
+                _bank.ClearSlot(_boxIndex, slot, persist: false);
+
+            LoadBox(_boxIndex);
+
+            if (!await _bank.TrySaveAsync())
+            {
+                // 存档已经拿到这批宝可梦，bank.json 没落盘只会留下副本，不会丢数据
+                await DisplayAlertAsync("银行清理未落盘",
+                    $"宝可梦已写进箱子 {targetBox + 1}，但 bank.json 没能写入磁盘，银行里可能还留着这批副本（不会丢失）。\n请稍后再操作一次或重启 APP 后再清。",
+                    "OK");
+            }
+
+            RefreshCanvasAfterDialog();
+            await ShowTipAsync($"{targets.Count} 只已取出到箱子 {targetBox + 1}");
+        }
+        catch (Exception ex)
+        {
+            // saveWritten 为 false 时存档未变、银行未清，两边都是原样
+            LoadBox(_boxIndex);
+            await DisplayAlertAsync("整箱取出失败",
+                saveWritten
+                    ? $"存档已写入但后续步骤出错，请回首页重新加载存档后确认。\n\n{ex.Message}"
+                    : $"写回存档失败，银行与存档都没有改动。\n\n{ex.Message}",
+                "OK");
+            RefreshCanvasAfterDialog();
+        }
+        finally
+        {
+            _session.SaveWriteBusy = false;
+        }
+    }
+
+    /// <summary>当前存档里第一个整箱为空的箱子；没有则 -1。</summary>
+    private static int FindFirstEmptyGameBox(SaveFile sav)
+    {
+        for (int b = 0; b < sav.BoxCount; b++)
+        {
+            bool empty = true;
+            for (int s = 0; s < BankService.SlotsPerBox; s++)
+            {
+                var pk = sav.GetBoxSlotAtIndex(b, s);
+                if (pk is not null && pk.Species != 0) { empty = false; break; }
+            }
+            if (empty) return b;
+        }
+        return -1;
     }
 
     /// <summary>点顶部箱子名 → 同一个管理菜单（以前单屏专用，现在 Thor 也走这里）。</summary>

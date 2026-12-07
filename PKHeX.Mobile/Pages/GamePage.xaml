@@ -903,7 +903,7 @@
                 <VerticalStackLayout Spacing="0">
 
                     <!-- Menu title -->
-                    <Label Text="导出 / 道具"
+                    <Label Text="导出 / 道具 / 整箱存入"
                            TextColor="{DynamicResource ThActionMenuTitle}" FontSize="11"
                            HorizontalOptions="Center"
                            Margin="0,10,0,8" />
@@ -932,7 +932,7 @@
                             BackgroundColor="{DynamicResource ThSettingsRow}"
                             Stroke="{DynamicResource ThDivider}"
                             StrokeShape="RoundRectangle 8" Padding="16,12"
-                            Margin="8,0,8,10">
+                            Margin="8,0,8,6">
                         <Border.GestureRecognizers>
                             <TapGestureRecognizer Tapped="OnItemsMenuClicked" />
                         </Border.GestureRecognizers>
@@ -941,6 +941,25 @@
                                    FontSize="20" TextColor="{DynamicResource ThAccent}"
                                    VerticalOptions="Center" />
                             <Label x:Name="ItemsMenuLabel" Text="编辑道具" FontFamily="NunitoBold"
+                                   FontSize="14" TextColor="{DynamicResource ThTextPrimary}"
+                                   VerticalOptions="Center" />
+                        </HorizontalStackLayout>
+                    </Border>
+
+                    <!-- Deposit whole box option：把当前显示的箱子整箱存进银行 -->
+                    <Border x:Name="MenuItem_DepositBox"
+                            BackgroundColor="{DynamicResource ThSettingsRow}"
+                            Stroke="{DynamicResource ThDivider}"
+                            StrokeShape="RoundRectangle 8" Padding="16,12"
+                            Margin="8,0,8,10">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnDepositBoxClicked" />
+                        </Border.GestureRecognizers>
+                        <HorizontalStackLayout Spacing="12" HorizontalOptions="Center">
+                            <Label Text="{x:Static theme:Ph.Bank}" FontFamily="Phosphor"
+                                   FontSize="20" TextColor="{DynamicResource ThAccent}"
+                                   VerticalOptions="Center" />
+                            <Label x:Name="DepositBoxMenuLabel" Text="整箱存入银行" FontFamily="NunitoBold"
                                    FontSize="14" TextColor="{DynamicResource ThTextPrimary}"
                                    VerticalOptions="Center" />
                         </HorizontalStackLayout>

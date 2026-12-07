@@ -2056,11 +2056,12 @@ public partial class GamePage : ContentPage
                     _menuCursor = Math.Max(0, _menuCursor - 1); UpdateMenuHighlight(); break;
                 case Android.Views.Keycode.DpadDown:
                 case Android.Views.Keycode.DpadRight:
-                    _menuCursor = Math.Min(1, _menuCursor + 1); UpdateMenuHighlight(); break;
+                    _menuCursor = Math.Min(2, _menuCursor + 1); UpdateMenuHighlight(); break;
                 case Android.Views.Keycode.ButtonA:
-                    if (_menuCursor == 0) OnExportClicked(this, EventArgs.Empty);
-                    else                  OnItemsMenuClicked(this, EventArgs.Empty);
-                    CloseActionMenu(); break;
+                    if (_menuCursor == 0)      { OnExportClicked(this, EventArgs.Empty); CloseActionMenu(); }
+                    else if (_menuCursor == 1) { OnItemsMenuClicked(this, EventArgs.Empty); CloseActionMenu(); }
+                    else                       { OnDepositBoxClicked(null, EventArgs.Empty); }
+                    break;
                 case Android.Views.Keycode.ButtonB:
                 case Android.Views.Keycode.ButtonStart:
                     CloseActionMenu(); break;
@@ -2242,7 +2243,7 @@ public partial class GamePage : ContentPage
         ActionMenuPanel.BackgroundColor = ThemeColor("ThActionMenuPanel", "#0D1528");
         ActionMenuPanel.Stroke          = ThemeColor("ThActionMenuStroke", "#2A3F70");
         var textPrimary = ThemeColor("ThTextPrimary", "#EDF0FF");
-        foreach (var label in new[] { ExportMenuLabel, ItemsMenuLabel })
+        foreach (var label in new[] { ExportMenuLabel, ItemsMenuLabel, DepositBoxMenuLabel })
             label.TextColor = textPrimary;
 
         ActionMenuOverlay.Opacity = 0;
@@ -2277,10 +2278,148 @@ public partial class GamePage : ContentPage
         var focusBg   = ThemeColor("ThSettingsRowFocus", "#182845");
         var accent    = ThemeColor("ThAccent",           "#3B8BFF");
 
-        MenuItem_Export.BackgroundColor = _menuCursor == 0 ? focusBg : normalBg;
-        MenuItem_Items.BackgroundColor  = _menuCursor == 1 ? focusBg : normalBg;
-        MenuItem_Export.Stroke          = _menuCursor == 0 ? accent  : Colors.Transparent;
-        MenuItem_Items.Stroke           = _menuCursor == 1 ? accent  : Colors.Transparent;
+        MenuItem_Export.BackgroundColor    = _menuCursor == 0 ? focusBg : normalBg;
+        MenuItem_Items.BackgroundColor     = _menuCursor == 1 ? focusBg : normalBg;
+        MenuItem_DepositBox.BackgroundColor = _menuCursor == 2 ? focusBg : normalBg;
+        MenuItem_Export.Stroke             = _menuCursor == 0 ? accent  : Colors.Transparent;
+        MenuItem_Items.Stroke              = _menuCursor == 1 ? accent  : Colors.Transparent;
+        MenuItem_DepositBox.Stroke         = _menuCursor == 2 ? accent  : Colors.Transparent;
+    }
+
+    // ──────────────────────────────────────────────
+    //  整箱存入银行（Start 菜单第 3 项）
+    // ──────────────────────────────────────────────
+
+    private void OnDepositBoxClicked(object? sender, EventArgs e)
+    {
+        CloseActionMenu();
+        _ = DepositWholeBoxAsync();
+    }
+
+    /// <summary>
+    /// 把当前显示的箱子整箱搬进银行：槽位按同一序号对齐，只搬非空格。
+    /// 用户 2026-12-07 定稿：箱子允许有空格；目标银行箱必须整箱为空，没有空箱就直接新建一个。
+    /// 两阶段：先写银行并落盘 → 再清游戏箱并写回存档；写存档失败时撤销银行这批格子。
+    /// </summary>
+    private async Task DepositWholeBoxAsync()
+    {
+        if (_sav is null || _currentBox.Length == 0) return;
+        if (_boxIndex < 0)
+        {
+            await DisplayAlertAsync("整箱存入", "队伍不是箱子，请切到某个箱子再试。", "好");
+            return;
+        }
+        if (_moveMode || _phoneSheetVisible)
+        {
+            await DisplayAlertAsync("整箱存入", "先结束手上那只的搬运、关掉详情卡再试。", "好");
+            return;
+        }
+
+        var moves = new List<(int Slot, PKM Pk)>();
+        for (int i = 0; i < Math.Min(_currentBox.Length, BankService.SlotsPerBox); i++)
+        {
+            var pk = _currentBox[i];
+            if (pk is null || pk.Species == 0) continue;
+            moves.Add((i, pk));
+        }
+        if (moves.Count == 0)
+        {
+            await DisplayAlertAsync("整箱存入", $"箱子 {_boxIndex + 1} 是空的，没有可存入的宝可梦。", "好");
+            return;
+        }
+
+        var bank = BankService.Instance;
+        int targetBox  = bank.FindFirstEmptyBox();
+        bool needCreate = targetBox < 0;
+        int planned    = needCreate ? bank.Boxes.Count : targetBox;
+        string targetName = needCreate
+            ? $"新建的银行箱 {planned + 1}"
+            : $"银行箱 {targetBox + 1}（{bank.Boxes[targetBox].Name}）";
+
+        bool ok = await DisplayAlertAsync("整箱存入银行？",
+            $"箱子 {_boxIndex + 1} 的 {moves.Count} 只将存入{targetName}。\n\n"
+          + "确认后：写入银行并落盘 → 清空箱子这些格并写回存档。\n"
+          + "取消后：银行与存档都不做改动。",
+            "确认存入", "取消");
+        if (!ok) return;
+
+        if (needCreate)
+            targetBox = bank.CreateBox($"银行 {bank.Boxes.Count + 1}", persist: false);
+
+        _session.SaveWriteBusy = true;
+        bool bankWritten = false;
+        try
+        {
+            // 阶段 1：写银行（目标箱已确认整箱为空），落盘后才动存档
+            foreach (var (slot, pk) in moves)
+                bank.Deposit(targetBox, slot, pk, persist: false);
+
+            if (!await bank.TrySaveAsync())
+                throw new BankSaveFailedException(bank.LastError);
+            bankWritten = true;
+
+            // 阶段 2：清空箱子这些格并写回存档（与单只存入同一条 ApplyAndWriteAsync 路径）
+            var result = await SaveSyncService.ApplyAndWriteAsync(_session, s =>
+            {
+                foreach (var (slot, _) in moves)
+                    s.SetBoxSlotAtIndex(s.BlankPKM, _boxIndex, slot);
+            });
+
+            if (result is SaveWriteResult.NoUri or SaveWriteResult.StaleUnreadable)
+                throw new InvalidOperationException(result == SaveWriteResult.NoUri
+                    ? "找不到原存档文件位置，请改用「导出」。"
+                    : "存档已被游戏更新且无法解析，请回首页重新加载存档后再试。");
+
+            _sav = _session.ActiveSave ?? _sav;
+            LoadBox(_boxIndex);
+            RefreshCanvasAfterDialog();
+
+            await DisplayAlertAsync("整箱存入完成",
+                $"{moves.Count} 只已存入{targetName}；箱子 {_boxIndex + 1} 已清空并写回存档。", "OK");
+        }
+        catch (BankSaveFailedException ex)
+        {
+            // 银行没落盘：存档一字未动，宝可梦仍在箱子里；把新建的箱子和已写入的格子撤回
+            RollbackBankBatch(bank, targetBox, moves, needCreate);
+            var reason = string.IsNullOrWhiteSpace(ex.Message) ? "" : $"\n\n原因：{ex.Message}";
+            await DisplayAlertAsync("整箱存入失败",
+                $"bank.json 没能写入磁盘，宝可梦仍留在箱子里，存档没有任何改动。{reason}\n\n请确认手机存储空间充足后重试。",
+                "OK");
+            RefreshCanvasAfterDialog();
+        }
+        catch (Exception ex)
+        {
+            if (bankWritten)
+                RollbackBankBatch(bank, targetBox, moves, needCreate);
+
+            LoadBox(_boxIndex);
+            await DisplayAlertAsync("整箱存入失败，已回退",
+                $"写回存档失败，宝可梦仍留在箱子里，银行未做改动。\n\n{ex.Message}", "OK");
+            RefreshCanvasAfterDialog();
+        }
+        finally
+        {
+            _session.SaveWriteBusy = false;
+        }
+    }
+
+    /// <summary>撤销整箱存入时写进银行的那批格子（必要时连新建的空箱一起撤掉）。</summary>
+    private static void RollbackBankBatch(BankService bank, int targetBox,
+                                          List<(int Slot, PKM Pk)> moves, bool createdBox)
+    {
+        if (createdBox)
+        {
+            for (int i = 0; i < BankService.SlotsPerBox; i++)
+                bank.ClearSlot(targetBox, i, persist: false);
+            bank.RemoveLastBox(persist: false);
+        }
+        else
+        {
+            foreach (var (slot, _) in moves)
+                bank.ClearSlot(targetBox, slot, persist: false);
+        }
+
+        _ = bank.TrySaveAsync();   // 尽力回滚；失败只记诊断，不再静默
     }
 
     // ──────────────────────────────────────────────

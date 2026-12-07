@@ -220,10 +220,13 @@ public class BankService
 
     // ── Box management ────────────────────────────────────────────
 
-    public void CreateBox(string name)
+    /// <param name="persist">false 时不立刻落盘，由调用方统一提交（整箱存入新建空箱用）。</param>
+    /// <returns>新箱在列表中的索引。</returns>
+    public int CreateBox(string name, bool persist = true)
     {
         _boxes.Add(new BankBox { Name = name });
-        Save();
+        if (persist) Save();
+        return _boxes.Count - 1;
     }
 
     public void RenameBox(int box, string name)
@@ -238,6 +241,22 @@ public class BankService
         if (box >= _boxes.Count) return true;
         EnsureSlots(_boxes[box]);
         return _boxes[box].Slots.All(s => s == null);
+    }
+
+    /// <summary>第一个整箱为空的银行箱；没有则返回 -1（整箱存入找落点用）。</summary>
+    public int FindFirstEmptyBox()
+    {
+        for (int i = 0; i < _boxes.Count; i++)
+            if (IsBoxEmpty(i)) return i;
+        return -1;
+    }
+
+    /// <summary>移除最后一个箱子（整箱存入失败时回滚新建出来的那个箱）。</summary>
+    public void RemoveLastBox(bool persist = true)
+    {
+        if (_boxes.Count <= 1) return;
+        _boxes.RemoveAt(_boxes.Count - 1);
+        if (persist) Save();
     }
 
     public void RemoveBox(int box)
