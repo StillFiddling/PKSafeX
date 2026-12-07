@@ -336,6 +336,9 @@ public partial class SpriteSourcePage : ContentPage
                 OnBackClicked(this, EventArgs.Empty); break;
             case Android.Views.Keycode.ButtonA:
                 ToggleDownload(); break;
+            default:
+                GamepadRouter.NoteUnbound(keyCode, nameof(SpriteSourcePage));
+                break;
         }
     }
 #endif

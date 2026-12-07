@@ -35,5 +35,13 @@ public static class GamepadRouter
 
     /// <summary>Called by MainActivity when the right stick crosses the scroll threshold.</summary>
     public static void DispatchBoxScroll(int direction) => BoxScrollRequested?.Invoke(direction);
+
+    /// <summary>
+    /// ①-04 降级方案：当前页面对这个键没有绑定动作时由页面调用。
+    /// 只记诊断日志（标记为未绑定），不改变「有订阅就吞键」的既有行为。
+    /// 换真实签名（Func&lt;…,bool&gt;）会牵动 11 个页面文件、12 个处理器，本轮不做。
+    /// </summary>
+    public static void NoteUnbound(Keycode keyCode, string page)
+        => DiagLog.Add($"[KEY] unbound {keyCode} page={page}");
 }
 #endif

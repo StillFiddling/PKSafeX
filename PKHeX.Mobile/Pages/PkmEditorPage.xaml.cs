@@ -35,7 +35,11 @@ public partial class PkmEditorPage : ContentPage
 
     private int[]      _focusRow = new int[6];
     private Border[][] _tabRows  = null!;
-    private CancellationTokenSource? _dpadRepeatCts;
+    /// <summary>上下键长按连发（滚到首/末行自动停）。</summary>
+    private readonly KeyRepeater _dpadRepeat = new();
+
+    private const int DpadRepeatDelayMs    = 320;
+    private const int DpadRepeatIntervalMs = 90;
 
     public string? BoxIndexParam  { set => int.TryParse(value, out _boxIndex); }
     public string? SlotIndexParam { set => int.TryParse(value, out _slotIndex); }
@@ -207,31 +211,14 @@ public partial class PkmEditorPage : ContentPage
         }
     }
 
-    private void StopDpadRepeat()
-    {
-        _dpadRepeatCts?.Cancel();
-        _dpadRepeatCts = null;
-    }
+    private void StopDpadRepeat() => _dpadRepeat.Stop();
 
+    /// <summary>
+    /// 按住上下键连续移动焦点。走统一的 <see cref="KeyRepeater"/>：
+    /// 首延迟 320ms、之后每 90ms 一行，移动到头（MoveFocus 返回 false）就自己停。
+    /// </summary>
     private void StartDpadRepeat(int delta)
-    {
-        StopDpadRepeat();
-        _dpadRepeatCts = new CancellationTokenSource();
-        var token = _dpadRepeatCts.Token;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await Task.Delay(400, token);
-                while (!token.IsCancellationRequested)
-                {
-                    MainThread.BeginInvokeOnMainThread(() => MoveFocus(delta));
-                    await Task.Delay(120, token);
-                }
-            }
-            catch (OperationCanceledException) { }
-        });
-    }
+        => _dpadRepeat.Start(DpadRepeatDelayMs, DpadRepeatIntervalMs, () => MoveFocus(delta));
 
     // ──────────────────────────────────────────────
     //  Tab management
@@ -343,13 +330,11 @@ public partial class PkmEditorPage : ContentPage
                 OnSaveClicked(this, EventArgs.Empty); break;
 
             case Android.Views.Keycode.DpadUp:
-                MoveFocus(-1);
-                StartDpadRepeat(-1);
+                if (MoveFocus(-1)) StartDpadRepeat(-1);   // 已在首行就不用起连发
                 break;
 
             case Android.Views.Keycode.DpadDown:
-                MoveFocus(+1);
-                StartDpadRepeat(+1);
+                if (MoveFocus(+1)) StartDpadRepeat(+1);
                 break;
 
             case Android.Views.Keycode.DpadLeft:
@@ -360,20 +345,32 @@ public partial class PkmEditorPage : ContentPage
 
             case Android.Views.Keycode.ButtonA:
                 ActivateCurrentRow(); break;
+
+            default:
+                GamepadRouter.NoteUnbound(keyCode, nameof(PkmEditorPage));
+                break;
         }
     }
 #endif
 
-    private void MoveFocus(int delta)
+    /// <summary>
+    /// 移动焦点行。返回 false 表示已经到头（或本页没有可导航行），连发器据此停止。
+    ///
+    /// 滚动不再带动画：连发间隔 90ms，带动画的 ScrollToAsync 上一次还没走完就被下一条打断，
+    /// 视口会越拖越落后——这正是「长按到不了底」的原因。
+    /// </summary>
+    private bool MoveFocus(int delta)
     {
         var rows = _tabRows[_currentTab];
-        if (rows.Length == 0) return;   // 合法性页是只读的，没有可导航行
+        if (rows.Length == 0) return false;   // 合法性页是只读的，没有可导航行
         int next = Math.Clamp(_focusRow[_currentTab] + delta, 0, rows.Length - 1);
+        if (next == _focusRow[_currentTab]) return false;   // 已经在首/末行
         _focusRow[_currentTab] = next;
         UpdateRowHighlight();
 
         var targetRow = rows[next];
-        _ = TabScrollView.ScrollToAsync(targetRow, ScrollToPosition.MakeVisible, true);
+        _ = TabScrollView.ScrollToAsync(targetRow, ScrollToPosition.MakeVisible, false);
+        return true;
     }
 
     private void AdjustCurrentRow(int delta)

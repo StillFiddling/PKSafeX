@@ -262,6 +262,10 @@ public partial class MysteryGiftDBPage : ContentPage
 
             case Android.Views.Keycode.ButtonY:
                 OnReceivedTapped(this, null!); break;
+
+            default:
+                GamepadRouter.NoteUnbound(keyCode, nameof(MysteryGiftDBPage));
+                break;
         }
     }
 #endif

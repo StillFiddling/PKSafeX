@@ -243,6 +243,9 @@ public partial class FolderManagerPage : ContentPage
                 OnAddFolderClicked(this, EventArgs.Empty); break;
             case Android.Views.Keycode.ButtonR2:
                 OnAddFileClicked(this, EventArgs.Empty); break;
+            default:
+                GamepadRouter.NoteUnbound(keyCode, nameof(FolderManagerPage));
+                break;
         }
     }
 #endif

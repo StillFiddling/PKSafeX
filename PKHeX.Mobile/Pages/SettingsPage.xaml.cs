@@ -233,6 +233,10 @@ public partial class SettingsPage : ContentPage
 
             case Android.Views.Keycode.ButtonA:
                 ActivateRow(); break;
+
+            default:
+                GamepadRouter.NoteUnbound(keyCode, nameof(SettingsPage));
+                break;
         }
     }
 #endif

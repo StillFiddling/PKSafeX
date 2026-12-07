@@ -677,6 +677,10 @@ public partial class BankViewPage : ContentPage
                 _ = Shell.Current.GoToAsync(".."); break;
             case Android.Views.Keycode.ButtonSelect:
                 OpenBankManageMenu(); break;
+
+            default:
+                GamepadRouter.NoteUnbound(keyCode, nameof(BankViewPage));
+                break;
         }
     }
 
