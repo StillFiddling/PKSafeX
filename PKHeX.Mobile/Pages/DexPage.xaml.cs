@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Networking;
 using PKHeX.Core;
+using PKHeX.Mobile.Controls;
 using PKHeX.Mobile.Services;
 using SkiaSharp;
 using SkiaSharp.Views.Maui;
@@ -23,12 +24,14 @@ public partial class DexPage : ContentPage
 
     // 图鉴页自己持有的存档视图：不从首页 ActiveSave 实时跟随，只在首次进入时取一次。
     private SaveFile?    _viewSav;
+    private string?      _viewUri;   // 图鉴正在查看的存档 Uri（浮层据此标「当前」）
     private DexProgress? _progress;
     private bool         _initialized;
 
-    // 存档选择浮层
-    private readonly List<SaveChoice> _choices = [];
-    private bool                      _pickerOpen;
+    // 存档选择浮层：2026-12-06 起与箱子页/银行页共用同一个居中浮层（SaveSwitcherSheet），
+    // 相同外观、相同键位（十字选、A 切换、B 关闭、长按连滚）。图鉴只切换「查看的存档」。
+    private SaveSwitcherSheet? _saveSwitcher;
+    private readonly Services.KeyRepeater _saveRepeat = new();
     private readonly Func<bool>       _backHandler;
 
     // Pre-created PKM instances per species for sprite lookups (avoids per-frame alloc).
@@ -169,8 +172,9 @@ public partial class DexPage : ContentPage
 
         _backHandler = () =>
         {
-            if (!_pickerOpen) return false;
-            ClosePicker();
+            if (_saveSwitcher is not { IsOpen: true }) return false;
+            _saveRepeat.Stop();
+            _ = _saveSwitcher.HideAsync();
             return true;
         };
     }
@@ -227,6 +231,7 @@ public partial class DexPage : ContentPage
         base.OnDisappearing();
         DiagLog.Add("[DEX] disappear");
         StopFling(requestPreload: false);
+        _saveRepeat.Stop();   // 离页别让浮层的连发器继续跑
         ClearDexCache();      // 离开页面：图鉴专用缓存整批释放（主线程）
         try { _dexCts?.Cancel(); } catch { }
         try { _backfillCts?.Cancel(); } catch { }
@@ -1041,14 +1046,103 @@ public partial class DexPage : ContentPage
     // ── Gamepad ────────────────────────────────────────────────────────────────
 
 #if ANDROID
+    /// <summary>Select 长按判定阈值：与长按 A（350ms）同量级，短按仍开浮层。</summary>
+    private const int HoldSelectMs = 450;
+    private bool _selHolding, _selFired;
+    private int  _selSeq;
+
+    /// <summary>浮层里十字上下移动：先走一格，停住就长按连滚（到边界连发器自停）。</summary>
+    private void SaveSwitchMove(int delta)
+    {
+        if (_saveSwitcher is not { IsOpen: true } sheet) return;
+        if (sheet.MoveCursor(delta))
+            _saveRepeat.Start(320, 90, () => sheet.MoveCursor(delta));
+    }
+
     private void OnGamepadKey(Android.Views.Keycode keyCode, Android.Views.KeyEventActions action)
     {
+        // 存档浮层（Select / Y 打开）是最上层模态：十字选、A 切换、B 关闭，其余键全吃掉。
+        // 与箱子页、银行页同一套逻辑：B 只关浮层，绝不回上一页。
+        if (_saveSwitcher is { IsOpen: true })
+        {
+            if (action == Android.Views.KeyEventActions.Up)
+            {
+                if (keyCode is Android.Views.Keycode.DpadUp or Android.Views.Keycode.DpadDown)
+                    MainThread.BeginInvokeOnMainThread(() => _saveRepeat.Stop());
+                return;
+            }
+
+            if (action != Android.Views.KeyEventActions.Down) return;
+
+            switch (keyCode)
+            {
+                case Android.Views.Keycode.DpadUp:
+                    MainThread.BeginInvokeOnMainThread(() => SaveSwitchMove(-1));
+                    return;
+                case Android.Views.Keycode.DpadDown:
+                    MainThread.BeginInvokeOnMainThread(() => SaveSwitchMove(+1));
+                    return;
+                case Android.Views.Keycode.ButtonA:
+                    MainThread.BeginInvokeOnMainThread(() => _ = _saveSwitcher.ActivateAsync());
+                    return;
+                case Android.Views.Keycode.ButtonB:
+                case KeyMap.MenuKey:
+                    MainThread.BeginInvokeOnMainThread(() => _ = _saveSwitcher.HideAsync());
+                    return;
+                default:
+                    return;   // 其余键全吃
+            }
+        }
+
         if (action != Android.Views.KeyEventActions.Down) return;
+
+        // Select：短按 = 存档浮层（与箱子页、银行页一致）；长按 = 重新扫描当前存档
+        // （原来 Select 的动作，改绑浮层后挪到长按，功能不丢）
+        if (keyCode == KeyMap.SelectKey)
+        {
+            if (action == Android.Views.KeyEventActions.Down) { ArmHoldSelect(); return; }
+            if (action == Android.Views.KeyEventActions.Up)   { ReleaseSelect(); return; }
+            return;
+        }
+
         MainThread.BeginInvokeOnMainThread(() => HandleGamepadKey(keyCode));
+    }
+
+    private void ArmHoldSelect()
+    {
+        if (_selHolding) return;
+        _selHolding = true;
+        _selFired   = false;
+        int seq = ++_selSeq;
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            Dispatcher.StartTimer(TimeSpan.FromMilliseconds(HoldSelectMs), () =>
+            {
+                if (seq != _selSeq) return false;      // 已经有下一次按压了
+                if (!_selHolding || _selFired) return false;
+                _selFired = true;
+                MainThread.BeginInvokeOnMainThread(ScanActiveSave);
+                return false;
+            });
+        });
+    }
+
+    private void ReleaseSelect()
+    {
+        if (!_selHolding) return;
+        bool fired = _selFired;
+        _selHolding = false;
+        _selFired   = false;
+        _selSeq++;                                  // 作废本次按压残留的定时器
+        if (fired) return;
+        OpenSaveSwitcher();
     }
 
     private void HandleGamepadKey(Android.Views.Keycode keyCode)
     {
+        // 浮层打开时页面不吃任何键（方向/A/B 已由 OnGamepadKey 交给浮层）
+        if (_saveSwitcher is { IsOpen: true }) return;
+
         switch (keyCode)
         {
             case Android.Views.Keycode.DpadUp:    MoveCursor(-_columns);   break;
@@ -1058,16 +1152,17 @@ public partial class DexPage : ContentPage
             case Android.Views.Keycode.ButtonL1:  JumpToGen(-1); break;
             case Android.Views.Keycode.ButtonR1:  JumpToGen(+1); break;
             case Android.Views.Keycode.ButtonY:
-                OpenPicker(); break;
+                OpenSaveSwitcher(); break;      // 原「选择存档」入口，保留
             case Android.Views.Keycode.ButtonA:
-                // 浮层（选择器）开着时 A 也能关，和 B 等效；浮层外 A 不承担动作（见 ②-12）
-                if (_pickerOpen) ClosePicker();
+                // 浮层外 A 不承担动作（见 ②-12）
                 break;
             case Android.Views.Keycode.ButtonB:
-                if (_pickerOpen) { ClosePicker(); break; }
                 _ = Shell.Current.GoToAsync(".."); break;
-            case Android.Views.Keycode.ButtonSelect:
-                ScanActiveSave(); break;
+            // Select 不在这里：短按开浮层、长按扫描，都在 OnGamepadKey 里按 Down/Up 配对处理
+
+            default:
+                GamepadRouter.NoteUnbound(keyCode, nameof(DexPage));
+                break;
         }
     }
 #endif
@@ -1353,6 +1448,7 @@ public partial class DexPage : ContentPage
         if (sav is null)
         {
             _viewSav  = null;
+            _viewUri  = null;
             _progress = null;
             SyncChip();
             UpdateCaughtLabel();
@@ -1367,6 +1463,7 @@ public partial class DexPage : ContentPage
     private async Task SetViewSaveAsync(SaveFile sav, string uri)
     {
         _viewSav  = sav;
+        _viewUri  = uri;          // 存档浮层据此把这一行标成「当前」
         CaughtLabel.Text = "统计中…";
         RailCaughtLabel.Text = "统计中…";
 
@@ -1422,177 +1519,61 @@ public partial class DexPage : ContentPage
         RailSaveChipIcon.Source = source;
     }
 
-    private void OnSaveChipTapped(object? sender, TappedEventArgs e) => OpenPicker();
+    private void OnSaveChipTapped(object? sender, TappedEventArgs e) => OpenSaveSwitcher();
 
-    private void OpenPicker()
+    /// <summary>
+    /// 打开存档浮层（顶部存档胶囊 / Y / Select 三个入口同一个方法）。
+    /// 2026-12-06 起浮层就是箱子页、银行页共用的那个控件：居中、同款资源、十字选、A 切换、B 关闭。
+    /// 图鉴只切换「查看的存档」，不改动首页当前存档。
+    /// </summary>
+    private void OpenSaveSwitcher()
     {
-        if (_pickerOpen) return;
-        StopFling(requestPreload: true); // 浮层盖上来就别在下面继续滑，顺带补一次落点预热
-        BuildSaveChoices();
-        if (_choices.Count == 0)
+        if (_saveSwitcher is { IsOpen: true }) return;
+
+        StopFling(requestPreload: true);   // 浮层盖上来就别在下面继续滑，顺带补一次落点预热
+
+        if (_viewSav is null && _session.LoadedSaves.Count == 0)
         {
             _ = DisplayAlertAsync("没有存档", "请先回首页扫描存档，或加载一个存档。", "OK");
             return;
         }
 
-        SavePickerList.Children.Clear();
-        foreach (var c in _choices)
-            SavePickerList.Children.Add(BuildChoiceRow(c));
-
-        PickerHint.Text = $"共 {_choices.Count} 个存档";
-        SavePickerOverlay.IsVisible = true;
-        _pickerOpen = true;
+        EnsureSaveSwitcher();
+        _ = _saveSwitcher!.ShowAsync();
     }
 
-    private void ClosePicker()
+    private void EnsureSaveSwitcher()
     {
-        if (!_pickerOpen) return;
-        SavePickerOverlay.IsVisible = false;
-        _pickerOpen = false;
+        if (_saveSwitcher is not null) return;
+
+        _saveSwitcher = new SaveSwitcherSheet(
+            _session,
+            OnSavePickedAsync,
+            UiText.DexSwitchNote,
+            () => _viewUri);      // 图鉴的「当前」是它自己查看的那份存档
+
+        Grid.SetRow(_saveSwitcher, 0);
+        Grid.SetColumn(_saveSwitcher, 0);
+        Grid.SetRowSpan(_saveSwitcher, 3);
+        Grid.SetColumnSpan(_saveSwitcher, 2);
+        RootGrid.Add(_saveSwitcher);
     }
 
-    private void OnPickerScrimTapped(object? sender, TappedEventArgs e) => ClosePicker();
-    private void OnPickerCardTapped(object? sender, TappedEventArgs e) { /* 吃掉点击，别透到蒙层 */ }
-    private void OnPickerCloseTapped(object? sender, TappedEventArgs e) => ClosePicker();
-
-    private void BuildSaveChoices()
+    /// <summary>浮层里选了一行：换图鉴查看的存档（与原来的选择器行为一致，不动 SessionState）。</summary>
+    private async Task OnSavePickedAsync(SaveEntry entry)
     {
-        _choices.Clear();
+        SaveFile? sav = null;
+        if (entry.RawData.Length > 0 && SaveUtil.TryGetSaveFile(entry.RawData, out var parsed))
+            sav = parsed;
 
-        var activeUri = _session.ActiveSaveFileUri;
-        var activeSav = _session.ActiveSave;
-
-        // 首页当前存档排最前
-        if (activeSav is not null)
-            _choices.Add(SaveChoice.FromSave(activeSav, activeUri, _session.ActiveSaveFileName, isActive: true));
-
-        foreach (var entry in _session.LoadedSaves)
-        {
-            if (entry.FileUri == activeUri) continue;
-            if (_choices.Any(c => c.Uri == entry.FileUri)) continue;
-            _choices.Add(SaveChoice.FromEntry(entry, isActive: false));
-        }
-    }
-
-    private View BuildChoiceRow(SaveChoice c)
-    {
-        var icon = new Image
-        {
-            WidthRequest = 30,
-            HeightRequest = 30,
-            Aspect = Aspect.AspectFill,
-            VerticalOptions = LayoutOptions.Center,
-        };
-        var iconFile = GamePage.GetTrainerIconFile(c.Version);
-        if (iconFile is not null)
-            icon.Source = GameIconCache.GetSource(iconFile);
-
-        var name = new Label
-        {
-            Text = string.IsNullOrWhiteSpace(c.Trainer) ? c.FileName : c.Trainer,
-            FontFamily = "NunitoExtraBold",
-            FontSize = 13,
-            MaxLines = 1,
-            LineBreakMode = LineBreakMode.TailTruncation,
-        };
-        name.SetDynamicResource(Label.TextColorProperty, "ThTextPrimary");
-
-        var meta = new Label
-        {
-            Text = $"{c.Version} · {c.IdText} · {c.PlayTime} · {c.Boxes}箱",
-            FontFamily = "Nunito",
-            FontSize = 9,
-            MaxLines = 1,
-            LineBreakMode = LineBreakMode.TailTruncation,
-        };
-        meta.SetDynamicResource(Label.TextColorProperty, "ThTextDim");
-
-        var text = new VerticalStackLayout { Spacing = 1, VerticalOptions = LayoutOptions.Center };
-        text.Children.Add(name);
-        text.Children.Add(meta);
-
-        var mark = new Label
-        {
-            Text = c.IsActive ? "✓" : "›",
-            FontFamily = "NunitoBold",
-            FontSize = 13,
-            VerticalOptions = LayoutOptions.Center,
-        };
-        mark.SetDynamicResource(Label.TextColorProperty, c.IsActive ? "ThTextPrimary" : "ThTextDim");
-
-        var grid = new Grid { ColumnDefinitions = [new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto)], ColumnSpacing = 10 };
-        grid.Add(icon, 0);
-        grid.Add(text, 1);
-        grid.Add(mark, 2);
-
-        var border = new Border
-        {
-            StrokeShape = new RoundRectangle { CornerRadius = 10 },
-            StrokeThickness = 1,
-            Padding = new Thickness(10, 8),
-            Content = grid,
-        };
-        border.SetDynamicResource(VisualElement.BackgroundColorProperty, c.IsActive ? "ThHintBg" : "ThCardBg");
-        border.SetDynamicResource(Border.StrokeProperty, "ThHintStroke");
-
-        var tap = new TapGestureRecognizer();
-        tap.Tapped += (_, _) => _ = SelectChoiceAsync(c);
-        border.GestureRecognizers.Add(tap);
-        return border;
-    }
-
-    private async Task SelectChoiceAsync(SaveChoice c)
-    {
-        var sav = c.Resolve();
         if (sav is null)
         {
             await DisplayAlertAsync("读取失败", "这个存档解析不出来，请回首页重新扫描。", "OK");
             return;
         }
 
-        ClosePicker();
-        await SetViewSaveAsync(sav, c.Uri);
+        await SetViewSaveAsync(sav, entry.FileUri);
     }
-
-    /// <summary>浮层里的一项：要么是首页已加载的 SaveFile，要么是扫描出来的 SaveEntry（按需解析）。</summary>
-    private sealed class SaveChoice
-    {
-        private readonly SaveEntry? _entry;
-        private readonly SaveFile?  _sav;
-
-        public string      Uri      { get; }
-        public string      FileName { get; }
-        public GameVersion Version  { get; }
-        public string      Trainer  { get; }
-        public string      IdText   { get; }
-        public string      PlayTime { get; }
-        public int         Boxes    { get; }
-        public bool        IsActive { get; }
-
-        private SaveChoice(SaveEntry? entry, SaveFile? sav, string uri, string fileName,
-            GameVersion version, string trainer, string idText, string playTime, int boxes, bool isActive)
-        {
-            _entry = entry; _sav = sav; Uri = uri; FileName = fileName;
-            Version = version; Trainer = trainer; IdText = idText; PlayTime = playTime;
-            Boxes = boxes; IsActive = isActive;
-        }
-
-        public static SaveChoice FromSave(SaveFile sav, string uri, string fileName, bool isActive)
-            => new(null, sav, uri, fileName, sav.Version, sav.OT,
-                   $"{sav.TID16}/{sav.SID16}", sav.PlayTimeString, sav.BoxCount, isActive);
-
-        public static SaveChoice FromEntry(SaveEntry e, bool isActive)
-            => new(e, null, e.FileUri, e.FileName, e.Version, e.TrainerName,
-                   e.TrainerID, e.PlayTime, e.BoxCount, isActive);
-
-        public SaveFile? Resolve()
-        {
-            if (_sav is not null) return _sav;
-            if (_entry is null || _entry.RawData.Length == 0) return null;
-            return SaveUtil.TryGetSaveFile(_entry.RawData, out var sav) ? sav : null;
-        }
-    }
-
     // ── Type data ──────────────────────────────────────────────────────────────
 
     private static (int t1, int t2)[] BuildTypeData()

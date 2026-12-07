@@ -133,43 +133,5 @@
             </Grid>
         </Border>
 
-        <!-- ── 存档选择浮层（底部上滑） ── -->
-        <Grid x:Name="SavePickerOverlay" Grid.Row="0" Grid.RowSpan="3" Grid.ColumnSpan="2"
-              IsVisible="False" BackgroundColor="#B3000000">
-            <Grid.GestureRecognizers>
-                <TapGestureRecognizer Tapped="OnPickerScrimTapped" />
-            </Grid.GestureRecognizers>
-
-            <Border VerticalOptions="End" StrokeShape="RoundRectangle 18,18,0,0"
-                    BackgroundColor="{DynamicResource ThPageBg}"
-                    Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1">
-                <Border.GestureRecognizers>
-                    <TapGestureRecognizer Tapped="OnPickerCardTapped" />
-                </Border.GestureRecognizers>
-                <Grid RowDefinitions="Auto,Auto,*" Padding="0,14,0,10">
-                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Padding="18,0,14,10">
-                        <Label Grid.Column="0" Text="选择存档" FontFamily="NunitoBold" FontSize="15"
-                               TextColor="{DynamicResource ThTextPrimary}" VerticalOptions="Center" />
-                        <Border Grid.Column="1" StrokeShape="RoundRectangle 7" Padding="8,4"
-                                BackgroundColor="{DynamicResource ThHintBg}"
-                                Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1">
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnPickerCloseTapped" />
-                            </Border.GestureRecognizers>
-                            <Label Text="✕" FontFamily="NunitoBold" FontSize="11"
-                                   TextColor="{DynamicResource ThTextSecondary}" />
-                        </Border>
-                    </Grid>
-
-                    <Label x:Name="PickerHint" Grid.Row="1" FontFamily="Nunito" FontSize="10"
-                           TextColor="{DynamicResource ThTextDim}" Padding="18,0,18,8" />
-
-                    <ScrollView Grid.Row="2" MaximumHeightRequest="380">
-                        <VerticalStackLayout x:Name="SavePickerList" Padding="14,0,14,14" Spacing="8" />
-                    </ScrollView>
-                </Grid>
-            </Border>
         </Grid>
-
-    </Grid>
 </ContentPage>
