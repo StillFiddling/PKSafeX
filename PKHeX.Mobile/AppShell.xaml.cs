@@ -17,5 +17,7 @@ public partial class AppShell : Shell
         Routing.RegisterRoute(nameof(SpriteSourcePage), typeof(SpriteSourcePage));
         Routing.RegisterRoute(nameof(WelcomePage), typeof(WelcomePage));
         Routing.RegisterRoute(nameof(DexPage),     typeof(DexPage));
+        // 双屏（搁置，2026-12-07）：SecondScreenPage 属于副屏 Presentation，不注册路由、不参与导航。
+        // 单开双屏分支时由 ThorSecondaryDisplay 直接 new，仍不需要路由。
     }
 }

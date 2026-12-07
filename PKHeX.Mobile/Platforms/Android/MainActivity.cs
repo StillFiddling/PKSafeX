@@ -40,13 +40,10 @@ public class MainActivity : MauiAppCompatActivity
         base.OnStop();
         // 退后台/锁屏时摇杆可能还推着：先补一次 Up 再停连发，回来不会有残留
         ReleaseStickRepeat();
-        // Dismiss the secondary-screen Presentation so it doesn't stay
-        // visible on the bottom screen when the Home button sends the app
-        // to the background. OnAppearing on each page calls Show() again
-        // when the user returns, so no explicit re-show is needed here.
-        var secondary = IPlatformApplication.Current?.Services
-            .GetService<Services.ISecondaryDisplay>();
-        secondary?.Hide();
+        // 双屏（搁置，2026-12-07）：单屏版没有副屏，Presentation 的隐藏调用已剥离。
+        // var secondary = IPlatformApplication.Current?.Services
+        //     .GetService<Services.ISecondaryDisplay>();
+        // secondary?.Hide();
     }
 
     /// <summary>
@@ -91,13 +88,10 @@ public class MainActivity : MauiAppCompatActivity
         // Re-run every time the window gains focus so RecyclerViews created
         // after navigation (lazy page inflation) are also caught.
         DisableRecyclerViewFocusHighlight();
-        // Re-show the secondary display when focus returns. OnStop() hides it
-        // whenever another activity takes foreground (e.g. the SAF file picker),
-        // but OnAppearing on the MAUI page doesn't fire in that case because the
-        // navigation stack is unchanged — so we re-show it here instead.
-        var secondary = IPlatformApplication.Current?.Services
-            .GetService<Services.ISecondaryDisplay>();
-        secondary?.Show();
+        // 双屏（搁置，2026-12-07）：单屏版没有副屏，重新显示 Presentation 的调用已剥离。
+        // var secondary = IPlatformApplication.Current?.Services
+        //     .GetService<Services.ISecondaryDisplay>();
+        // secondary?.Show();
     }
 
     private void SetImmersiveMode()

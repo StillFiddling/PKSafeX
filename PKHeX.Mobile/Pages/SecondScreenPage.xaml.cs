@@ -652,8 +652,9 @@ public partial class SecondScreenPage : ContentPage
         ApplyWelcomeStep(step);
 
 #if ANDROID
+        // 双屏（搁置，2026-12-07）：单屏版不创建本页，按键订阅已剥离；单开双屏分支时取消注释。
         GamepadRouter.KeyReceived -= OnWelcomeGamepadKey;
-        GamepadRouter.KeyReceived += OnWelcomeGamepadKey;
+        // GamepadRouter.KeyReceived += OnWelcomeGamepadKey;
 #endif
     }
 
@@ -757,8 +758,9 @@ public partial class SecondScreenPage : ContentPage
         ApplyBankManageHighlight();
 
 #if ANDROID
+        // 双屏（搁置，2026-12-07）：单屏版不创建本页，按键订阅已剥离；单开双屏分支时取消注释。
         GamepadRouter.KeyReceived -= OnBankManageGamepadKey;
-        GamepadRouter.KeyReceived += OnBankManageGamepadKey;
+        // GamepadRouter.KeyReceived += OnBankManageGamepadKey;
 #endif
     }
 
