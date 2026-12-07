@@ -68,15 +68,21 @@
                 BackgroundColor="{DynamicResource ThCardBg}"
                 StrokeShape="RoundRectangle 0"
                 Stroke="Transparent" Padding="16,10,16,14">
-            <Grid ColumnDefinitions="*,Auto">
-                <VerticalStackLayout Grid.Column="0" Spacing="2" VerticalOptions="Center">
+            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                <VerticalStackLayout Grid.Column="0" Grid.Row="0" Spacing="2" VerticalOptions="Center">
                     <Label x:Name="SpeciesNameLabel" FontFamily="NunitoBold" FontSize="15"
                            TextColor="{DynamicResource ThTextPrimary}" />
                     <Label x:Name="SpeciesNumLabel" FontFamily="Nunito" FontSize="11"
                            TextColor="{DynamicResource ThTextSecondary}" />
                 </VerticalStackLayout>
-                <HorizontalStackLayout Grid.Column="1" x:Name="TypePills"
+                <HorizontalStackLayout Grid.Column="1" Grid.Row="0" x:Name="TypePills"
                                        Spacing="6" VerticalOptions="Center" />
+                <!-- 手柄提示：与 DexPage.xaml.cs 的 HandleGamepadKey 实际绑定一致（A 在本页无动作） -->
+                <Label Grid.Row="1" Grid.ColumnSpan="2" Margin="0,8,0,0"
+                       Text="↕◀▶ 移动   L/R 换世代   Select 存档   长按 Select 重扫   B 返回"
+                       FontFamily="Nunito" FontSize="9.5" MaxLines="2"
+                       TextColor="{DynamicResource ThTextHint}"
+                       LineBreakMode="WordWrap" />
             </Grid>
         </Border>
 
@@ -85,7 +91,7 @@
                 IsVisible="False" WidthRequest="124"
                 BackgroundColor="{DynamicResource ThCardBg}"
                 StrokeShape="RoundRectangle 0" Stroke="Transparent" Padding="12,14,12,12">
-            <Grid RowDefinitions="Auto,Auto,*,Auto">
+            <Grid RowDefinitions="Auto,Auto,*,Auto,Auto">
 
                 <VerticalStackLayout Grid.Row="0" Spacing="1">
                     <Label Text="图鉴" FontFamily="NunitoBold" FontSize="16"
@@ -130,6 +136,13 @@
                            TextColor="{DynamicResource ThTextSecondary}" />
                     <VerticalStackLayout x:Name="RailTypePills" Spacing="4" />
                 </VerticalStackLayout>
+
+                <!-- 横屏右栏底部手柄提示（同竖屏文案，窄栏自动换行） -->
+                <Label Grid.Row="4" Margin="0,8,0,0"
+                       Text="↕◀▶ 移动   L/R 换世代   Select 存档   长按 Select 重扫   B 返回"
+                       FontFamily="Nunito" FontSize="8.5" MaxLines="3"
+                       TextColor="{DynamicResource ThTextHint}"
+                       LineBreakMode="WordWrap" />
             </Grid>
         </Border>
 

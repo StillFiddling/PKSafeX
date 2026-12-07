@@ -35,7 +35,7 @@
 
         <!-- Gamepad hint -->
         <Label Grid.Row="1"
-               Text="↕ scroll  X remove  L add folder  R add file  B back"
+               Text="↕ 上下移动   X 删除   L2 加文件夹   R2 加文件   B 返回"
                FontSize="10" TextColor="{DynamicResource ThTextDim}"
                HorizontalOptions="End" Margin="0,0,0,8" />
 

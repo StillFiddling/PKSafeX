@@ -18,7 +18,7 @@
                    TextColor="{DynamicResource ThTextDim}" CharacterSpacing="1.5"
                    VerticalOptions="Center" />
             <Label Grid.Column="1"
-                   Text="↕ 上下  A 接收  B 返回"
+                   Text="↕ 上下  A 接收  X 导入  Y 我的礼物  B 返回"
                    FontFamily="Nunito" FontSize="9"
                    TextColor="{DynamicResource ThTextHint}"
                    VerticalOptions="Center" />
@@ -200,6 +200,12 @@
                                HorizontalTextAlignment="Center"
                                TextColor="{DynamicResource ThTextPrimary}" />
                     </Border>
+
+                    <!-- 横屏手柄提示：竖屏那条在 HeaderBar 里，横屏时 HeaderBar 隐藏，故右栏补一份 -->
+                    <Label Text="↕ 上下  A 接收  X 导入  Y 我的礼物  B 返回"
+                           FontFamily="Nunito" FontSize="8.5" MaxLines="3"
+                           TextColor="{DynamicResource ThTextHint}"
+                           LineBreakMode="WordWrap" Margin="0,4,0,0" />
                 </VerticalStackLayout>
 
                 <Border Grid.Row="2" StrokeShape="RoundRectangle 10" Padding="10,10"

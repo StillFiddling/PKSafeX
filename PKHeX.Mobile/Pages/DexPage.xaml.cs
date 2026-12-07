@@ -1094,16 +1094,17 @@ public partial class DexPage : ContentPage
             }
         }
 
-        if (action != Android.Views.KeyEventActions.Down) return;
-
         // Select：短按 = 存档浮层（与箱子页、银行页一致）；长按 = 重新扫描当前存档
         // （原来 Select 的动作，改绑浮层后挪到长按，功能不丢）
+        // 必须放在下面那句「只吃 Down」之前：Up 要送到 ReleaseSelect 才能判短按。
         if (keyCode == KeyMap.SelectKey)
         {
             if (action == Android.Views.KeyEventActions.Down) { ArmHoldSelect(); return; }
-            if (action == Android.Views.KeyEventActions.Up)   { ReleaseSelect(); return; }
+            if (action == Android.Views.KeyEventActions.Up)   { ReleaseSelect();   return; }
             return;
         }
+
+        if (action != Android.Views.KeyEventActions.Down) return;
 
         MainThread.BeginInvokeOnMainThread(() => HandleGamepadKey(keyCode));
     }
