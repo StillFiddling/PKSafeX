@@ -162,13 +162,18 @@ public sealed class SaveSwitcherSheet : Grid
         return true;
     }
 
-    /// <summary>A / 点行：切换存档。当前存档与写入中都直接忽略。</summary>
+    /// <summary>A / 点行：切换存档。选中的就是当前存档时只关浮层，不重复切换。</summary>
     public async Task ActivateAsync()
     {
         if (!IsOpen || _cursor < 0 || _cursor >= _rows.Count) return;
+        if (_session.SaveWriteBusy) return;          // 写盘中不响应
 
         var entry = _rows[_cursor].Entry;
-        if (entry.FileUri == ActiveUri || _session.SaveWriteBusy) return;
+        if (entry.FileUri == ActiveUri)              // 选的就是当前：关掉即可
+        {
+            await HideAsync();
+            return;
+        }
 
         await HideAsync();
         await _onPick(entry);
