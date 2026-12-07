@@ -128,6 +128,8 @@ public partial class PkmEditorPage : ContentPage
         // 先 - 再 +：编辑器是单例页面，复用进场时不能挂上第二份订阅
         GamepadRouter.KeyReceived -= OnGamepadKey;
         GamepadRouter.KeyReceived += OnGamepadKey;
+        // 本页左右是 AdjustCurrentRow（改值），不允许摇杆左右连发，否则等级/招式会一路滚
+        GamepadRouter.HorizontalRepeatPermitted = false;
         BackCoordinator.Bind(HandleBackAction);
 #endif
 
@@ -169,6 +171,7 @@ public partial class PkmEditorPage : ContentPage
 #if ANDROID
         BackCoordinator.Unbind(HandleBackAction);
         GamepadRouter.KeyReceived -= OnGamepadKey;
+        GamepadRouter.HorizontalRepeatPermitted = true;
 #endif
         StopDpadRepeat();
         // 离开时把 IsOpen 复位：MAUI 关闭选择框时不会重置它，

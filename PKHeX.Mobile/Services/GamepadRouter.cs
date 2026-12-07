@@ -15,6 +15,13 @@ public static class GamepadRouter
     /// <summary>Fired when the right stick crosses the scroll threshold. -1 = prev box, +1 = next box.</summary>
     public static event Action<int>? BoxScrollRequested;
 
+    /// <summary>
+    /// 当前页面是否允许"左右方向"由左摇杆连发。
+    /// 默认允许；设置页、编辑器这种"左右=改值"的页面在 OnAppearing 置 false、
+    /// OnDisappearing 恢复 true。MainActivity 只对左右连发问这个开关，上下不受影响。
+    /// </summary>
+    public static bool HorizontalRepeatPermitted { get; set; } = true;
+
     /// <summary>Called by MainActivity for digital button/key events.</summary>
     public static bool Dispatch(Keycode keyCode, KeyEventActions action)
     {

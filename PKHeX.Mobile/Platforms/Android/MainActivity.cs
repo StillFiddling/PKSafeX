@@ -38,6 +38,8 @@ public class MainActivity : MauiAppCompatActivity
     protected override void OnStop()
     {
         base.OnStop();
+        // 退后台/锁屏时摇杆可能还推着：先补一次 Up 再停连发，回来不会有残留
+        ReleaseStickRepeat();
         // Dismiss the secondary-screen Presentation so it doesn't stay
         // visible on the bottom screen when the Home button sends the app
         // to the background. OnAppearing on each page calls Show() again
@@ -115,7 +117,6 @@ public class MainActivity : MauiAppCompatActivity
 
     // Previous analog axis positions for edge detection
     private float _prevHatX, _prevHatY;
-    private float _prevLX,   _prevLY;
     private float _prevRX;   // right stick horizontal
 
     // 扳机（①-01）：只有"不报键码、只报轴"的手柄才需要把轴合成成虚拟 L2/R2
@@ -132,6 +133,24 @@ public class MainActivity : MauiAppCompatActivity
     private bool  _axisDeviceLogged;
 
     private const float AxisThreshold = 0.45f;
+
+    // 左摇杆连发用回滞阈值：进入 0.50 / 退出 0.38。
+    // 单一阈值在摇杆停在临界值附近时会来回跨线，反而让"左右=改值"的页面连改好几次。
+    private const float StickOnThreshold  = 0.50f;
+    private const float StickOffThreshold = 0.38f;
+
+    // 左摇杆按住连发（方案 A，2026-12-07）：摇杆推住不动时 Android 不保证持续上报
+    // MOVE 事件，所以不靠事件重复，改用主线程定时器自己补发 Dpad 键。
+    // 上下左右都连发；同帧只认一个主导轴（幅值大的），斜推不会上下左右乱跳。
+    private const int StickRepeatDelayMs    = 320;
+    private const int StickRepeatIntervalMs = 90;
+    private readonly Android.OS.Handler _stickHandler = new(Android.OS.Looper.MainLooper!);
+    private Java.Lang.Runnable? _stickRepeatRunnable;
+    private int _stickRepeatAxis;                      // 0 未按住 / 1 水平 / 2 垂直
+    private int _stickRepeatDir;                       // -1 负向 / +1 正向
+    private Keycode _stickRepeatKey = Keycode.DpadUp;  // 当前连发中的键（松开时要补 Up）
+    private string? _stickRepeatRoute;                 // 起连发时的 Shell 路由；页面一变立刻停，避免残留连发打到新页面
+    private bool _stickSuppress;                       // 切页后锁住，等摇杆回中才重新响应
 
     // ── Key events (digital buttons + digital D-pad) ──────────────────────
     public override bool DispatchKeyEvent(KeyEvent? e)
@@ -238,6 +257,14 @@ public class MainActivity : MauiAppCompatActivity
     // ── Motion events (analog D-pad HAT axis + left stick) ───────────────
     public override bool DispatchGenericMotionEvent(MotionEvent? e)
     {
+        // 手柄拔出/断连时系统只发 CANCEL、没有回中帧：把连发收掉。
+        // 必须带 source 判断 —— 手指触摸被系统取消时也会发 CANCEL，那种不能停摇杆连发。
+        // 不吞事件，继续走下面的逻辑交给系统做自己的清理。
+        if (e is not null
+            && e.Action == MotionEventActions.Cancel
+            && (e.Source & (InputSourceType.Joystick | InputSourceType.Gamepad)) != 0)
+            ReleaseStickRepeat();
+
         if (e is not null
             && e.Action == MotionEventActions.Move
             && (e.Source & (InputSourceType.Joystick | InputSourceType.Gamepad)) != 0)
@@ -247,8 +274,8 @@ public class MainActivity : MauiAppCompatActivity
             FireAxis(e.GetAxisValue(Axis.HatY), ref _prevHatY, Keycode.DpadUp,   Keycode.DpadDown);
 
             // Left analog stick (for games/devices that route D-pad through stick)
-            FireAxis(e.GetAxisValue(Axis.X),    ref _prevLX,   Keycode.DpadLeft, Keycode.DpadRight);
-            FireAxis(e.GetAxisValue(Axis.Y),    ref _prevLY,   Keycode.DpadUp,   Keycode.DpadDown);
+            // 上下左右都走连发版；十字键、HAT 轴仍走 FireAxis，保持单步
+            FireLeftStick(e.GetAxisValue(Axis.X), e.GetAxisValue(Axis.Y));
 
             // Right stick horizontal → box scroll（①-02 实测：Xbox 布局横轴 Z、竖轴 Rz，竖轴不接功能）
             FireRightStick(PickStickAxis(e, Axis.Z, Axis.Rx), ref _prevRX);
@@ -416,7 +443,165 @@ public class MainActivity : MauiAppCompatActivity
         prev = value;
     }
 
-    protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)    {
+    /// <summary>
+    /// 左摇杆 → 十字键（带连发）：每帧只认一个主导轴（幅值大的那个），斜推不会上下左右乱跳。
+    /// 过阈值立刻发一次，推住则由定时器在首延迟后按间隔补发；回中、换向、换轴都先补 Up 再停。
+    /// 十字键（真实 KeyEvent）与 HAT 轴不走这里，仍是单步。
+    /// </summary>
+    private void FireLeftStick(float x, float y)
+    {
+        float ax = Math.Abs(x), ay = Math.Abs(y);
+        float mag = ax >= ay ? ax : ay;
+
+        // 切页后锁住：必须等摇杆回中才重新响应。
+        // 否则按 B 返回时手还推着，摇杆抖一下就会在新页面又走一格。
+        if (_stickSuppress)
+        {
+            if (mag < StickOffThreshold) _stickSuppress = false;
+            return;
+        }
+
+        // 页面变了（Shell 跳转不会触发 OnStop）：停连发并上锁
+        if (_stickRepeatAxis != 0 && !IsSameShellRoute(_stickRepeatRoute))
+        {
+            StopStickRepeat();
+            _stickSuppress = true;
+            return;
+        }
+
+        // 回滞判定：还没按住时用 0.50 起，已按住时降到 0.38 才算松开
+        bool on = _stickRepeatAxis != 0 ? mag > StickOffThreshold : mag > StickOnThreshold;
+
+        int axis = 0, dir = 0;
+        Keycode key = Keycode.DpadUp;
+
+        if (on && ax >= ay)                      // 水平主导
+        {
+            axis = 1;
+            dir  = x < 0 ? -1 : +1;
+            key  = dir < 0 ? Keycode.DpadLeft : Keycode.DpadRight;
+        }
+        else if (on)                             // 垂直主导
+        {
+            axis = 2;
+            dir  = y < 0 ? -1 : +1;
+            key  = dir < 0 ? Keycode.DpadUp : Keycode.DpadDown;
+        }
+
+        if (axis == 0)
+        {
+            ReleaseStickRepeat();                // 松手：补 Up 并停
+            return;
+        }
+
+        // 换轴或换向：先松开旧的，再按新方向重新起
+        bool turning = _stickRepeatAxis != 0 && (axis != _stickRepeatAxis || dir != _stickRepeatDir);
+        if (turning)
+            ReleaseStickRepeat();
+
+        if (_stickRepeatAxis == 0)
+        {
+            GamepadRouter.Dispatch(key, KeyEventActions.Down);
+            // 上下所有页面语义一致（都是移动），一律连发；
+            // 左右只有"移动光标"类页面连发，设置页/编辑器那种"左右=改值"的页面只单步。
+            if (axis == 2 || HorizontalRepeatAllowed())
+                // 换向/换轴是明确的连续意图：首延迟直接压到间隔值，不然要等 320ms 才有下一个动作
+                StartStickRepeat(axis, dir, key, turning ? StickRepeatIntervalMs : StickRepeatDelayMs);
+            else
+                ArmStickOnce(axis, dir, key);
+        }
+    }
+
+    /// <summary>
+    /// 按下但不排连发：主要用于左右在"改值"类页面只单步。
+    /// 仍要记状态，松开时好补一次 Up 跟 Down 配对。
+    /// </summary>
+    private void ArmStickOnce(int axis, int dir, Keycode key)
+    {
+        StopStickRepeat();
+        _stickRepeatAxis  = axis;
+        _stickRepeatDir   = dir;
+        _stickRepeatKey   = key;
+        _stickRepeatRoute = CurrentShellRouteName();
+    }
+
+    private void StartStickRepeat(int axis, int dir, Keycode key, int firstDelayMs)
+    {
+        ArmStickOnce(axis, dir, key);
+        ScheduleStickRepeat(axis, dir, key, firstDelayMs);
+    }
+
+    private void ScheduleStickRepeat(int axis, int dir, Keycode key, int delayMs)
+    {
+        var runnable = new Java.Lang.Runnable(() =>
+        {
+            if (_stickRepeatAxis != axis || _stickRepeatDir != dir) return;   // 已松开或换向
+            // 推着摇杆跳页（Shell 导航不触发 OnStop）：立刻停并上锁，
+            // 别让残留连发打到新页面，也别让还推着的手在新页面又按一下。
+            if (!IsSameShellRoute(_stickRepeatRoute))
+            {
+                StopStickRepeat();
+                _stickSuppress = true;
+                return;
+            }
+            GamepadRouter.Dispatch(key, KeyEventActions.Down);
+            ScheduleStickRepeat(axis, dir, key, StickRepeatIntervalMs);
+        });
+        _stickRepeatRunnable = runnable;
+        _stickHandler.PostDelayed(runnable, delayMs);
+    }
+
+    /// <summary>松开当前连发键：先补一次 Up（与 Down 配对），再清状态与定时器。</summary>
+    private void ReleaseStickRepeat()
+    {
+        if (_stickRepeatAxis != 0)
+            GamepadRouter.Dispatch(_stickRepeatKey, KeyEventActions.Up);
+        StopStickRepeat();
+    }
+
+    private void StopStickRepeat()
+    {
+        _stickRepeatAxis  = 0;
+        _stickRepeatDir   = 0;
+        _stickRepeatRoute = null;
+        if (_stickRepeatRunnable is not null)
+        {
+            _stickHandler.RemoveCallbacks(_stickRepeatRunnable);
+            _stickRepeatRunnable = null;
+        }
+    }
+
+    /// <summary>
+    /// 左右方向是否允许摇杆连发。默认允许，只拦"左右=改值"的页面：
+    /// 1) 页面自己登记的开关（设置页 / 编辑器 OnAppearing 置 false，最可靠）
+    /// 2) 路由名兜底，防止页面忘记登记
+    /// 上下不经过这里，所有页面照旧连发。
+    /// </summary>
+    private static bool HorizontalRepeatAllowed()
+        => GamepadRouter.HorizontalRepeatPermitted
+        && CurrentShellRouteName() is not ("SettingsPage" or "PkmEditorPage");
+
+    /// <summary>
+    /// 当前 Shell 路由名（最后一段），如 "MainPage" / "GamePage" / "PkmEditorPage"。
+    /// 读路由而不是页面实例：首页用 ContentTemplate 延迟创建，
+    /// 走 NavigationStack / CurrentPage 取不到稳定实例，会把首页误判成单步。
+    /// </summary>
+    private static string? CurrentShellRouteName()
+    {
+        var loc = Microsoft.Maui.Controls.Shell.Current?.CurrentState?.Location?.OriginalString;
+        if (string.IsNullOrEmpty(loc)) return null;
+        int q = loc.IndexOf('?');
+        if (q >= 0) loc = loc[..q];
+        int slash = loc.LastIndexOf('/');
+        return slash >= 0 ? loc[(slash + 1)..] : loc;
+    }
+
+    /// <summary>路由是否仍停在起连发时的那一页。</summary>
+    private static bool IsSameShellRoute(string? route)
+        => string.Equals(CurrentShellRouteName(), route, StringComparison.Ordinal);
+
+    protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
+    {
         base.OnActivityResult(requestCode, resultCode, data);
         if (requestCode == RequestPickDirectory)
             DirectoryPickResult?.Invoke(resultCode == Result.Ok ? data?.Data : null);

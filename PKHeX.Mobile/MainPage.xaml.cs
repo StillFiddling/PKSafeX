@@ -141,6 +141,12 @@ public partial class MainPage : ContentPage
     {
         base.OnAppearing();
 
+#if ANDROID
+        // 兜底：首页是"左右=移动光标"的页面。万一设置页/编辑器异常退出没恢复开关，
+        // 回到首页时这里强制复位，避免首页左右退化成单步。
+        Services.GamepadRouter.HorizontalRepeatPermitted = true;
+#endif
+
         _homeEnterTicks = Stopwatch.GetTimestamp();
         DiagLog.Add("[HOME] appear enter");
 

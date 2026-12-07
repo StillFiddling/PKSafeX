@@ -67,6 +67,8 @@ public partial class SettingsPage : ContentPage
 #if ANDROID
         GamepadRouter.KeyReceived -= OnGamepadKey;
         GamepadRouter.KeyReceived += OnGamepadKey;
+        // 本页左右是 AdjustRow（改值），不允许摇杆左右连发，否则会一路滚到底
+        GamepadRouter.HorizontalRepeatPermitted = false;
 #endif
         _loading = true;
 
@@ -141,6 +143,7 @@ public partial class SettingsPage : ContentPage
         base.OnDisappearing();
 #if ANDROID
         GamepadRouter.KeyReceived -= OnGamepadKey;
+        GamepadRouter.HorizontalRepeatPermitted = true;
 #endif
     }
 
