@@ -125,6 +125,12 @@ public partial class GamePage : ContentPage
     private double _sheetMaxH;
     /// <summary>当前卡片实际高度（横屏固定值，竖屏为实测后 clamp 的结果）。</summary>
     private double _sheetCardH;
+    /// <summary>详情浮层上下键连发器：长按能一路滚到底。</summary>
+    private readonly KeyRepeater _sheetRepeat = new();
+    /// <summary>存档浮层上下键连发器（长按一路滚，与详情浮层同手感）。</summary>
+    private readonly KeyRepeater _saveRepeat = new();
+    /// <summary>详情浮层的滚动目标值。程序自己维护，不读 <c>ScrollY</c>——动画/连发时它是旧值。</summary>
+    private double _sheetScrollTarget;
 
     public GamePage(ISecondaryDisplay secondary, SessionState session)
     {
@@ -166,6 +172,9 @@ public partial class GamePage : ContentPage
         // 记录箱子网格顶边在整页中的比例，供银行页把自己的网格摆到同一垂直区间。
         SizeChanged       += (_, _) => UpdateBoxGridTopRatio();
         BoxCanvas.SizeChanged += (_, _) => UpdateBoxGridTopRatio();
+
+        // 详情卡手指滑动后同步滚动目标值（否则再按方向键会从旧位置跳）
+        PhoneSheetScroll.Scrolled += OnPhoneSheetScrolled;
     }
 
     /// <summary>箱子网格画布顶边占整页高度的比例（0~1）；银行页用它对齐网格位置。</summary>
@@ -230,7 +239,6 @@ public partial class GamePage : ContentPage
         ItemRow.Changed -= OnItemChanged;
         ItemRow.Changed += OnItemChanged;
         BackCoordinator.Bind(HandleBackAction);
-        BindPortraitHintTaps();
         var sav = _session.ActiveSave;
         if (sav is null) return;
 
@@ -281,6 +289,8 @@ public partial class GamePage : ContentPage
             _moveSourceSlot  = -1;
             _moveMode        = true;
             _session.PendingMove  = null;
+            // 取出跳回箱子页：光标落到本箱第一个空格（LoadBox 里消费），省得自己找空位
+            _session.PendingCursorToEmpty = true;
         }
 
         // Always reset species key so radar re-reads preferences (e.g. after returning from Settings)
@@ -321,7 +331,7 @@ public partial class GamePage : ContentPage
         }
 
         LoadBox(_boxIndex);
-        BindBoxHintTaps();
+        BuildPortraitHints();
 
 #if ANDROID
         // 诊断（临时）：返回后两个时间点打印各行的实测高度，排查银行页/箱子页 2.5dp 位移
@@ -365,6 +375,14 @@ public partial class GamePage : ContentPage
     /// </summary>
     private bool HandleBackAction()
     {
+        // 存档浮层开着：系统返回只关浮层（它是最上层模态），不许 pop 回首页
+        if (_saveSwitcher is { IsOpen: true })
+        {
+            _saveRepeat.Stop();
+            _ = _saveSwitcher.HideAsync();
+            return true;
+        }
+
         if (_menuOpen)
         {
             CloseActionMenu();
@@ -385,7 +403,9 @@ public partial class GamePage : ContentPage
 
         if (_moveMode)
         {
-            CancelMoveMode();
+            // 从银行取出的搬运：取消 + 一次退回银行页（与银行页带宝可梦按 B 统一）
+            if (_moveSourceBox == -1) CancelBankCarryAndReturnToBank();
+            else                      CancelMoveMode();
             return true;
         }
 
@@ -399,6 +419,7 @@ public partial class GamePage : ContentPage
         ItemRow.Changed -= OnItemChanged;
         _netLoop.Cancel();
         BackCoordinator.Unbind(HandleBackAction);
+        _saveRepeat.Stop();         // 离页时别让存档浮层的连发器继续跑
         // 隐藏浮层：只归零位移 + 透明，不再靠 TranslationY 挪出屏幕
         if (_isPhone)
         {
@@ -410,6 +431,7 @@ public partial class GamePage : ContentPage
             PhoneDetailSheet.InputTransparent = true;
             _phoneSheetVisible = false;
             _phoneSheetPk = null;
+            _sheetRepeat.Stop();       // 离页时别让连发器继续跑
         }
 #if ANDROID
         GamepadRouter.KeyReceived        -= OnGamepadKey;
@@ -630,47 +652,20 @@ public partial class GamePage : ContentPage
     {
         if (LsHints.Count > 0) return;
 
-        LsHints.Add(HintChips.Create("A", "#34D990", UiText.HintGrabPlace,  () => OnHintKeyPressed("A")));
-        LsHints.Add(HintChips.Create("Y", "#6BABFF", UiText.HintCry,        () => OnHintKeyPressed("Y")));
-        LsHints.Add(HintChips.Create("B", "#FF6B9D", UiText.HintBack,       () => OnHintKeyPressed("B")));
-        LsHints.Add(HintChips.Create("R1", "#60C0FF", UiText.HintNextBox,   () => OnHintKeyPressed("R1")));
-
-        // X 徽章已按用户反馈取消：详情浮层统一由长按 A 打开，浮层右上角「切换」换视图。
-        // 手柄上开动作菜单的键是 Start（不是 ≡），徽章按真实键名写
-        LsHints.Add(HintChips.Create(UiText.KeyStartChar, "#F0C040", UiText.HintEdit, OpenActionMenu));
+        HintChips.Fill(LsHints,
+            new HintSpec("A", HintPalette.AccentConfirm, UiText.HintGrabPlace, () => OnHintKeyPressed("A")),
+            new HintSpec("Y", HintPalette.AccentCry,     UiText.HintCry,       () => OnHintKeyPressed("Y")),
+            new HintSpec("B", HintPalette.AccentCancel,  UiText.HintBack,      () => OnHintKeyPressed("B")),
+            // R1「下一箱」徽章按用户反馈取消：箱子切换由上方 ◀▶ 箭头承担，底栏不再重复
+            // X 徽章已按用户反馈取消：详情浮层统一由长按 A 打开，浮层右上角「切换」换视图。
+            // 手柄上开动作菜单的键是 Start（不是 ≡），徽章按真实键名写
+            new HintSpec(UiText.KeyStartChar, HintPalette.AccentSave, UiText.HintEdit, OpenActionMenu));
     }
 
     // ──────────────────────────────────────────────
-    //  竖屏提示条：让 A / Y / B / R 四片与横屏一样可点
-    //  （XAML 里只给「Start 编辑」那片挂了手势，其余是纯装饰）
+    //  竖屏提示条由 BuildPortraitHints() 统一生成（见 GamePage.Hints.cs），
+    //  这里原来那套「按位置补手势」的 BindPortraitHintTaps 已随统一改造删除。
     // ──────────────────────────────────────────────
-
-    private bool _portraitHintsBound;
-
-    private void BindPortraitHintTaps()
-    {
-        if (_portraitHintsBound) return;
-        if (HintBadges.Children.Count < 4) return;
-        _portraitHintsBound = true;
-
-        string[] keys = ["A", "Y", "B", "R"];
-        int i = 0;
-        foreach (var child in HintBadges.Children)
-        {
-            if (i >= keys.Length) break;
-
-            View? target = child is Microsoft.Maui.Controls.Layout layout && layout.Children.Count > 0
-                ? layout.Children[0] as View
-                : child as View;
-            if (target is null) continue;
-
-            var key = keys[i++];
-            target.GestureRecognizers.Add(new TapGestureRecognizer
-            {
-                Command = new Command(() => OnHintKeyPressed(key)),
-            });
-        }
-    }
 
     private SaveSwitcherSheet? _saveSwitcher;
 
@@ -795,6 +790,19 @@ public partial class GamePage : ContentPage
             }
             BoxNameLabel.Text = boxName;
             if (_isPhone) PhoneBoxLabel.Text = boxName;
+
+            // 存入/取出跳转后的一次性光标标记：落到本箱第一个空格。
+            // 满箱（-1）就不动，保留原光标，让 A 时的「这个位置已有宝可梦」拦截图自己挑。
+            if (_session.PendingCursorToEmpty)
+            {
+                _session.PendingCursorToEmpty = false;
+                int empty = FirstEmptySlotInBox();
+                if (empty >= 0 && empty != _cursorSlot)
+                {
+                    _cursorSlot   = empty;
+                    _selectedSlot = -1;
+                }
+            }
 
             // Update idle panel box info
             IdleBoxNameLabel.Text = boxName;
@@ -1808,10 +1816,18 @@ public partial class GamePage : ContentPage
     // ──────────────────────────────────────────────
 
     // 触屏与手柄 A 走同一套语义：轻点＝抓取/放入，长按＝详情（1.3.0 定稿 §2.1）
-    private const int HoldMs = 450;
-    private const float TapSlopPx = 16f;
+    private const int HoldMs = 350;
+    // 手指抖动容差按 dp 算（8dp）。原来写死 16px，在 3.5 倍屏上只有 4.6dp，
+    // 轻点时手指稍微一动就被判成"滑动"，这一下抓/放就丢了。
+    private const float TapSlopDp = 8f;
+    private float _tapSlopPx = 28f;
     private SkiaSharp.SKPoint _tapDownPt;
     private bool _tapPressed, _tapMoved, _tapHoldFired;
+    // 每次按下发一个序号：上一次按压残留的定时器到点时会发现自己是旧的，
+    // 直接放弃，避免连点时被误判成长按、把这一下的「放入」吞掉。
+    private int _tapSeq;
+    // 按下时命中的格子：松手点若落在格子缝隙里，用它兜底，避免"点了没反应"
+    private int _tapDownIdx = -1;
 
     private void OnBoxTouch(object? sender, SkiaSharp.Views.Maui.SKTouchEventArgs e)
     {
@@ -1824,12 +1840,17 @@ public partial class GamePage : ContentPage
                 _tapMoved     = false;
                 _tapHoldFired = false;
                 _tapDownPt    = e.Location;
+                float density = (float)DeviceDisplay.MainDisplayInfo.Density;
+                _tapSlopPx    = (density > 0f ? density : 1f) * TapSlopDp;
+                int seq = ++_tapSeq;
                 {
                     int idx = HitSlotAt(e.Location);
+                    _tapDownIdx = idx;
                     if (idx >= 0) _cursorSlot = idx;
                 }
                 Dispatcher.StartTimer(TimeSpan.FromMilliseconds(HoldMs), () =>
                 {
+                    if (seq != _tapSeq) return false;                       // 已经有下一次按压了
                     if (!_tapPressed || _tapMoved || _tapHoldFired) return false;
                     _tapHoldFired = true;
                     OpenCursorDetail();
@@ -1842,7 +1863,7 @@ public partial class GamePage : ContentPage
                 if (_tapPressed)
                 {
                     float dx = e.Location.X - _tapDownPt.X, dy = e.Location.Y - _tapDownPt.Y;
-                    if (dx * dx + dy * dy > TapSlopPx * TapSlopPx) _tapMoved = true;
+                    if (dx * dx + dy * dy > _tapSlopPx * _tapSlopPx) _tapMoved = true;
                 }
                 break;
 
@@ -1850,13 +1871,20 @@ public partial class GamePage : ContentPage
             {
                 bool tap = _tapPressed && !_tapMoved && !_tapHoldFired;
                 _tapPressed = false;
-                if (tap) PrimaryActionAt(e.Location);
+                _tapSeq++;                       // 作废本次按压残留的定时器
+                if (tap)
+                {
+                    int idx = HitSlotAt(e.Location);
+                    if (idx < 0) idx = _tapDownIdx;   // 落在格子缝隙里就用按下时的格子
+                    PrimaryActionAt(idx);
+                }
                 e.Handled = true;
                 break;
             }
 
             case SkiaSharp.Views.Maui.SKTouchAction.Cancelled:
                 _tapPressed = false;
+                _tapSeq++;
                 break;
         }
     }
@@ -1869,9 +1897,8 @@ public partial class GamePage : ContentPage
         return -1;
     }
 
-    private void PrimaryActionAt(SkiaSharp.SKPoint p)
+    private void PrimaryActionAt(int index)
     {
-        int index = HitSlotAt(p);
         if (index < 0) return;
 
         _cursorSlot = index;
@@ -1907,9 +1934,45 @@ public partial class GamePage : ContentPage
 #if ANDROID
     // A 的「短按＝抓取/落子、长按＝详情」需要 Down/Up 配对，其余键仍是 Down 即响应
     private bool _aHolding, _aHoldFired;
+    // 同 _tapSeq：连按 A 时上一次按压的定时器不能被当成这一次的长按
+    private int _aSeq;
 
     private void OnGamepadKey(Android.Views.Keycode keyCode, Android.Views.KeyEventActions action)
     {
+        // 存档浮层（Select 打开）是最上层模态：十字选、A 切换、B 关闭，其余键全吃掉。
+        // 放在最前面，否则 A 会被长按详情截走、B 会落到「空闲 → 返回上一页」
+        // —— 就是之前按 B 直接回首页的来路。
+        if (_saveSwitcher is { IsOpen: true })
+        {
+            if (action == Android.Views.KeyEventActions.Up)
+            {
+                if (keyCode is Android.Views.Keycode.DpadUp or Android.Views.Keycode.DpadDown)
+                    MainThread.BeginInvokeOnMainThread(() => _saveRepeat.Stop());
+                return;
+            }
+
+            if (action != Android.Views.KeyEventActions.Down) return;
+
+            switch (keyCode)
+            {
+                case Android.Views.Keycode.DpadUp:
+                    MainThread.BeginInvokeOnMainThread(() => SaveSwitchMove(-1));
+                    return;
+                case Android.Views.Keycode.DpadDown:
+                    MainThread.BeginInvokeOnMainThread(() => SaveSwitchMove(+1));
+                    return;
+                case Android.Views.Keycode.ButtonA:
+                    MainThread.BeginInvokeOnMainThread(() => _ = _saveSwitcher.ActivateAsync());
+                    return;
+                case Android.Views.Keycode.ButtonB:
+                case KeyMap.MenuKey:
+                    MainThread.BeginInvokeOnMainThread(() => _ = _saveSwitcher.HideAsync());
+                    return;
+                default:
+                    return;   // 其余键全吃
+            }
+        }
+
         if (keyCode == KeyMap.ConfirmKey)
         {
             if (action == Android.Views.KeyEventActions.Down) { ArmHoldA(); return; }
@@ -1917,8 +1980,25 @@ public partial class GamePage : ContentPage
             return;
         }
 
+        // 上下键松手就停连发（详情浮层的长按滚动）
+        if (action == Android.Views.KeyEventActions.Up)
+        {
+            if (keyCode is Android.Views.Keycode.DpadUp or Android.Views.Keycode.DpadDown)
+                MainThread.BeginInvokeOnMainThread(() => _sheetRepeat.Stop());
+            return;
+        }
+
         if (action != Android.Views.KeyEventActions.Down) return;
         MainThread.BeginInvokeOnMainThread(() => HandleGamepadKey(keyCode));
+    }
+
+    /// <summary>存档浮层的上下移动：先走一格，停住就长按连滚（到边界连发器自停）。</summary>
+    private void SaveSwitchMove(int delta)
+    {
+        if (_saveSwitcher is not { IsOpen: true } sheet) return;
+        if (!sheet.MoveCursor(delta)) return;
+
+        _saveRepeat.Start(SheetRepeatDelayMs, SheetRepeatIntervalMs, () => sheet.MoveCursor(delta));
     }
 
     private void ArmHoldA()
@@ -1926,10 +2006,12 @@ public partial class GamePage : ContentPage
         if (_aHolding) return;
         _aHolding    = true;
         _aHoldFired  = false;
+        int seq = ++_aSeq;
         MainThread.BeginInvokeOnMainThread(() =>
         {
             Dispatcher.StartTimer(TimeSpan.FromMilliseconds(HoldMs), () =>
             {
+                if (seq != _aSeq) return false;                 // 已经有下一次按压了
                 if (!_aHolding || _aHoldFired) return false;
                 _aHoldFired = true;
                 HandleLongA();
@@ -1944,6 +2026,7 @@ public partial class GamePage : ContentPage
         bool fired = _aHoldFired;
         _aHolding   = false;
         _aHoldFired = false;
+        _aSeq++;                        // 作废本次按压残留的定时器
         if (fired) return;
         MainThread.BeginInvokeOnMainThread(() => HandleGamepadKey(KeyMap.ConfirmKey));
     }
@@ -1957,6 +2040,9 @@ public partial class GamePage : ContentPage
 
     private void HandleGamepadKey(Android.Views.Keycode keyCode)
     {
+        // 存档浮层打开时页面不吃任何键（方向/A/B 已由 OnGamepadKey 交给浮层）
+        if (_saveSwitcher is { IsOpen: true }) return;
+
         // Items tab intercepts all input while active
         if (_itemsTabActive) { HandleItemsKey(keyCode); return; }
 
@@ -1978,15 +2064,29 @@ public partial class GamePage : ContentPage
                 case Android.Views.Keycode.ButtonB:
                 case Android.Views.Keycode.ButtonStart:
                     CloseActionMenu(); break;
+                default:
+                    GamepadRouter.NoteUnbound(keyCode, "GamePage(menu)");
+                    break;
             }
             return;
         }
 
-        // 详情浮层（§2.4）：只留 A 进编辑、B 关闭、Y 叫声、X 存入；其余全部屏蔽
+        // 详情浮层（§2.4 修订）：上下键滚动详情，滚到底把焦点落到「编辑宝可梦」，A 才进编辑器
+        // （A 不再直接进编辑，避免滚动时误按）；B 关闭、Y 叫声、X 存入；放生只走触屏
         if (_isPhone && _phoneSheetVisible)
         {
             switch (keyCode)
             {
+                case Android.Views.Keycode.DpadUp:
+                    if (ScrollPhoneSheet(down: false))
+                        _sheetRepeat.Start(SheetRepeatDelayMs, SheetRepeatIntervalMs,
+                                           () => ScrollPhoneSheet(down: false));
+                    break;
+                case Android.Views.Keycode.DpadDown:
+                    if (ScrollPhoneSheet(down: true))
+                        _sheetRepeat.Start(SheetRepeatDelayMs, SheetRepeatIntervalMs,
+                                           () => ScrollPhoneSheet(down: true));
+                    break;
                 case Android.Views.Keycode.ButtonB:
                     _ = HidePhoneDetailSheetAsync(); DeselectSlot(); break;
                 case KeyMap.CryKey:
@@ -1994,7 +2094,11 @@ public partial class GamePage : ContentPage
                 case KeyMap.AltKey:
                     OnPhoneSheetDepositTapped(null, null!); break;
                 case Android.Views.Keycode.ButtonA:
-                    _ = EditFromPhoneSheetAsync(); break;
+                    if (_sheetEditFocused) _ = EditFromPhoneSheetAsync();
+                    break;
+                default:
+                    GamepadRouter.NoteUnbound(keyCode, "GamePage(sheet)");
+                    break;
             }
             return;
         }
@@ -2025,8 +2129,13 @@ public partial class GamePage : ContentPage
             case Android.Views.Keycode.ButtonL1: OnPrevBox(this, EventArgs.Empty); break;
             case Android.Views.Keycode.ButtonR1: OnNextBox(this, EventArgs.Empty); break;
 
-            case Android.Views.Keycode.ButtonSelect: OnSettingsClicked(this, EventArgs.Empty); break;
+            // 定稿 §2.1（2026-12-06 修订）：Select ＝ 存档切换（箱子页不再提供进入设置的功能）
+            case Android.Views.Keycode.ButtonSelect: _ = OpenSaveSwitcherAsync(); break;
             case Android.Views.Keycode.ButtonStart:  OpenActionMenu(); break;
+
+            default:
+                GamepadRouter.NoteUnbound(keyCode, nameof(GamePage));
+                break;
         }
     }
 #endif
@@ -2053,10 +2162,23 @@ public partial class GamePage : ContentPage
             SelectSlot(_cursorSlot);
     }
 
-    /// <summary>B：取消移动 → 取消选中 → 回首页。</summary>
+    /// <summary>B：取消移动 / 取消选中 → 回上一页（从银行取出的搬运会一次退回银行页）。</summary>
     private async void BackAction()
     {
-        if (_moveMode)                { CancelMoveMode(); return; }
+        // 存档浮层开着：B 只关浮层（先于搬运/选中判定，浮层是最上层模态）
+        if (_saveSwitcher is { IsOpen: true })
+        {
+            _saveRepeat.Stop();
+            await _saveSwitcher.HideAsync();
+            return;
+        }
+
+        if (_moveMode)
+        {
+            if (_moveSourceBox == -1) CancelBankCarryAndReturnToBank();
+            else                      CancelMoveMode();
+            return;
+        }
         if (_selectedSlot >= 0)       { DeselectSlot();   return; }
         if (HandleBackAction())       return;
         try { await Shell.Current.GoToAsync("..", false); } catch { /* 已在首页 */ }
@@ -2085,6 +2207,7 @@ public partial class GamePage : ContentPage
         _session.PendingSourceBox  = _boxIndex == -1 ? -2 : _boxIndex;
         _session.PendingSourceSlot = _cursorSlot;
         _session.BankSlideDir      = -1;
+        _session.BankFromGame      = true;   // 银行页据此知道自己是从箱子页来的
 
         await Shell.Current.GoToAsync(nameof(BankPage), false);
     }
@@ -2283,6 +2406,10 @@ public partial class GamePage : ContentPage
         UpdatePhoneSheetContent(pk);
         ApplySheetContentLayout();
         ApplySheetHeight();
+        ResetSheetEditFocus();              // 每次开卡都复位「编辑」焦点
+        _sheetRepeat.Stop();
+        _sheetScrollTarget = 0;             // 新卡从顶部开始滚
+        _ = PhoneSheetScroll.ScrollToAsync(0, 0, false);
         PrefetchCry(pk);   // 后台预取叫声，避免第一次按 R 等网络
 
         PhoneSheetPanel.TranslationY = 0;   // 兜底：清掉历史位移残留
@@ -2308,7 +2435,9 @@ public partial class GamePage : ContentPage
         if (!_phoneSheetVisible) return;
         int seq = ++PhoneSheetSeq;
         _phoneSheetVisible = false;
+        _sheetRepeat.Stop();
         PhoneSheetScrim.InputTransparent = true;
+        _sheetEditFocused = false;
 
         var fadeOut   = PhoneSheetScrim.FadeToAsync(0, 160, Easing.CubicIn);
         var fadePnl   = PhoneSheetPanel.FadeToAsync(0, 160, Easing.CubicIn);
@@ -2328,6 +2457,8 @@ public partial class GamePage : ContentPage
     {
         PhoneSheetSeq++;              // 让在途的淡入/淡出收尾全部失效
         _phoneSheetVisible = false;
+        _sheetRepeat.Stop();
+        _sheetEditFocused  = false;
         PhoneSheetPanel.Opacity = 0;
         PhoneSheetPanel.Scale   = 1;
         PhoneSheetPanel.TranslationY = 0;
@@ -2568,6 +2699,96 @@ public partial class GamePage : ContentPage
     }
 
     private void OnPhoneSheetScrimTapped(object? sender, TappedEventArgs e) => DeselectSlot();
+
+    // ──────────────────────────────────────────────
+    //  详情浮层：方向键滚动 + 「编辑宝可梦」焦点
+    //  横屏详情是滚动的，但没有翻页键 → 上/下滚动；滚到底再按下键把焦点落到编辑项，
+    //  此时按 A 才进编辑器（A 平时在浮层内不动作，避免边滚边误按直接跳编辑器）。
+    // ──────────────────────────────────────────────
+
+    private bool _sheetEditFocused;
+    private Brush? _editBtnStrokeDefault;
+
+    /// <summary>详情浮层长按连发：首延迟 320ms，之后每 90ms 滚一屏的 45%。</summary>
+    private const int SheetRepeatDelayMs    = 320;
+    private const int SheetRepeatIntervalMs = 90;
+
+    /// <summary>
+    /// 详情浮层上下滚动。<paramref name="down"/> = true 表示向下。
+    /// 返回 false 表示「已经到头」（向下时焦点已落到「编辑宝可梦」，或向上已到顶），连发器据此停止。
+    ///
+    /// 不用带动画的 ScrollToAsync：连发时间隔 90ms，动画还没走完就被下一条指令打断，
+    /// 视口会越拖越落后。步进也用自维护的 _sheetScrollTarget 而不是 ScrollY——动画期间 ScrollY 是旧值。
+    /// </summary>
+    private bool ScrollPhoneSheet(bool down)
+    {
+        if (!_phoneSheetVisible) return false;
+
+        double viewport = PhoneSheetScroll.Height;
+        double content  = PhoneSheetContent.Height;   // 用内容本身的高度，比 ContentSize 稳
+        double max      = Math.Max(0, content - viewport);
+        double step     = Math.Max(80, viewport * 0.45);
+        double y        = Math.Clamp(_sheetScrollTarget, 0, max);
+
+        if (down)
+        {
+            if (_sheetEditFocused) return false;                 // 焦点已在编辑项，到底了
+
+            if (y >= max - 0.5)                                  // 已在底部 → 把焦点落到编辑项
+            {
+                SetSheetEditFocus(true);
+                return false;
+            }
+
+            double target = Math.Min(max, y + step);
+            _sheetScrollTarget = target;
+            _ = PhoneSheetScroll.ScrollToAsync(0, target, false);
+            if (target >= max - 0.5) SetSheetEditFocus(true);    // 这一下就到底 → 顺手把焦点落到编辑项
+            return true;
+        }
+
+        if (_sheetEditFocused) SetSheetEditFocus(false);          // 取消焦点后继续上翻，不用按两次
+        if (y <= 0.5) return false;
+
+        double up = Math.Max(0, y - step);
+        _sheetScrollTarget = up;
+        _ = PhoneSheetScroll.ScrollToAsync(0, up, false);
+        return true;
+    }
+
+    /// <summary>手指滑动详情内容时同步目标值，否则下一次按方向键会从旧位置跳。</summary>
+    private void OnPhoneSheetScrolled(object? sender, ScrolledEventArgs e)
+    {
+        if (!_sheetRepeat.IsRunning) _sheetScrollTarget = e.ScrollY;
+    }
+
+    private void SetSheetEditFocus(bool on)
+    {
+        _sheetEditFocused = on;
+        if (on) Haptic();
+        if (PhoneSheetEditLabel is not null)
+            PhoneSheetEditLabel.Text = on ? "▶ 编辑宝可梦" : "编辑宝可梦";
+        if (PhoneSheetEditBtn is not null)
+        {
+            _editBtnStrokeDefault ??= PhoneSheetEditBtn.Stroke;
+            PhoneSheetEditBtn.Stroke = on
+                ? new SolidColorBrush(Color.FromArgb("#FFC44D"))
+                : _editBtnStrokeDefault;
+            PhoneSheetEditBtn.StrokeThickness = on ? 2 : 1;
+        }
+    }
+
+    private void ResetSheetEditFocus()
+    {
+        _sheetEditFocused = false;
+        if (PhoneSheetEditLabel is not null) PhoneSheetEditLabel.Text = "编辑宝可梦";
+        if (PhoneSheetEditBtn is not null)
+        {
+            _editBtnStrokeDefault ??= PhoneSheetEditBtn.Stroke;
+            PhoneSheetEditBtn.Stroke = _editBtnStrokeDefault;
+            PhoneSheetEditBtn.StrokeThickness = 1;
+        }
+    }
 
     private void OnPhoneSheetEditTapped(object? sender, TappedEventArgs e)
     {
@@ -2876,8 +3097,7 @@ public partial class GamePage : ContentPage
     private async void OnGiftsClicked(object sender, EventArgs e)
         => await Shell.Current.GoToAsync(nameof(MysteryGiftDBPage));
 
-    private async void OnSettingsClicked(object sender, EventArgs e)
-        => await Shell.Current.GoToAsync(nameof(SettingsPage));
+    // 2026-12-06：箱子页不再提供进入设置的功能（Select 改为存档切换），入口方法随之删除。
 
     /// <summary>
     /// 带冲突保护的整份写回：磁盘存档若已被游戏更新，先让用户选择，绝不在用户不知情时覆盖游戏进度。

@@ -488,96 +488,7 @@
 
                 <!-- Gamepad hints（本身也是按键） -->
                 <ScrollView Grid.Row="1" Orientation="Horizontal" HorizontalScrollBarVisibility="Never">
-                    <HorizontalStackLayout x:Name="HintBadges" Spacing="8" VerticalOptions="Center">
-                    <HorizontalStackLayout Spacing="4">
-                        <Border StrokeShape="RoundRectangle 5"
-                                BackgroundColor="{DynamicResource ThHintBg}"
-                                Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1"
-                                Padding="8,4">
-                            <HorizontalStackLayout Spacing="4" VerticalOptions="Center">
-                                <Border StrokeShape="RoundRectangle 4" BackgroundColor="#0B1524"
-                                        StrokeThickness="0" Padding="5,2">
-                                    <Label Text="A" FontFamily="NunitoExtraBold" FontSize="9"
-                                           TextColor="#34D990"
-                                           HorizontalOptions="Center" VerticalOptions="Center" />
-                                </Border>
-                                <Label Text="{x:Static svc:UiText.HintGrabPlace}" FontFamily="Nunito" FontSize="11"
-                                       TextColor="#C8D2E8" VerticalOptions="Center" />
-                            </HorizontalStackLayout>
-                        </Border>
-                    </HorizontalStackLayout>
-                    <HorizontalStackLayout Spacing="4">
-                        <Border StrokeShape="RoundRectangle 5"
-                                BackgroundColor="{DynamicResource ThHintBg}"
-                                Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1"
-                                Padding="8,4">
-                            <HorizontalStackLayout Spacing="4" VerticalOptions="Center">
-                                <Border StrokeShape="RoundRectangle 4" BackgroundColor="#0B1524"
-                                        StrokeThickness="0" Padding="5,2">
-                                    <Label Text="Y" FontFamily="NunitoExtraBold" FontSize="9"
-                                           TextColor="#6BABFF"
-                                           HorizontalOptions="Center" VerticalOptions="Center" />
-                                </Border>
-                                <Label Text="{x:Static svc:UiText.HintCry}" FontFamily="Nunito" FontSize="11"
-                                       TextColor="#C8D2E8" VerticalOptions="Center" />
-                            </HorizontalStackLayout>
-                        </Border>
-                    </HorizontalStackLayout>
-                    <HorizontalStackLayout Spacing="4">
-                        <Border StrokeShape="RoundRectangle 5"
-                                BackgroundColor="{DynamicResource ThHintBg}"
-                                Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1"
-                                Padding="8,4">
-                            <HorizontalStackLayout Spacing="4" VerticalOptions="Center">
-                                <Border StrokeShape="RoundRectangle 4" BackgroundColor="#0B1524"
-                                        StrokeThickness="0" Padding="5,2">
-                                    <Label Text="B" FontFamily="NunitoExtraBold" FontSize="9"
-                                           TextColor="#FF6B9D"
-                                           HorizontalOptions="Center" VerticalOptions="Center" />
-                                </Border>
-                                <Label Text="{x:Static svc:UiText.HintBack}" FontFamily="Nunito" FontSize="11"
-                                       TextColor="#C8D2E8" VerticalOptions="Center" />
-                            </HorizontalStackLayout>
-                        </Border>
-                    </HorizontalStackLayout>
-                    <HorizontalStackLayout Spacing="4">
-                        <Border StrokeShape="RoundRectangle 5"
-                                BackgroundColor="{DynamicResource ThHintBg}"
-                                Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1"
-                                Padding="8,4">
-                            <HorizontalStackLayout Spacing="4" VerticalOptions="Center">
-                                <Border StrokeShape="RoundRectangle 4" BackgroundColor="#0B1524"
-                                        StrokeThickness="0" Padding="5,2">
-                                    <Label Text="R1" FontFamily="NunitoExtraBold" FontSize="9"
-                                           TextColor="#60C0FF"
-                                           HorizontalOptions="Center" VerticalOptions="Center" />
-                                </Border>
-                                <Label Text="{x:Static svc:UiText.HintNextBox}" FontFamily="Nunito" FontSize="11"
-                                       TextColor="#C8D2E8" VerticalOptions="Center" />
-                            </HorizontalStackLayout>
-                        </Border>
-                    </HorizontalStackLayout>
-                    <HorizontalStackLayout Spacing="4">
-                        <HorizontalStackLayout.GestureRecognizers>
-                            <TapGestureRecognizer Tapped="OnSaveHintTapped" />
-                        </HorizontalStackLayout.GestureRecognizers>
-                        <Border StrokeShape="RoundRectangle 5"
-                                BackgroundColor="{DynamicResource ThHintBg}"
-                                Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1"
-                                Padding="8,4">
-                            <HorizontalStackLayout Spacing="4" VerticalOptions="Center">
-                                <Border StrokeShape="RoundRectangle 4" BackgroundColor="#0B1524"
-                                        StrokeThickness="0" Padding="5,2">
-                                    <Label Text="{x:Static svc:UiText.KeyStartChar}" FontFamily="NunitoExtraBold" FontSize="9"
-                                           TextColor="#F0C040"
-                                           HorizontalOptions="Center" VerticalOptions="Center" />
-                                </Border>
-                                <Label Text="{x:Static svc:UiText.HintEdit}" FontFamily="Nunito" FontSize="11"
-                                       TextColor="#C8D2E8" VerticalOptions="Center" />
-                            </HorizontalStackLayout>
-                        </Border>
-                    </HorizontalStackLayout>
-                    </HorizontalStackLayout>
+                    <HorizontalStackLayout x:Name="HintBadges" Spacing="8" VerticalOptions="Center" />
                 </ScrollView>
             </Grid>
 
@@ -687,7 +598,8 @@
                                    MaxLines="1" LineBreakMode="TailTruncation"/>
                         </VerticalStackLayout>
 
-                        <!-- 右上角竖排小按键（「切换」已取消）：R3 叫声 / Y 抓取 / 存入银行 / 放生 -->
+                        <!-- 右上角竖排小按键：「抓起」已删除（触屏点格子即抓起，卡片里再放一枚容易误触）
+                             → Y 叫声 / X 存入银行 / 放生（放生只走触屏 + 二次确认，不绑手柄） -->
                         <VerticalStackLayout Grid.Column="2" Spacing="4"
                                              VerticalOptions="Start" HorizontalOptions="End">
                             <Border x:Name="PhoneSheetCryBtn" StrokeShape="RoundRectangle 6"
@@ -697,18 +609,8 @@
                                 <Border.GestureRecognizers>
                                     <TapGestureRecognizer Tapped="OnPhoneSheetCryTapped"/>
                                 </Border.GestureRecognizers>
-                                <Label Text="R 叫声" FontFamily="NunitoBold" FontSize="9"
+                                <Label Text="Y 叫声" FontFamily="NunitoBold" FontSize="9"
                                        TextColor="#60C0FF"/>
-                            </Border>
-                            <Border x:Name="PhoneSheetGrabBtn" StrokeShape="RoundRectangle 6"
-                                    BackgroundColor="{DynamicResource ThHintBg}"
-                                    Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1"
-                                    Padding="6,3">
-                                <Border.GestureRecognizers>
-                                    <TapGestureRecognizer Tapped="OnPhoneSheetGrabTapped"/>
-                                </Border.GestureRecognizers>
-                                <Label Text="Y 抓取" FontFamily="NunitoBold" FontSize="9"
-                                       TextColor="#6BABFF"/>
                             </Border>
                             <Border x:Name="PhoneSheetDepositBtn" StrokeShape="RoundRectangle 6"
                                     BackgroundColor="#1B2233"
@@ -717,7 +619,7 @@
                                 <Border.GestureRecognizers>
                                     <TapGestureRecognizer Tapped="OnPhoneSheetDepositTapped"/>
                                 </Border.GestureRecognizers>
-                                <Label Text="存入银行" FontFamily="NunitoBold" FontSize="9"
+                                <Label Text="X 存入银行" FontFamily="NunitoBold" FontSize="9"
                                        TextColor="#8FB7FF"/>
                             </Border>
                             <Border x:Name="PhoneSheetReleaseBtn" StrokeShape="RoundRectangle 6"
@@ -965,7 +867,8 @@
                         </Grid>
                     </ScrollView>
 
-                    <!-- 底部固定：编辑宝可梦（不随内容滚动，永远可见） -->
+                    <!-- 底部固定：编辑宝可梦（不随内容滚动，永远可见）
+                         方向键先滚动详情，滚到底再按下键把焦点落到这一枚，按 A 才进编辑器 -->
                     <Border x:Name="PhoneSheetEditBtn" Grid.Row="2" StrokeShape="RoundRectangle 10"
                             BackgroundColor="{DynamicResource ThIconBgBlue}"
                             Stroke="{DynamicResource ThTileStroke}" StrokeThickness="1"
@@ -973,7 +876,7 @@
                         <Border.GestureRecognizers>
                             <TapGestureRecognizer Tapped="OnPhoneSheetEditTapped"/>
                         </Border.GestureRecognizers>
-                        <Label Text="编辑宝可梦" FontFamily="NunitoBold" FontSize="14"
+                        <Label x:Name="PhoneSheetEditLabel" Text="编辑宝可梦" FontFamily="NunitoBold" FontSize="14"
                                TextColor="{DynamicResource ThTextPrimary}"
                                HorizontalOptions="Center"/>
                     </Border>

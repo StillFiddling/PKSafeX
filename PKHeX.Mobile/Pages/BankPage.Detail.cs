@@ -1,5 +1,6 @@
 using Microsoft.Maui.Controls.Shapes;
 using PKHeX.Core;
+using PKHeX.Mobile.Controls;
 using PKHeX.Mobile.Services;
 using SkiaSharp;
 using SkiaSharp.Views.Maui;
@@ -43,6 +44,9 @@ public partial class BankPage
         ApplyDetailMovesReserve();
         ApplyDetailSheetHeight();
         DetailWithdrawBtn.IsVisible = EnableWithdrawFromDetail;
+        _detailRepeat.Stop();
+        _detailScrollTarget = 0;                // 新卡从顶部开始
+        _ = DetailSheetScroll.ScrollToAsync(0, 0, false);
 
         // 后台预取叫声，避免第一次按 R 等网络
         {
@@ -70,6 +74,7 @@ public partial class BankPage
         if (!_detailVisible) return;
         int seq = ++_detailSeq;
         _detailVisible = false;
+        _detailRepeat.Stop();
         DetailScrim.InputTransparent = true;
 
         await Task.WhenAll(
@@ -85,6 +90,50 @@ public partial class BankPage
         DetailPanel.Scale              = 1;
         _detailPk   = null;
         _detailSlot = -1;
+    }
+
+    // ──────────────────────────────────────────────
+    //  详情卡上下滚动（长按连发）
+    // ──────────────────────────────────────────────
+
+    /// <summary>详情卡长按连发：首延迟 320ms，之后每 90ms 滚一屏的 45%。</summary>
+    private const int DetailRepeatDelayMs    = 320;
+    private const int DetailRepeatIntervalMs = 90;
+
+    /// <summary>
+    /// 详情卡上下滚动。<paramref name="down"/> = true 向下。返回 false 表示已到边界，连发器据此停止。
+    /// 目标值自维护、滚动不带动画：连发间隔 90ms，带动画会被下一条指令打断，视口越拖越落后。
+    /// </summary>
+    private bool ScrollDetailSheet(bool down)
+    {
+        if (!_detailVisible) return false;
+
+        double viewport = DetailSheetScroll.Height;
+        double content  = DetailSheetContent.Height;
+        double max      = Math.Max(0, content - viewport);
+        double step     = Math.Max(80, viewport * 0.45);
+        double y        = Math.Clamp(_detailScrollTarget, 0, max);
+
+        if (down)
+        {
+            if (y >= max - 0.5) return false;
+            double target = Math.Min(max, y + step);
+            _detailScrollTarget = target;
+            _ = DetailSheetScroll.ScrollToAsync(0, target, false);
+            return true;
+        }
+
+        if (y <= 0.5) return false;
+        double up = Math.Max(0, y - step);
+        _detailScrollTarget = up;
+        _ = DetailSheetScroll.ScrollToAsync(0, up, false);
+        return true;
+    }
+
+    /// <summary>手指滑动详情内容时同步目标值，否则再按方向键会从旧位置跳。</summary>
+    private void OnDetailSheetScrolled(object? sender, ScrolledEventArgs e)
+    {
+        if (!_detailRepeat.IsRunning) _detailScrollTarget = e.ScrollY;
     }
 
     /// <summary>
@@ -353,13 +402,16 @@ public partial class BankPage
         int box = _boxIndex, slot = _detailSlot;
         await HideDetailAsync();
 
+        // 若手上还挂着「待存入」的那只，先放弃存入（它仍在箱子原位，不会丢）
+        ClearPendingDeposit();
+
         _session.PendingMove       = pk.Clone();
         _session.PendingFromBank   = true;
         _session.PendingSourceBox  = box;
         _session.PendingSourceSlot = slot;
 
         _session.BankSlideDir = -1;
-        await SwapToGame(-1);
+        await GoToBoxPage();
     }
 
     // ──────────────────────────────────────────────
@@ -368,62 +420,20 @@ public partial class BankPage
 
     private void BuildHintBar()
     {
-        HintBar.Children.Clear();
-        HintBar.Children.Add(HintKey(KeyMap.Confirm, HintPalette.AccentConfirm, UiText.HintGrabPlace, () => HandleActivate()));
-        HintBar.Children.Add(HintKey(KeyMap.Cry, HintPalette.AccentCry, UiText.HintCry, PlayCurrentSlotCry));
-        HintBar.Children.Add(HintKey(KeyMap.BankOut, HintPalette.AccentCancel, UiText.HintBack, () =>
-        {
-            _session.PendingMove = null;
-            _ = SwapToGame(-1);
-        }));
-        HintBar.Children.Add(HintKey(KeyMap.NextBox, HintPalette.AccentGrab, UiText.HintNextBox, () => OnNextBox(this, EventArgs.Empty)));
+        // 与箱子页竖屏/横屏共用 HintChips 工厂：键名取 KeyMap 的 Glyph，样式与配色只在 HintChips/HintPalette 维护。
+        // 铁律：徽章只是触屏入口，一律调实体键同一个方法，禁止在这里写内联逻辑
+        //       （以前 L2 徽章手写「清 pending + 弹页」、实体 L2 只弹页，两边行为已经不一样了）。
+        HintChips.Fill(HintBar,
+            new HintSpec(KeyMap.Confirm.Glyph, HintPalette.AccentConfirm, UiText.HintGrabPlace, () => HandleActivate()),
+            new HintSpec(KeyMap.Cry.Glyph,     HintPalette.AccentCry,     UiText.HintCry,       PlayCurrentSlotCry),
+            new HintSpec(KeyMap.Cancel.Glyph,  HintPalette.AccentCancel,  UiText.HintBack,      () => HandleCancelOrBack()),
+            new HintSpec(KeyMap.Menu.Glyph,    HintPalette.AccentSave,    UiText.HintManage,    OpenBankMenu));
+        // L2「返回」徽章：2026-12-06 按用户要求去掉（L2 键功能保留，仍回箱子页，只是不上提示条）
+        // R1「下一箱」徽章按用户反馈取消：箱切换由上方 ◀▶ 箭头承担，底栏不再重复
     }
 
-    private Border HintKey(PKHeX.Mobile.Services.KeyBinding binding, Color accent, string text, Action action)
-    {
-        var border = new Border
-        {
-            StrokeShape   = new RoundRectangle { CornerRadius = 5 },
-            StrokeThickness = 1,
-            Padding       = new Thickness(8, 4),
-        };
-        if (Application.Current?.Resources.TryGetValue("ThHintBg", out var bgRes) == true && bgRes is Color bg)
-            border.BackgroundColor = bg;
-        else
-            border.BackgroundColor = Color.FromArgb("#132038");
-        if (Application.Current?.Resources.TryGetValue("ThHintStroke", out var stRes) == true && stRes is Color st)
-            border.Stroke = st;
-        else
-            border.Stroke = Color.FromArgb("#2A3A5A");
-
-        var stack = new HorizontalStackLayout { Spacing = 4, VerticalOptions = LayoutOptions.Center };
-        stack.Children.Add(new Border
-        {
-            StrokeShape = new RoundRectangle { CornerRadius = 4 },
-            BackgroundColor = Color.FromArgb("#0B1524"),
-            StrokeThickness = 0,
-            Padding = new Thickness(5, 2),
-            Content = new Label
-            {
-                Text = binding.Glyph, FontFamily = "NunitoExtraBold", FontSize = 9,
-                TextColor = accent,
-                HorizontalOptions = LayoutOptions.Center, VerticalOptions = LayoutOptions.Center,
-            },
-        });
-        stack.Children.Add(new Label
-        {
-            Text = text, FontFamily = "Nunito", FontSize = 11,
-            TextColor = Color.FromArgb("#C8D2E8"), VerticalOptions = LayoutOptions.Center,
-        });
-        border.Content = stack;
-        border.GestureRecognizers.Add(new TapGestureRecognizer
-        {
-            Command = new Command(() => { Haptic(); action(); }),
-        });
-        return border;
-    }
-
-    private void OnToBoxTapped(object? sender, TappedEventArgs e) => _ = SwapToGame(0);
+    /// <summary>顶部「箱子 ▸」/ 横屏底栏同一入口：与 L2 一样落到箱子页（来自首页时会直接压入箱子页）。</summary>
+    private void OnToBoxTapped(object? sender, TappedEventArgs e) => _ = GoToBoxPage();
 
     // ──────────────────────────────────────────────
     //  小工具

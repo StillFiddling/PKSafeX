@@ -46,6 +46,19 @@ public class SessionState
     /// <summary>Direction of the last bank swap: -1 = L1 (bank enters from left), +1 = R1 (bank enters from right).</summary>
     public int BankSlideDir { get; set; } = -1;
 
+    /// <summary>
+    /// 银行页是从箱子页进来的（true）还是从首页直接进来的（false）。
+    /// 只有这一处差别：来自箱子页「去箱子页」只是弹回栈上那一页，
+    /// 来自首页栈上是「首页 → 银行页」，弹一层只会回首页，必须一次导航压入箱子页。
+    /// </summary>
+    public bool BankFromGame { get; set; }
+
+    /// <summary>
+    /// 箱子页下次装载后把光标落到本箱第一个空格（存入/取出跳转的一次性标记，LoadBox 里消费即清）。
+    /// 只是光标位置，不改动存档选择语义。
+    /// </summary>
+    public bool PendingCursorToEmpty { get; set; }
+
     /// <summary>Set to true by SettingsPage/WelcomePage when watched directories change so MainPage re-scans on next appearance.</summary>
     public bool RescanNeeded { get; set; } = true;
 

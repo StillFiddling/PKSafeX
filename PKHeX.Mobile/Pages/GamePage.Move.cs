@@ -30,6 +30,60 @@ public partial class GamePage
         BoxCanvas.InvalidateSurface();
     }
 
+    /// <summary>
+    /// B / 系统返回：从银行取出的搬运（_moveSourceBox == -1）→ 取消取出并**直接回银行页**（一次按到底）。
+    /// 银行源格在落地（A 放进箱子）之前一直没被改动，所以取消等于丢掉手上这份副本，不会丢宝可梦。
+    /// 2026-12-06 用户要求与银行页的 B 统一：带宝可梦时按 B 不再只取消、停在原页。
+    /// </summary>
+    private void CancelBankCarryAndReturnToBank()
+    {
+        // 银行页是否还在栈下面（从首页 → 银行 → push 箱子页 的形态）。
+        // 是就直接 pop 回那一页，别用 "../BankPage"（弹一层再压入一个新的银行页，
+        // 中间会露出旧银行页 → 就是那一下"闪一下银行页"）。
+        bool bankBeneath = BankIsBeneath();
+
+        CancelMoveMode();
+        _session.PendingFromBank     = false;
+        _session.PendingSourceSlot   = -1;
+        _session.PendingCursorToEmpty = false;   // 取消取出，别再让光标跳到空格
+        _session.BankFromGame        = false;    // 回到银行页后它的 B/L2 走「去箱子页」，不再弹栈
+        _ = NavigateBackToBankAsync(bankBeneath);
+    }
+
+    /// <summary>栈下面那一页是不是银行页（Shell 的 NavigationStack 取倒数第二页）。</summary>
+    private static bool BankIsBeneath()
+    {
+        try
+        {
+            var stack = Shell.Current?.Navigation?.NavigationStack;
+            return stack is { Count: >= 2 } && stack[stack.Count - 2] is BankPage;
+        }
+        catch { return false; }
+    }
+
+    private async Task NavigateBackToBankAsync(bool popOnly = false)
+    {
+        if (popOnly)
+        {
+            try { await Shell.Current.GoToAsync("..", false); }
+            catch (Exception ex) { CrashLog.Write("Game:BackToBankPop", ex); }
+            return;
+        }
+
+        try
+        {
+            await Shell.Current.GoToAsync($"../{nameof(BankPage)}", false);
+        }
+        catch (Exception ex)
+        {
+            // 与银行页 GoToBoxPage 同样的两级降级：先弹一层，再压入银行页
+            CrashLog.Write("Game:BackToBank", ex);
+            try { await Shell.Current.GoToAsync("..", false); } catch { /* 已在首页 */ }
+            try { await Shell.Current.GoToAsync(nameof(BankPage), false); }
+            catch (Exception retry) { CrashLog.Write("Game:BackToBankRetry", retry); }
+        }
+    }
+
     private bool _moveExecuting;
 
     private async void ExecuteMove()
@@ -268,6 +322,7 @@ public partial class GamePage
         }
 
         _session.BankSlideDir = dir;
+        _session.BankFromGame = true;   // 银行页据此知道自己是从箱子页来的
         await Shell.Current.GoToAsync(nameof(BankPage), false);
     }
 }

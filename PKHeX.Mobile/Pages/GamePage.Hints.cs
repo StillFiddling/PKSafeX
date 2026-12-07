@@ -1,5 +1,6 @@
 using Microsoft.Maui.Controls.Shapes;
 using PKHeX.Core;
+using PKHeX.Mobile.Controls;
 using PKHeX.Mobile.Services;
 
 namespace PKHeX.Mobile.Pages;
@@ -14,19 +15,17 @@ public partial class GamePage
     //  底部提示徽章 → 真按键
     // ──────────────────────────────────────────────
 
-    private void BindBoxHintTaps()
+    /// <summary>
+    /// 竖屏底部提示条。徽章一律由 <see cref="HintChips"/> 生成，与横屏底栏、银行页同一套样式与工厂，
+    /// 不再是 XAML 里手写的一份拷贝（改键位/文案只改这里一处）。
+    /// </summary>
+    private void BuildPortraitHints()
     {
-        foreach (var child in HintBadges.Children)
-        {
-            if (child is not HorizontalStackLayout group) continue;
-            if (group.GestureRecognizers.Count > 0) continue;   // 「保存」已经自带手势
-            var key = KeyOf(group);
-            if (key.Length == 0) continue;
-            group.GestureRecognizers.Add(new TapGestureRecognizer
-            {
-                Command = new Command(() => OnHintKeyPressed(key)),
-            });
-        }
+        HintChips.Fill(HintBadges,
+            new HintSpec("A", HintPalette.AccentConfirm, UiText.HintGrabPlace, () => OnHintKeyPressed("A")),
+            new HintSpec("Y", HintPalette.AccentCry,     UiText.HintCry,       () => OnHintKeyPressed("Y")),
+            new HintSpec("B", HintPalette.AccentCancel,  UiText.HintBack,      () => OnHintKeyPressed("B")),
+            new HintSpec(UiText.KeyStartChar, HintPalette.AccentSave, UiText.HintEdit, OpenActionMenu));
     }
 
     // 右上角「银行 ▸」：箱子 → 银行
@@ -34,83 +33,6 @@ public partial class GamePage
     {
         Haptic();
         await SwapToBank(-1);
-    }
-
-    private static string KeyOf(HorizontalStackLayout group)
-    {
-        if (group.Children.Count == 0) return "";
-        return FindFirstLabelText(group.Children[0] as Element);
-    }
-
-    // 新样式是「外框 → 内层 Stack → 键帽 Border → Label」的嵌套结构，需要递归找第一个 Label
-    private static string FindFirstLabelText(Element? element)
-    {
-        switch (element)
-        {
-            case null:
-                return "";
-            case Label l:
-                return l.Text?.Trim() ?? "";
-            case Border b:
-                return FindFirstLabelText(b.Content as Element);
-            case ContentView cv:
-                return FindFirstLabelText(cv.Content as Element);
-            case Layout ly:
-                foreach (var child in ly.Children)
-                {
-                    var s = FindFirstLabelText(child as Element);
-                    if (s.Length > 0) return s;
-                }
-                return "";
-            default:
-                return "";
-        }
-    }
-
-    private Border BuildHintBadge(string key, string keyColor, string text, Action action)
-    {
-        var border = new Border
-        {
-            StrokeShape = new RoundRectangle { CornerRadius = 5 },
-            StrokeThickness = 1,
-            Padding = new Thickness(4, 3),
-        };
-        border.BackgroundColor = ThemeColorOr("ThHintBg", "#132038");
-        border.Stroke          = ThemeColorOr("ThHintStroke", "#2A3A5A");
-
-        var stack = new HorizontalStackLayout { Spacing = 3, VerticalOptions = LayoutOptions.Center };
-        stack.Children.Add(new Border
-        {
-            StrokeShape = new RoundRectangle { CornerRadius = 5 },
-            BackgroundColor = border.BackgroundColor,
-            Stroke = border.Stroke,
-            StrokeThickness = 1,
-            WidthRequest = 20, HeightRequest = 20,
-            Content = new Label
-            {
-                Text = key, FontFamily = "NunitoExtraBold", FontSize = 9,
-                TextColor = Color.FromArgb(keyColor),
-                HorizontalOptions = LayoutOptions.Center, VerticalOptions = LayoutOptions.Center,
-            },
-        });
-        stack.Children.Add(new Label
-        {
-            Text = text, FontFamily = "Nunito", FontSize = 10,
-            TextColor = ThemeColorOr("ThTextDim", "#8B97B0"), VerticalOptions = LayoutOptions.Center,
-        });
-        border.Content = stack;
-        border.GestureRecognizers.Add(new TapGestureRecognizer
-        {
-            Command = new Command(() => { Haptic(); action(); }),
-        });
-        return border;
-    }
-
-    private static Color ThemeColorOr(string key, string fallback)
-    {
-        if (Application.Current?.Resources.TryGetValue(key, out var res) == true && res is Color c)
-            return c;
-        return Color.FromArgb(fallback);
     }
 
     // 徽章本身也是按键：点一下就等于按对应的手柄键（1.3.0 定稿 §2.1 的键位）
@@ -122,28 +44,13 @@ public partial class GamePage
             case "A":  PrimaryAction();         break;
             case "Y":  PlayCryForCurrentSlot(); break;
             case "B":  BackAction();            break;
-            case "R1": OnNextBox(this, EventArgs.Empty); break;
         }
     }
 
     // ──────────────────────────────────────────────
-    //  详情浮层右上角：Y 抓取 / R3 叫声 / 存入银行
+    //  详情浮层右上角：Y 叫声 / X 存入银行 / 放生（触屏）
+    //  「抓起」已取消：触屏点格子本身就是抓起，卡片里再放一枚会误触。
     // ──────────────────────────────────────────────
-
-    private async void OnPhoneSheetGrabTapped(object? sender, TappedEventArgs e)
-    {
-        var pk = _phoneSheetPk;
-        if (pk is null) return;
-        Haptic();
-        await HidePhoneDetailSheetAsync();
-        DeselectSlot();
-
-        _movePk         = pk.Clone();
-        _moveSourceBox  = _boxIndex == -1 ? -2 : _boxIndex;
-        _moveSourceSlot = _cursorSlot;
-        _moveMode       = true;
-        BoxCanvas.InvalidateSurface();
-    }
 
     private void OnPhoneSheetCryTapped(object? sender, TappedEventArgs e) => OnPhoneSheetCry();
 
@@ -172,6 +79,7 @@ public partial class GamePage
         _session.PendingSourceBox  = _boxIndex == -1 ? -2 : _boxIndex;
         _session.PendingSourceSlot = _cursorSlot;
         _session.BankSlideDir      = -1;
+        _session.BankFromGame      = true;   // 银行页据此知道自己是从箱子页来的
 
         await Shell.Current.GoToAsync(nameof(BankPage), false);
     }

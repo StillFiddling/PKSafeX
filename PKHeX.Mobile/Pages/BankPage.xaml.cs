@@ -35,6 +35,13 @@ public partial class BankPage : ContentPage
     private int  _detailSlot = -1;
     private bool _detailVisible;
 
+    /// <summary>银行详情卡上下键连发器（长按一路滚到底）。</summary>
+    private readonly Services.KeyRepeater _detailRepeat = new();
+    /// <summary>存档浮层上下键连发器（长按一路滚，与详情卡同手感）。</summary>
+    private readonly Services.KeyRepeater _saveRepeat = new();
+    /// <summary>银行详情卡的滚动目标值，自维护（不读 ScrollY，动画期间它是旧值）。</summary>
+    private double _detailScrollTarget;
+
     // 最近一次绘制使用的几何（像素），仅用于诊断日志
     private float _paintCanvasH, _paintOffY, _paintSlot, _paintGridH;
     private int _paintLogN;     // 诊断（临时）：记录本次出现后的前几次绘制
@@ -44,11 +51,18 @@ public partial class BankPage : ContentPage
     private bool _isLandscape;
     private bool _layoutApplied;
 
+    // Start 管理菜单（2026-12-06 起与箱子页 Start 编辑菜单同款浮层，不再用系统 ActionSheet）
+    private bool _menuOpen;
+    private int  _menuCursor;   // 0 移除当前格 / 1 重命名箱子 / 2 新建箱子 / 3 删除箱子
+
     public BankPage(ISecondaryDisplay secondary, SessionState session)
     {
         _secondary = secondary;
         _session   = session;
         InitializeComponent();
+
+        // 详情卡手指滑动后同步滚动目标值（否则再按方向键会从旧位置跳）
+        DetailSheetScroll.Scrolled += OnDetailSheetScrolled;
     }
 
     /// <summary>
@@ -138,16 +152,17 @@ public partial class BankPage : ContentPage
     {
         if (LsHints.Count > 0) return;
 
-        LsHints.Add(HintChips.Create("A", "#34D990", UiText.HintGrabPlace, HandleActivate));
-        LsHints.Add(HintChips.Create("Y", "#6BABFF", UiText.HintCry, PlayCurrentSlotCry));
-        LsHints.Add(HintChips.Create("L2", "#FF6B9D", UiText.HintBack, () =>
-        {
-            _session.PendingMove = null;
-            _ = SwapToGame(-1);
-        }));
-        LsHints.Add(HintChips.Create("R1", "#60C0FF", UiText.HintNextBox, () => OnNextBox(this, EventArgs.Empty)));
+        // 与竖屏 HintBar 完全同一套键位与出口：A / Y / B 返回 / Select 管理
+        HintChips.Fill(LsHints,
+            new HintSpec(KeyMap.Confirm.Glyph, HintPalette.AccentConfirm, UiText.HintGrabPlace, () => HandleActivate()),
+            new HintSpec(KeyMap.Cry.Glyph,     HintPalette.AccentCry,     UiText.HintCry,       PlayCurrentSlotCry),
+            new HintSpec(KeyMap.Cancel.Glyph,  HintPalette.AccentCancel,  UiText.HintBack,      () => HandleCancelOrBack()),
+            new HintSpec(KeyMap.Menu.Glyph,    HintPalette.AccentSave,    UiText.HintManage,    OpenBankMenu));
+        // L2「返回」徽章：2026-12-06 按用户要求去掉（L2 键功能保留，仍回箱子页）
+        // R1「下一箱」徽章按用户反馈取消：箱切换由上方 ◀▶ 箭头承担，底栏不再重复
 
-        // 用户定稿：银行页不需要「管理/设置」徽章，横屏这一枚已删除（竖屏 HintBar 仍保留 4 枚）
+        // 用户定稿：银行页不需要「管理/设置」徽章 —— 2026-12-06 修订为「要 Select 管理徽章」，
+        // 但这里的「管理」指的是 Select 管理菜单，不再是右上角的箱子管理入口。
     }
 
     // ──────────────────────────────────────────────
@@ -241,8 +256,15 @@ public partial class BankPage : ContentPage
         FillSaveHeader();
         if (Width > 0 && Height > 0)
             ApplyResponsiveLayout(Width > Height);
+        // 副屏切到银行网格（与箱子页一样把主屏网格镜像到副屏）；单屏设备全是空实现
+        _secondary.Show();
         LoadBox(_boxIndex);
         BuildHintBar();
+
+        // 存入模式进场（箱子页按 X 带宝可梦过来）：光标先落到本箱第一个空格，
+        // 直接按 A 就是往第一个空位放，不用自己找。满箱不动，交给 A 的占位提示。
+        if (_session.PendingMove != null && !_session.PendingFromBank)
+            MoveCursorToFirstEmpty();
 
         // 布局定型后再开始绘制网格：等两帧布局 + 少量延时，
         // 避开首帧画布 546.6dp / 稳定后 518.9dp 的跳变。
@@ -315,6 +337,11 @@ public partial class BankPage : ContentPage
         // 副屏的箱子管理菜单属于本页：离开时必须关掉，否则回到箱子页它仍挂在副屏上，
         // 而且 SecondScreenPage 的按键订阅还开着，会继续吃掉方向键/A。
         _secondary.HideBankManageMenu();
+        // Start 菜单属于本页：离场时强制收起，避免下次进场看见残留浮层
+        _menuOpen = false;
+        BankMenuOverlay.IsVisible = false;
+        BankMenuOverlay.Opacity   = 1;
+        BankMenuPanel.TranslationY = 0;
         _netLoop.Cancel();
         BackCoordinator.Unbind(HandleBackAction);
 #if ANDROID
@@ -323,12 +350,31 @@ public partial class BankPage : ContentPage
         _paintReady = false;   // 下次进场重新等布局定型
     }
 
+    /// <summary>系统返回 / 手势返回：与 B 完全同源（同一个方法，不再各写一套）。</summary>
+    private bool HandleBackAction() => HandleCancelOrBack();
+
     /// <summary>
-    /// 系统返回 / 手势返回：与 B 一致 —— 详情浮层开着先关掉、移动模式先取消，
-    /// 都没有才回箱子页。
+    /// 银行页「B / 系统返回」的唯一出口，实体键与底部 B 徽章都走这里：
+    /// 菜单浮层 → 关菜单；详情浮层 → 关卡片；页内抓取中 → 只取消抓取（留在本页）；
+    /// 存入中 → 取消存入并回箱子页；空闲 → 回上一页。
+    /// 判定口径：B 取消的是「上一个动作」——页内抓取只取消、不换页；跨页搬运才连带返回。
     /// </summary>
-    private bool HandleBackAction()
+    private bool HandleCancelOrBack()
     {
+        // 存档浮层开着：B / 系统返回只关浮层（它是最上层模态），不许落到「空闲 → 回上一页」。
+        if (_saveSwitcher is { IsOpen: true })
+        {
+            _saveRepeat.Stop();
+            _ = _saveSwitcher.HideAsync();
+            return true;
+        }
+
+        if (_menuOpen)
+        {
+            _ = CloseBankMenuAsync();
+            return true;
+        }
+
         if (_detailVisible)
         {
             _ = HideDetailAsync();
@@ -336,15 +382,40 @@ public partial class BankPage : ContentPage
             return true;
         }
 
+        // 银行页自己抓起来的（页内换位）：B 只取消抓取、留在本页，绝不换页。
+        // 只有「跨区搬运」——存入中（从箱子页带过来）或空闲——才在 B 时返回上一页。
         if (_moveMode)
         {
             CancelMoveMode();
             return true;
         }
 
-        _session.PendingMove = null;
-        _ = SwapToGame();
+        if (_selectedSlot >= 0)
+        {
+            DeselectSlot();
+            return true;
+        }
+
+        // 存入中（箱子页带过来的待放入）：取消存入，宝可梦原样留在箱子原位，然后回箱子页
+        LeaveBank();
         return true;
+    }
+
+    /// <summary>
+    /// 离开银行页回上一页（B / 系统返回 / L2 共用语义中的「返回」部分）：弹一层。
+    /// 来自箱子页就回箱子页，来自首页就回首页；顺手清掉存入模式残留的待放入，
+    /// 避免它挂到下一个页面里（以前 L2 只弹页、不清 pending，会留下「存入中」幽灵状态）。
+    /// </summary>
+    private void LeaveBank()
+    {
+        // 走到这里说明既没开详情、也没在搬运、也没有选中：手上不可能还有合法待搬运的宝可梦。
+        // 无条件清四件套，避免任何残留（存入中 / 上次取出失败的幽灵 pending）挂到下一个页面。
+        if (_session.PendingMove != null)
+        {
+            ClearPendingDeposit();
+            UpdateModeBanner();
+        }
+        _ = SwapToGame();
     }
 
     private void OnThemeChanged() =>
@@ -358,7 +429,11 @@ public partial class BankPage : ContentPage
     // 每补好一只就重绘一次，200ms 合并
     private Action? _throttledRepaint;
     private Action ThrottledRepaint
-        => _throttledRepaint ??= SpritePreloadLoop.Coalesce(() => BankCanvas.InvalidateSurface());
+        => _throttledRepaint ??= SpritePreloadLoop.Coalesce(() =>
+        {
+            BankCanvas.InvalidateSurface();
+            _secondary.InvalidateBankCanvas();   // 副屏镜像跟着补图重绘
+        });
 
     private async void LoadBox(int box)
     {
@@ -368,6 +443,8 @@ public partial class BankPage : ContentPage
 
         // 先出本地图（磁盘已有 + 内置），网络补图放后台，切箱不再等下载链
         BankCanvas.InvalidateSurface();
+        // 副屏镜像同一份网格（Mode C 只读）；单屏设备空实现
+        _secondary.ShowBankGrid(_currentSlots, _cursorSlot, BankNameLabel.Text, box, _bank.Boxes.Count);
         UpdateHoverLabel();
         var slots = _currentSlots.Select(p => p ?? CreateBlankPKM()).ToArray();
         await _sprites.PreloadLocalAsync(slots);
@@ -563,10 +640,13 @@ public partial class BankPage : ContentPage
     // ──────────────────────────────────────────────
 
     // 触屏与手柄 A 同一套语义：轻点＝抓取/放入，长按＝详情（1.3.0 定稿 §2.2 / §2.4）
-    private const int HoldMs = 450;
+    private const int HoldMs = 350;
     private const double TapSlopDp = 8d;
     private Point _tapDownPt;
     private bool _tapPressed, _tapMoved, _tapHoldFired;
+    // 每次按下发一个序号：连点时上一次按压残留的 450ms 定时器会发现自己过期，直接放弃。
+    private int _tapSeq;
+    private int _tapDownIdx = -1;
 
     private void OnBankTouch(object? sender, SkiaSharp.Views.Maui.SKTouchEventArgs e)
     {
@@ -581,12 +661,15 @@ public partial class BankPage : ContentPage
                 _tapMoved     = false;
                 _tapHoldFired = false;
                 _tapDownPt    = dp;
+                int seq = ++_tapSeq;
                 {
                     int idx = HitSlotAt(dp);
+                    _tapDownIdx = idx;
                     if (idx >= 0) { _cursorSlot = idx; BankCanvas.InvalidateSurface(); UpdateHoverLabel(); }
                 }
                 Dispatcher.StartTimer(TimeSpan.FromMilliseconds(HoldMs), () =>
                 {
+                    if (seq != _tapSeq) return false;                       // 已经有下一次按压了
                     if (!_tapPressed || _tapMoved || _tapHoldFired) return false;
                     _tapHoldFired = true;
                     ShowCursorDetail();
@@ -607,11 +690,12 @@ public partial class BankPage : ContentPage
             {
                 bool tap = _tapPressed && !_tapMoved && !_tapHoldFired;
                 _tapPressed = false;
+                _tapSeq++;                       // 作废本次按压残留的定时器
                 if (tap)
                 {
                     int idx = HitSlotAt(dp);
-                    if (idx >= 0) _cursorSlot = idx;
-                    HandleActivate();
+                    if (idx < 0) idx = _tapDownIdx;   // 落在格子缝隙里就用按下时的格子
+                    if (idx >= 0) { _cursorSlot = idx; HandleActivate(); }
                 }
                 e.Handled = true;
                 break;
@@ -619,6 +703,7 @@ public partial class BankPage : ContentPage
 
             case SkiaSharp.Views.Maui.SKTouchAction.Cancelled:
                 _tapPressed = false;
+                _tapSeq++;
                 break;
         }
     }
@@ -647,9 +732,52 @@ public partial class BankPage : ContentPage
 #if ANDROID
     // A 的「短按＝抓取/放入、长按＝详情」需要 Down/Up 配对
     private bool _aHolding, _aHoldFired;
+    private int _aSeq;
 
     private void OnGamepadKey(Android.Views.Keycode keyCode, Android.Views.KeyEventActions action)
     {
+        // 存档浮层（Select 打开）是最上层模态：十字选、A 切换、B 关闭，其余键全吃掉。
+        // 必须放在最前面，否则 A 会被长按详情逻辑截走、B 会落到页面的「空闲 → 回上一页」
+        // —— 就是之前按 B 直接回首页的来路。
+        if (_saveSwitcher is { IsOpen: true })
+        {
+            if (action == Android.Views.KeyEventActions.Up)
+            {
+                if (keyCode is Android.Views.Keycode.DpadUp or Android.Views.Keycode.DpadDown)
+                    MainThread.BeginInvokeOnMainThread(() => _saveRepeat.Stop());
+                return;
+            }
+
+            if (action != Android.Views.KeyEventActions.Down) return;
+
+            switch (keyCode)
+            {
+                case Android.Views.Keycode.DpadUp:
+                    MainThread.BeginInvokeOnMainThread(() => SaveSwitchMove(-1));
+                    return;
+                case Android.Views.Keycode.DpadDown:
+                    MainThread.BeginInvokeOnMainThread(() => SaveSwitchMove(+1));
+                    return;
+                case Android.Views.Keycode.ButtonA:
+                    MainThread.BeginInvokeOnMainThread(() => _ = _saveSwitcher.ActivateAsync());
+                    return;
+                case Android.Views.Keycode.ButtonB:
+                case KeyMap.MenuKey:
+                    MainThread.BeginInvokeOnMainThread(() => _ = _saveSwitcher.HideAsync());
+                    return;
+                default:
+                    return;   // 其余键全吃
+            }
+        }
+
+        // 菜单浮层里不需要「长按 A 看详情」，直接按 Down 分发，避免长按逻辑吃掉这次按压
+        if (_menuOpen)
+        {
+            if (action != Android.Views.KeyEventActions.Down) return;
+            MainThread.BeginInvokeOnMainThread(() => HandleGamepadKey(keyCode));
+            return;
+        }
+
         if (keyCode == KeyMap.ConfirmKey)
         {
             if (action == Android.Views.KeyEventActions.Down) { ArmHoldA(); return; }
@@ -657,8 +785,25 @@ public partial class BankPage : ContentPage
             return;
         }
 
-        if (action != Android.Views.KeyEventActions.Down) return;
+        if (action != Android.Views.KeyEventActions.Down)
+        {
+            // 上下键松手就停连发（详情卡的滚动）
+            if (action == Android.Views.KeyEventActions.Up &&
+                keyCode is Android.Views.Keycode.DpadUp or Android.Views.Keycode.DpadDown)
+                MainThread.BeginInvokeOnMainThread(() => _detailRepeat.Stop());
+            return;
+        }
+
         MainThread.BeginInvokeOnMainThread(() => HandleGamepadKey(keyCode));
+    }
+
+    /// <summary>存档浮层的上下移动：先走一格，停住就长按连滚（到边界连发器自停）。</summary>
+    private void SaveSwitchMove(int delta)
+    {
+        if (_saveSwitcher is not { IsOpen: true } sheet) return;
+        if (!sheet.MoveCursor(delta)) return;
+
+        _saveRepeat.Start(DetailRepeatDelayMs, DetailRepeatIntervalMs, () => sheet.MoveCursor(delta));
     }
 
     private void ArmHoldA()
@@ -666,10 +811,12 @@ public partial class BankPage : ContentPage
         if (_aHolding) return;
         _aHolding   = true;
         _aHoldFired = false;
+        int seq = ++_aSeq;
         MainThread.BeginInvokeOnMainThread(() =>
         {
             Dispatcher.StartTimer(TimeSpan.FromMilliseconds(HoldMs), () =>
             {
+                if (seq != _aSeq) return false;                 // 已经有下一次按压了
                 if (!_aHolding || _aHoldFired) return false;
                 _aHoldFired = true;
                 ShowCursorDetail();
@@ -684,27 +831,68 @@ public partial class BankPage : ContentPage
         bool fired = _aHoldFired;
         _aHolding   = false;
         _aHoldFired = false;
+        _aSeq++;                        // 作废本次按压残留的定时器
         if (fired) return;
         MainThread.BeginInvokeOnMainThread(() => HandleGamepadKey(KeyMap.ConfirmKey));
     }
 
     private void HandleGamepadKey(Android.Views.Keycode keyCode)
     {
+        // 存档浮层打开时页面不吃任何键（方向/A/B 已由 OnGamepadKey 交给浮层）
+        if (_saveSwitcher is { IsOpen: true }) return;
+
+        // Start 管理菜单是模态浮层：十字选、A 执行、B/Start 关闭，其余键全吃掉（同箱子页编辑菜单）
+        if (_menuOpen)
+        {
+            switch (keyCode)
+            {
+                case Android.Views.Keycode.DpadUp:
+                    if (_menuCursor > 0) { _menuCursor--; UpdateBankMenuHighlight(); Haptic(); }
+                    return;
+                case Android.Views.Keycode.DpadDown:
+                    if (_menuCursor < 3) { _menuCursor++; UpdateBankMenuHighlight(); Haptic(); }
+                    return;
+                case Android.Views.Keycode.ButtonA:
+                    _ = ActivateBankMenuItemAsync();
+                    return;
+                case Android.Views.Keycode.ButtonB:
+                case KeyMap.MenuKey:
+                    _ = CloseBankMenuAsync();
+                    return;
+                default:
+                    return;
+            }
+        }
+
         // 详情浮层（§2.4）：A 取出到箱子页、B 关闭、Y 叫声；X 显式留空（取出已由 A 承担，避免一键两用）
         if (_detailVisible)
         {
             switch (keyCode)
             {
+                case Android.Views.Keycode.DpadUp:
+                    if (ScrollDetailSheet(down: false))
+                        _detailRepeat.Start(DetailRepeatDelayMs, DetailRepeatIntervalMs,
+                                            () => ScrollDetailSheet(down: false));
+                    return;
+                case Android.Views.Keycode.DpadDown:
+                    if (ScrollDetailSheet(down: true))
+                        _detailRepeat.Start(DetailRepeatDelayMs, DetailRepeatIntervalMs,
+                                            () => ScrollDetailSheet(down: true));
+                    return;
                 case Android.Views.Keycode.ButtonA:
                     _ = WithdrawFromDetailAsync(); return;
                 case Android.Views.Keycode.ButtonB:
-                    _ = HideDetailAsync(); return;
+                    _ = HideDetailAsync();
+                    DeselectSlot();   // 与箱子页一致：关卡片就清选中，别留描边让人再按一次 B
+                    return;
                 case KeyMap.CryKey:
                     PlayDetailCry(); return;
                 case KeyMap.AltKey:
                     return;   // X：定稿在银行详情卡里没有可独占的动作，显式留空
+                default:
+                    GamepadRouter.NoteUnbound(keyCode, "BankPage(detail)");
+                    return;
             }
-            return;
         }
         switch (keyCode)
         {
@@ -717,11 +905,11 @@ public partial class BankPage : ContentPage
             case Android.Views.Keycode.ButtonA:
                 HandleActivate(); break;
 
-            // 定稿 §2.2：B 空闲不承担返回（返回只走 L2）
+            // 定稿 §2.2（2026-12-06 修订）：B ＝ 取消 / 返回。
+            // 详情 → 关卡片；搬运 → 取消搬运；有选中 → 清选中；存入 → 取消存入并回箱子页；空闲 → 回上一页。
+            // 与系统返回、底部 B 徽章同一个出口（HandleCancelOrBack），不再各写一套。
             case Android.Views.Keycode.ButtonB:
-                if (_moveMode) { CancelMoveMode(); break; }
-                if (_selectedSlot >= 0) { DeselectSlot(); break; }
-                break;
+                HandleCancelOrBack(); break;
 
             // 定稿 §2.2：X ＝ 取出银行（带回箱子页）
             case KeyMap.AltKey:
@@ -735,11 +923,22 @@ public partial class BankPage : ContentPage
             case Android.Views.Keycode.ButtonL1: OnPrevBox(this, EventArgs.Empty); break;
             case Android.Views.Keycode.ButtonR1: OnNextBox(this, EventArgs.Empty); break;
 
-            // 定稿 §2.2：L2 ＝ 回箱子页；R2 留空
-            case KeyMap.BankOutKey: _ = SwapToGame(-1); break;
+            // 定稿 §2.2：L2 ＝ 回箱子页（功能保留，2026-12-06 起底部不再有 L2 徽章，只作手柄快捷键）。
+            // 与 B 的「返回」不同：L2 是一键直觉去箱子页，不做逐步取消。
+            case KeyMap.BankOutKey: _ = GoToBoxPage(); break;
 
+            // 定稿 §2.2（2026-12-06 二次修订）：Start ＝ 管理菜单（与箱子页 Start 编辑菜单同款浮层）
+            case KeyMap.MenuKey:
+                OpenBankMenu(); break;
+
+            // 定稿 §2.2（2026-12-06 三次修订）：Select ＝ 存档切换（与箱子页同一个方法，点击顶部存档条同源）
             case Android.Views.Keycode.ButtonSelect:
-                OpenBankManageMenu(); break;
+                _ = OpenSaveSwitcherAsync();
+                return;
+
+            default:
+                GamepadRouter.NoteUnbound(keyCode, nameof(BankPage));
+                break;
         }
     }
 
@@ -753,6 +952,7 @@ public partial class BankPage : ContentPage
         if ((uint)next >= BankService.SlotsPerBox) return;
         _cursorSlot = next;
         BankCanvas.InvalidateSurface();
+        _secondary.UpdateBankCursor(_cursorSlot);   // 副屏镜像光标
         UpdateHoverLabel();
     }
 
@@ -817,12 +1017,16 @@ public partial class BankPage : ContentPage
         Haptic();
         DeselectSlot();
 
+        // 若手上还挂着「待存入」的那只，先放弃存入（它仍在箱子原位，不会丢），再换成这次取出的
+        ClearPendingDeposit();
+
         _session.PendingMove       = pk.Clone();
         _session.PendingFromBank   = true;
         _session.PendingSourceBox  = _boxIndex;
         _session.PendingSourceSlot = _cursorSlot;
+        _session.BankSlideDir      = -1;
 
-        await SwapToGame(-1);
+        await GoToBoxPage();
     }
 
     // ──────────────────────────────────────────────
@@ -1110,26 +1314,136 @@ public partial class BankPage : ContentPage
         // Bank -> Game swap
     // ──────────────────────────────────────────────
 
+    /// <summary>
+    /// 去箱子页（L2 / 顶部「箱子 ▸」/ 取出 X / 银行详情卡 A 共用同一个出口）。
+    /// 来自箱子页：直接弹回栈上那一页（搬运中的宝可梦由 SwapToGame 转成 PendingMove 带过去）。
+    /// 来自首页：栈上是「首页 → 银行页」，弹一层只会回首页、用户还得再点一次箱子，
+    /// 所以一次导航把银行页弹掉并把箱子页压进来。
+    /// </summary>
+    private async Task GoToBoxPage()
+    {
+        // 存入中却没有真正放入 → 视为取消存入（宝可梦原样留在箱子原位），
+        // 否则「存入中」会跟着用户挂到箱子页去。
+        if (_session.PendingMove != null && !_session.PendingFromBank)
+        {
+            ClearPendingDeposit();
+            UpdateModeBanner();
+        }
+
+        if (_session.BankFromGame)
+        {
+            await SwapToGame();
+            return;
+        }
+
+        if (_session.ActiveSave is null)
+        {
+            // 没有存档就没有箱子页可去：留在银行页，别把手上那只弄丢。
+            // 取出（PendingFromBank）也要一起清：否则这只幽灵 pending 会在下次进箱子页时
+            // 变成一次"用户没要求的搬运"，还会去清银行源格。
+            ClearPendingDeposit();
+            UpdateModeBanner();
+            await ShowTipAsync(UiText.NeedSaveFirst);
+            RefreshCanvasAfterDialog();
+            return;
+        }
+
+        Services.DiagLog.Add("bank exit -> GamePage (push, from home)");
+
+        // 2026-12-06 用户定稿：不再用 "../GamePage" 这种「弹掉银行页 + 压入箱子页」的组合路由。
+        // 那条路会先 pop 本页 → 首页 OnAppearing 重新扫存档/重建卡片（就是那 0.5 秒卡顿），
+        // pop/fragment 拆除那一帧还会露出中间画面（"先闪一下银行页/重新进一遍银行"）。
+        // 改为直接 push 箱子页，银行页安静留在栈下面：
+        // 箱子页空手按 B 就 pop 回本页（用户已确认接受这个栈形态），再按 B 才回首页。
+        // 这里也不做滑出动画：push 是瞬时换页，滑出只会多等 260ms 且看不见。
+        StashMoveToPending();
+
+        try
+        {
+            await Shell.Current.GoToAsync(nameof(GamePage), false);
+        }
+        catch (Exception ex)
+        {
+            // 没走成：留在银行页，把手上那只还回来，别让用户以为已经带过去了
+            CrashLog.Write("Bank:GoToBoxPagePush", ex);
+            if (_session.PendingFromBank)
+            {
+                // PendingMove 是 StashMoveToPending 刚放进去的，撤销它
+                _session.PendingMove       = null;
+                _session.PendingSourceBox  = -1;
+                _session.PendingSourceSlot = -1;
+                _session.PendingFromBank   = false;
+            }
+            ClearPendingDeposit();
+            UpdateModeBanner();
+            await ShowTipAsync("跳转箱子页失败，请从首页进入");
+        }
+    }
+
+    /// <summary>
+    /// 取出中的宝可梦转成 PendingMove 交给箱子页（跨页搬运中）。
+    /// 来自箱子页的 SwapToGame 与来自首页的 push 都要走这一步，否则 push 之后
+    /// 银行页虽然还在栈里，箱子页也看不见手上那只。
+    /// </summary>
+    private void StashMoveToPending()
+    {
+        if (!_moveMode || _movePk is null) return;
+
+        _session.PendingMove       = _movePk;
+        _session.PendingSourceBox  = _boxIndex;
+        _session.PendingSourceSlot = _moveSourceSlot;
+        _session.PendingFromBank   = true;
+        _moveMode = false;
+        _movePk   = null;
+    }
+
+    /// <summary>
+    /// 光标落到本箱第一个空格（存入模式进场用）。满箱就原位不动，
+    /// 让 A 的「这个位置已有宝可梦」拦截图把选择交给用户。
+    /// </summary>
+    private void MoveCursorToFirstEmpty()
+    {
+        var empty = _bank.FindFirstEmpty(_boxIndex);
+        if (empty < 0 || empty >= _currentSlots.Length) return;
+        if (_currentSlots[empty] is { Species: > 0 }) return;
+        if (empty == _cursorSlot) return;
+
+        DeselectSlot();
+        _cursorSlot = empty;
+        _secondary.UpdateBankCursor(_cursorSlot);
+        UpdateHoverLabel();
+        Haptic();
+    }
+
     private async Task SwapToGame(int exitDir = 0)
     {
         // If in withdraw move mode, carry Pokémon to game
-        if (_moveMode && _movePk != null)
-        {
-            _session.PendingMove       = _movePk;
-            _session.PendingSourceBox  = _boxIndex;
-            _session.PendingSourceSlot = _moveSourceSlot;
-            _session.PendingFromBank   = true;
-            _moveMode = false;
-            _movePk   = null;
-        }
+        StashMoveToPending();
 
         if (exitDir != 0) _session.BankSlideDir = exitDir;
 
         double exitX = _session.BankSlideDir < 0 ? -500 : 500;
         Services.DiagLog.Add($"bank exit begin dir={exitDir}");
+        // 同 GoToBoxPage：滑出后不复位，pop 那一帧若把画面挪回原位就会看见银行页闪回；
+        // 下次进场由 OnAppearing 重新设 ±500 再滑入。
         await RootGrid.TranslateToAsync(exitX, 0, 260, Easing.CubicInOut);
-        RootGrid.TranslationX = 0;
-        await Shell.Current.GoToAsync("..", false);
+        try
+        {
+            await Shell.Current.GoToAsync("..", false);
+        }
+        catch (Exception ex)
+        {
+            // 弹栈失败：留在本页，把画面挪回原位
+            CrashLog.Write("Bank:SwapToGame", ex);
+            RootGrid.TranslationX = 0;
+        }
+
+        // 同上兜底：导航被静默丢弃时本页不能停在屏幕外
+        Dispatcher.StartTimer(TimeSpan.FromMilliseconds(300), () =>
+        {
+            if (Shell.Current?.CurrentPage == this) RootGrid.TranslationX = 0;
+            return false;
+        });
     }
 
     // ──────────────────────────────────────────────
@@ -1178,49 +1492,132 @@ public partial class BankPage : ContentPage
     //  Bank box management menu
     // ──────────────────────────────────────────────────────────────────────────
 
-    private void OpenBankManageMenu()
+    /// <summary>
+    /// 银行管理菜单的唯一入口（**Start 键** / 底部 Start 徽章 / 点顶部箱子名，三处同源）。
+    /// 2026-12-06 二次修订：不再用系统 ActionSheet，改成和箱子页 Start「导出 / 道具」
+    /// 完全同款的自绘浮层（同一套 ThActionMenu* 主题资源、同样的圆角/描边/光标高亮）。
+    /// </summary>
+    private async void OpenBankMenu()
     {
-        var name = LocalizeBankName(_boxIndex < _bank.Boxes.Count ? _bank.Boxes[_boxIndex].Name : $"银行 {_boxIndex + 1}");
-        _secondary.ShowBankManageMenu(_boxIndex, name, _bank.Boxes.Count, OnBankManageAction);
+        if (_detailVisible) { await HideDetailAsync(); DeselectSlot(); }
+        if (_menuOpen) return;
+
+        _menuOpen   = true;
+        _menuCursor = 0;
+
+        // DynamicResource 在隐藏元素上不刷新，主题色在这里手动铺一遍（照 GamePage.OpenActionMenu）
+        BankMenuPanel.BackgroundColor = ThemeColor("ThActionMenuPanel", "#0D1528");
+        BankMenuPanel.Stroke          = ThemeColor("ThActionMenuStroke", "#2A3F70");
+        var textPrimary = ThemeColor("ThTextPrimary", "#EDF0FF");
+        foreach (var label in new[] { BankMenuLabel_RemoveSlot, BankMenuLabel_Rename, BankMenuLabel_Add, BankMenuLabel_Delete })
+            label.TextColor = textPrimary;
+
+        BankMenuOverlay.Opacity       = 0;
+        BankMenuPanel.TranslationY    = 48;
+        BankMenuOverlay.IsVisible     = true;
+        UpdateBankMenuHighlight();
+        _ = BankMenuOverlay.FadeToAsync(1, 180, Easing.CubicOut);
+        _ = BankMenuPanel.TranslateToAsync(0, 0, 180, Easing.CubicOut);
     }
 
-    // Phone-accessible manage menu: tapping the box name in the header
-    private async void OnBoxHeaderTapped(object? sender, TappedEventArgs e)
+    private async Task CloseBankMenuAsync()
     {
-        if (_secondary.IsAvailable) return; // Thor uses second-screen menu
-        var action = await DisplayActionSheetAsync("管理箱子", "取消", null,
-            "重命名箱子", "新建箱子", "删除箱子");
-        switch (action)
+        if (!_menuOpen) return;
+        _menuOpen = false;
+
+        await Task.WhenAll(
+            BankMenuOverlay.FadeToAsync(0, 130, Easing.CubicIn),
+            BankMenuPanel.TranslateToAsync(0, 36, 130, Easing.CubicIn));
+
+        BankMenuOverlay.IsVisible    = false;
+        BankMenuOverlay.Opacity      = 1;
+        BankMenuPanel.TranslationY   = 0;
+    }
+
+    private void UpdateBankMenuHighlight()
+    {
+        var normalBg = ThemeColor("ThSettingsRow",      "#111827");
+        var focusBg  = ThemeColor("ThSettingsRowFocus", "#182845");
+        var accent   = ThemeColor("ThAccent",           "#3B8BFF");
+
+        var items = new[] { BankMenuItem_RemoveSlot, BankMenuItem_Rename, BankMenuItem_Add, BankMenuItem_Delete };
+        for (int i = 0; i < items.Length; i++)
         {
-            case "重命名箱子": OnBankManageAction("rename"); break;
-            case "新建箱子": OnBankManageAction("add"); break;
-            case "删除箱子": OnBankManageAction("remove"); break;
+            items[i].BackgroundColor = i == _menuCursor ? focusBg : normalBg;
+            items[i].Stroke          = i == _menuCursor ? accent  : Colors.Transparent;
         }
     }
 
-    private void OnBankManageAction(string action)
+    /// <summary>A / 点按某一行：先收菜单再执行（弹窗类操作不能在菜单动画中途抢焦点）。</summary>
+    private async Task ActivateBankMenuItemAsync()
     {
-        MainThread.BeginInvokeOnMainThread(async () =>
+        int item = _menuCursor;
+        await CloseBankMenuAsync();
+        switch (item)
         {
-            switch (action)
-            {
-                case "rename":
-                    await PromptRenameBox();
-                    break;
+            case 0: await RemoveCurrentSlotAsync(); break;
+            case 1: await PromptRenameBox();        break;
+            case 2: AddBox();                       break;
+            case 3: await PromptRemoveBox();        break;
+        }
+    }
 
-                case "add":
-                    _bank.CreateBox($"银行 {_bank.Boxes.Count + 1}");
-                    _boxIndex = _bank.Boxes.Count - 1;
-                    LoadBox(_boxIndex);
-                    break;
+    private async Task ActivateBankMenuItemAsync(int item)
+    {
+        _menuCursor = item;
+        await ActivateBankMenuItemAsync();
+    }
 
-                case "remove":
-                    await PromptRemoveBox();
-                    break;
+    private void AddBox()
+    {
+        _bank.CreateBox($"银行 {_bank.Boxes.Count + 1}");
+        _boxIndex = _bank.Boxes.Count - 1;
+        LoadBox(_boxIndex);
+    }
 
-        // "close" -> do nothing, menu already dismissed
-            }
-        });
+    private void OnBankMenuOverlayTapped(object? sender, TappedEventArgs e) => _ = CloseBankMenuAsync();
+    private void OnBankMenuRemoveSlotTapped(object? sender, TappedEventArgs e) => _ = ActivateBankMenuItemAsync(0);
+    private void OnBankMenuRenameTapped(object? sender, TappedEventArgs e)     => _ = ActivateBankMenuItemAsync(1);
+    private void OnBankMenuAddTapped(object? sender, TappedEventArgs e)        => _ = ActivateBankMenuItemAsync(2);
+    private void OnBankMenuDeleteTapped(object? sender, TappedEventArgs e)     => _ = ActivateBankMenuItemAsync(3);
+
+    private static Color ThemeColor(string key, string fallback)
+    {
+        if (Application.Current?.Resources.TryGetValue(key, out var v) == true && v is Color c)
+            return c;
+        return Color.FromArgb(fallback);
+    }
+
+    /// <summary>点顶部箱子名 → 同一个管理菜单（以前单屏专用，现在 Thor 也走这里）。</summary>
+    private void OnBoxHeaderTapped(object? sender, TappedEventArgs e) => OpenBankMenu();
+
+    /// <summary>
+    /// 菜单「移除当前格」：把光标格这只从银行删掉。只清 bank.json，不动游戏存档，不可恢复。
+    /// （原来只有副屏 Y 键能做，现在挪进 Select 菜单，主副屏一致。）
+    /// </summary>
+    private async Task RemoveCurrentSlotAsync()
+    {
+        if ((uint)_cursorSlot >= (uint)_currentSlots.Length) return;
+
+        var pk = _currentSlots[_cursorSlot];
+        if (pk is null || pk.Species == 0)
+        {
+            await ShowTipAsync("这一格是空的");
+            return;
+        }
+
+        bool ok = await DisplayAlertAsync("从银行移除",
+            $"移除「{SpeciesNameOf(pk)} Lv.{pk.CurrentLevel}」？\n\n只从银行删除，不改动游戏存档；此操作不可恢复。",
+            "移除", "取消");
+        if (!ok) return;
+
+        _bank.ClearSlot(_boxIndex, _cursorSlot);
+        await _bank.SaveAsync();
+
+        DeselectSlot();
+        UpdateModeBanner();
+        LoadBox(_boxIndex);
+        RefreshCanvasAfterDialog();
     }
 
     private async Task PromptRemoveBox()

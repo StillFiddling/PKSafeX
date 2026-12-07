@@ -496,5 +496,106 @@
                 </Grid>
             </Border>
         </Grid>
+
+        <!-- ══════════════════════════════════════════════════════ -->
+        <!--  FLOATING BANK MENU (Start button)                     -->
+        <!--  与箱子页 Start 编辑菜单同款：同一套主题资源、同样的圆角 -->
+        <!--  描边与选中高亮（ThActionMenuPanel / ThSettingsRowFocus -->
+        <!--  / ThAccent），只是菜单项换成银行管理四项。             -->
+        <!-- ══════════════════════════════════════════════════════ -->
+        <Grid x:Name="BankMenuOverlay"
+              IsVisible="False"
+              BackgroundColor="{DynamicResource ThActionMenuOverlay}">
+            <Grid.GestureRecognizers>
+                <TapGestureRecognizer Tapped="OnBankMenuOverlayTapped" />
+            </Grid.GestureRecognizers>
+            <Border x:Name="BankMenuPanel"
+                    HorizontalOptions="Center" VerticalOptions="Center"
+                    BackgroundColor="{DynamicResource ThActionMenuPanel}"
+                    Stroke="{DynamicResource ThActionMenuStroke}"
+                    StrokeShape="RoundRectangle 14" Padding="0"
+                    MinimumWidthRequest="220">
+                <VerticalStackLayout Spacing="0">
+
+                    <Label Text="管理银行"
+                           TextColor="{DynamicResource ThActionMenuTitle}" FontSize="11"
+                           HorizontalOptions="Center"
+                           Margin="0,10,0,8" />
+
+                    <Border x:Name="BankMenuItem_RemoveSlot"
+                            BackgroundColor="{DynamicResource ThSettingsRow}"
+                            Stroke="{DynamicResource ThDivider}"
+                            StrokeShape="RoundRectangle 8" Padding="16,12"
+                            Margin="8,0,8,6">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnBankMenuRemoveSlotTapped" />
+                        </Border.GestureRecognizers>
+                        <HorizontalStackLayout Spacing="12" HorizontalOptions="Center">
+                            <Label Text="{x:Static theme:Ph.Trash}" FontFamily="Phosphor"
+                                   FontSize="20" TextColor="{DynamicResource ThAccent}"
+                                   VerticalOptions="Center" />
+                            <Label x:Name="BankMenuLabel_RemoveSlot" Text="移除当前格" FontFamily="NunitoBold"
+                                   FontSize="14" TextColor="{DynamicResource ThTextPrimary}"
+                                   VerticalOptions="Center" />
+                        </HorizontalStackLayout>
+                    </Border>
+
+                    <Border x:Name="BankMenuItem_Rename"
+                            BackgroundColor="{DynamicResource ThSettingsRow}"
+                            Stroke="{DynamicResource ThDivider}"
+                            StrokeShape="RoundRectangle 8" Padding="16,12"
+                            Margin="8,0,8,6">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnBankMenuRenameTapped" />
+                        </Border.GestureRecognizers>
+                        <HorizontalStackLayout Spacing="12" HorizontalOptions="Center">
+                            <Label Text="{x:Static theme:Ph.Pencil}" FontFamily="Phosphor"
+                                   FontSize="20" TextColor="{DynamicResource ThAccent}"
+                                   VerticalOptions="Center" />
+                            <Label x:Name="BankMenuLabel_Rename" Text="重命名箱子" FontFamily="NunitoBold"
+                                   FontSize="14" TextColor="{DynamicResource ThTextPrimary}"
+                                   VerticalOptions="Center" />
+                        </HorizontalStackLayout>
+                    </Border>
+
+                    <Border x:Name="BankMenuItem_Add"
+                            BackgroundColor="{DynamicResource ThSettingsRow}"
+                            Stroke="{DynamicResource ThDivider}"
+                            StrokeShape="RoundRectangle 8" Padding="16,12"
+                            Margin="8,0,8,6">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnBankMenuAddTapped" />
+                        </Border.GestureRecognizers>
+                        <HorizontalStackLayout Spacing="12" HorizontalOptions="Center">
+                            <Label Text="{x:Static theme:Ph.Stack}" FontFamily="Phosphor"
+                                   FontSize="20" TextColor="{DynamicResource ThAccent}"
+                                   VerticalOptions="Center" />
+                            <Label x:Name="BankMenuLabel_Add" Text="新建箱子" FontFamily="NunitoBold"
+                                   FontSize="14" TextColor="{DynamicResource ThTextPrimary}"
+                                   VerticalOptions="Center" />
+                        </HorizontalStackLayout>
+                    </Border>
+
+                    <Border x:Name="BankMenuItem_Delete"
+                            BackgroundColor="{DynamicResource ThSettingsRow}"
+                            Stroke="{DynamicResource ThDivider}"
+                            StrokeShape="RoundRectangle 8" Padding="16,12"
+                            Margin="8,0,8,10">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnBankMenuDeleteTapped" />
+                        </Border.GestureRecognizers>
+                        <HorizontalStackLayout Spacing="12" HorizontalOptions="Center">
+                            <Label Text="{x:Static theme:Ph.XCircle}" FontFamily="Phosphor"
+                                   FontSize="20" TextColor="{DynamicResource ThAccent}"
+                                   VerticalOptions="Center" />
+                            <Label x:Name="BankMenuLabel_Delete" Text="删除箱子" FontFamily="NunitoBold"
+                                   FontSize="14" TextColor="{DynamicResource ThTextPrimary}"
+                                   VerticalOptions="Center" />
+                        </HorizontalStackLayout>
+                    </Border>
+
+                </VerticalStackLayout>
+            </Border>
+        </Grid>
     </Grid>
 </ContentPage>

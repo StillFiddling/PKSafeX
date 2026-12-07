@@ -155,6 +155,14 @@ public partial class MainPage : ContentPage
             await ShowCrashAlertAsync("首页初始化异常", ex.Message);
         }
 
+        // 从银行页（副屏处于银行网格模式）回到首页时，把副屏切回存档主菜单，
+        // 否则副屏会一直停在银行网格上。没有存档卡片时交给后续扫描自己刷新。
+        if (_secondary.IsAvailable && _saveCards.Count > 0)
+        {
+            try { _secondary.ShowMainMenu(_saveCards.Cast<object>().ToList(), _cardCursor); }
+            catch (Exception ex) { CrashLog.Write("MainPage.SecondaryMenu", ex); }
+        }
+
         DiagLog.Add($"[HOME] appear done {HomeMs():F0}ms");
     }
 
@@ -1373,9 +1381,11 @@ public partial class MainPage : ContentPage
                 ActivatePrimaryButton();
                 break;
             case 3: // Bank
-                // On Thor (dual screen): BankViewPage shows detail on top screen, grid on second screen.
-                // On phone: BankPage shows the full grid on the primary screen (BankViewPage has no grid there).
-                _ = NavigateTo(_secondary.IsAvailable ? nameof(BankViewPage) : nameof(BankPage));
+                // 银行统一走 BankPage：Thor 上也走这里，副屏由 BankPage 镜像银行网格
+                // （ISecondaryDisplay.ShowBankGrid），与「箱子页 → 银行」完全同一套界面和按键，
+                // 不再存在第二套银行页逻辑（BankViewPage 已退出导航）。
+                _session.BankFromGame = false;
+                _ = NavigateTo(nameof(BankPage));
                 break;
             case 4: // Dex
                 _ = NavigateTo(nameof(DexPage));
@@ -1490,6 +1500,9 @@ public partial class MainPage : ContentPage
                 _ = NavigateTo(nameof(SettingsPage)); break;
             case (Android.Views.Keycode)107: // KEYCODE_BUTTON_THUMBR — right stick click
                 _ = RefreshSavesAsync(); break;
+            default:
+                Services.GamepadRouter.NoteUnbound(keyCode, nameof(MainPage));
+                break;
         }
     }
 #endif
