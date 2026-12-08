@@ -517,7 +517,13 @@ public partial class PkmEditorPage : ContentPage
     // ──────────────────────────────────────────────
 
     private bool _legalityDetailExpanded;
-    private List<(bool Bad, string Text)> _legalityDetail = [];
+    private List<LegalityRow> _legalityDetail = [];
+
+    /// <summary>
+    /// 明细一行。Copy 非空时在这一行末尾挂一个「复制」按钮（目前只用于「应有的昵称」，
+    /// 方便玩家把它贴到昵称框里，把汉化导致的昵称非法一次改回合法）。
+    /// </summary>
+    private sealed record LegalityRow(bool Bad, string Text, string? Copy = null);
 
     /// <summary>一次判定要显示的全部内容（在后台线程算好，回 UI 线程只做渲染）。</summary>
     private sealed record LegalityView(
@@ -527,7 +533,7 @@ public partial class PkmEditorPage : ContentPage
         string EncounterKind,
         string EncounterDetail,
         IReadOnlyList<string> Failures,
-        IReadOnlyList<(bool Bad, string Text)> All);
+        IReadOnlyList<LegalityRow> All);
 
     private async Task RunLegalityAsync()
     {
@@ -607,7 +613,7 @@ public partial class PkmEditorPage : ContentPage
         var la = new LegalityAnalysis(pk);
 
         var failures = new List<string>();
-        var all      = new List<(bool Bad, string Text)>(la.Results.Count);
+        var all      = new List<LegalityRow>(la.Results.Count);
 
         var localized = false;
         try
@@ -618,11 +624,17 @@ public partial class PkmEditorPage : ContentPage
                 string text;
                 try { text = ctx.Humanize(chk, verbose: false); }
                 catch (Exception) { text = $"{chk.Identifier}: {chk.Result}"; }
+
+                string? copy = null;
                 if (!chk.Valid && chk.Identifier == CheckIdentifier.Nickname)
+                {
                     text = AppendNicknameDetail(text, pk);
+                    copy = ExpectedNickname(pk);
+                }
                 if (!chk.Valid && chk.Identifier == CheckIdentifier.Encounter)
                     text = AppendEncounterDetail(text, pk, la.EncounterMatch);
-                all.Add((!chk.Valid, text));
+
+                all.Add(new LegalityRow(!chk.Valid, text, copy));
                 if (!chk.Valid) failures.Add(text);
             }
             localized = true;
@@ -639,7 +651,10 @@ public partial class PkmEditorPage : ContentPage
             foreach (var chk in la.Results)
             {
                 var text = $"{chk.Identifier}: {chk.Result}";
-                all.Add((!chk.Valid, text));
+                var copy = !chk.Valid && chk.Identifier == CheckIdentifier.Nickname
+                    ? ExpectedNickname(pk)
+                    : null;
+                all.Add(new LegalityRow(!chk.Valid, text, copy));
                 if (!chk.Valid) failures.Add(text);
             }
         }
@@ -666,14 +681,22 @@ public partial class PkmEditorPage : ContentPage
             ? _strings.languageNames[lang]
             : lang.ToString();
 
-        var expect = SpeciesName.GetSpeciesNameGeneration((ushort)pk.Species, lang, pk.Format);
-        if (string.IsNullOrWhiteSpace(expect))
-            expect = SpeciesName.GetSpeciesName((ushort)pk.Species, lang);
-        if (string.IsNullOrWhiteSpace(expect))
+        var expect = ExpectedNickname(pk);
+        if (expect is null)
             return text;
 
         var body = $"（语言 {langName} · 昵称「{pk.Nickname}」，应为「{expect}」；汉化版产物常见于此）";
         return text.TrimEnd('。', ' ') + body + "。";
+    }
+
+    /// <summary>该 pk 按语言/世代应当使用的默认种类名；取不到返回 null。</summary>
+    private static string? ExpectedNickname(PKM pk)
+    {
+        var lang = pk.Language;
+        var expect = SpeciesName.GetSpeciesNameGeneration((ushort)pk.Species, lang, pk.Format);
+        if (string.IsNullOrWhiteSpace(expect))
+            expect = SpeciesName.GetSpeciesName((ushort)pk.Species, lang);
+        return string.IsNullOrWhiteSpace(expect) ? null : expect;
     }
 
     private static readonly GameVersion[] Gen5Versions =
@@ -872,15 +895,58 @@ public partial class PkmEditorPage : ContentPage
 
         if (_legalityDetailExpanded && LegalityDetailList.Children.Count == 0)
         {
-            foreach (var (bad, text) in _legalityDetail)
+            foreach (var row in _legalityDetail)
             {
-                LegalityDetailList.Children.Add(new Label
+                var line = new Label
                 {
-                    Text      = (bad ? "✗ " : "✓ ") + text,
-                    TextColor = bad ? Color.FromArgb("#FF5555") : Color.FromArgb("#7A88AA"),
+                    Text      = (row.Bad ? "✗ " : "✓ ") + row.Text,
+                    TextColor = row.Bad ? Color.FromArgb("#FF5555") : Color.FromArgb("#7A88AA"),
                     FontSize  = 11,
                     Margin    = new Thickness(0, 1),
-                });
+                };
+
+                if (string.IsNullOrEmpty(row.Copy))
+                {
+                    LegalityDetailList.Children.Add(line);
+                    continue;
+                }
+
+                // 有可复制值（目前只有「应有的昵称」）：正文下面挂一个复制按钮，
+                // 玩家复制后贴进昵称框保存，就能把汉化导致的昵称非法一次改回合法。
+                var copy = row.Copy!;
+                var chipLabel = new Label
+                {
+                    Text      = $"复制「{copy}」",
+                    TextColor = Color.FromArgb("#8FB4FF"),
+                    FontSize  = 11,
+                };
+                var chip = new Border
+                {
+                    BackgroundColor = Color.FromArgb("#22304F"),
+                    StrokeThickness = 0,
+                    StrokeShape     = new Microsoft.Maui.Controls.Shapes.RoundRectangle
+                    {
+                        CornerRadius = new CornerRadius(4),
+                    },
+                    Padding         = new Thickness(6, 2),
+                    VerticalOptions = LayoutOptions.Start,
+                    Content         = chipLabel,
+                };
+                var tap = new TapGestureRecognizer();
+                tap.Tapped += async (_, _) =>
+                {
+                    try { await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(copy); }
+                    catch (Exception) { return; }
+                    chipLabel.Text = "已复制";
+                    await Task.Delay(1200);
+                    chipLabel.Text = $"复制「{copy}」";
+                };
+                chip.GestureRecognizers.Add(tap);
+
+                var rowLayout = new VerticalStackLayout { Spacing = 2 };
+                rowLayout.Add(line);
+                rowLayout.Add(chip);
+                LegalityDetailList.Children.Add(rowLayout);
             }
         }
 
