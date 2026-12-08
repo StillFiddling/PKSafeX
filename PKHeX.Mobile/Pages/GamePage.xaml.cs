@@ -60,6 +60,9 @@ public partial class GamePage : ContentPage
     private int  _moveSourceBox;
     private int  _moveSourceSlot;
 
+    // 箱内整理（box↔box / box↔party 交换）后置位；离开页面 / 页面内写盘前统一落盘
+    private bool _boxDirty;
+
     // Cursor pulse animation
     private readonly Stopwatch _cursorTimer = Stopwatch.StartNew();
     private IDispatcherTimer? _pulseTimer;
@@ -415,7 +418,8 @@ public partial class GamePage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
-        CommitItems();
+        _ = CommitBoxDirtyAsync();   // 系统返回兜底：箱内整理未落盘时尽力写回（失败静默）
+        if (!_itemsDirty) CommitItems();  // 有未保存的道具改动时不提交，与「不保存」口径保持一致
         ItemRow.Changed -= OnItemChanged;
         _netLoop.Cancel();
         BackCoordinator.Unbind(HandleBackAction);
@@ -701,6 +705,7 @@ public partial class GamePage : ContentPage
 
     private async Task OnSavePickedAsync(SaveEntry entry)
     {
+        if (!await CommitBoxDirtyAsync()) return;
         var err = await SaveSwitchService.SwitchAsync(_session, entry);
         if (err is not null)
         {
@@ -2182,6 +2187,7 @@ public partial class GamePage : ContentPage
         }
         if (_selectedSlot >= 0)       { DeselectSlot();   return; }
         if (HandleBackAction())       return;
+        if (!await CommitBoxDirtyAsync()) return;
         try { await Shell.Current.GoToAsync("..", false); } catch { /* 已在首页 */ }
     }
 
@@ -2210,6 +2216,7 @@ public partial class GamePage : ContentPage
         _session.BankSlideDir      = -1;
         _session.BankFromGame      = true;   // 银行页据此知道自己是从箱子页来的
 
+        if (!await CommitBoxDirtyAsync()) return;
         await Shell.Current.GoToAsync(nameof(BankPage), false);
     }
 
@@ -2303,6 +2310,7 @@ public partial class GamePage : ContentPage
     /// </summary>
     private async Task DepositWholeBoxAsync()
     {
+        if (!await CommitBoxDirtyAsync()) return;
         if (_sav is null || _currentBox.Length == 0) return;
         if (_boxIndex < 0)
         {
@@ -3180,6 +3188,7 @@ public partial class GamePage : ContentPage
         // Always edit the slot the cursor is currently on
         if (_cursorSlot < 0 || _cursorSlot >= _currentBox.Length) return;
         if (_currentBox[_cursorSlot].Species == 0) return;
+        if (!await CommitBoxDirtyAsync()) return;
         if (_boxIndex == -1)
             await Shell.Current.GoToAsync($"{nameof(PkmEditorPage)}?party=1&slot={_cursorSlot}");
         else
@@ -3231,12 +3240,37 @@ public partial class GamePage : ContentPage
     private void OnSaveHintTapped(object sender, TappedEventArgs e)     => OpenActionMenu();
 
     private async void OnMenuClicked(object sender, EventArgs e)
-        => await Shell.Current.GoToAsync("..");
+    {
+        if (!await CommitBoxDirtyAsync()) return;
+        await Shell.Current.GoToAsync("..");
+    }
 
     private async void OnGiftsClicked(object sender, EventArgs e)
-        => await Shell.Current.GoToAsync(nameof(MysteryGiftDBPage));
+    {
+        if (!await CommitBoxDirtyAsync()) return;
+        await Shell.Current.GoToAsync(nameof(MysteryGiftDBPage));
+    }
 
     // 2026-12-06：箱子页不再提供进入设置的功能（Select 改为存档切换），入口方法随之删除。
+
+    /// <summary>
+    /// 箱内整理的改动只活在内存里，离开页面 / 页面内写盘前先把它整份写回并做冲突确认。
+    /// 返回 false 表示未落盘（写盘失败 / 用户取消 / 选择重新加载），调用方应中止当前操作。
+    /// </summary>
+    private async Task<bool> CommitBoxDirtyAsync()
+    {
+        if (!_boxDirty) return true;
+        try
+        {
+            bool ok = await WriteSaveGuardedAsync(announce: false);
+            if (ok) _boxDirty = false;
+            return ok;
+        }
+        catch
+        {
+            return false;   // 系统返回兜底时页面可能已卸载，失败静默、不阻断
+        }
+    }
 
     /// <summary>
     /// 带冲突保护的整份写回：磁盘存档若已被游戏更新，先让用户选择，绝不在用户不知情时覆盖游戏进度。

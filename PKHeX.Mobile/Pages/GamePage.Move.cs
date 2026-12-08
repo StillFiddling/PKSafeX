@@ -110,6 +110,8 @@ public partial class GamePage
         else
             _sav.SetBoxSlotAtIndex(destPk, _moveSourceBox, _moveSourceSlot);
 
+        _boxDirty = true;   // 箱内交换只改内存，落盘交给离开/写盘前的统一 flush
+
         CancelMoveMode();
         DeselectSlot();
         _previewSpecies = -1;
@@ -127,6 +129,7 @@ public partial class GamePage
 
     private async Task ExecuteBankWithdrawAsync()
     {
+        if (!await CommitBoxDirtyAsync()) return;
         var bank = BankService.Instance;
         var pk   = _movePk!;
 
@@ -323,6 +326,7 @@ public partial class GamePage
 
         _session.BankSlideDir = dir;
         _session.BankFromGame = true;   // 银行页据此知道自己是从箱子页来的
+        if (!await CommitBoxDirtyAsync()) return;
         await Shell.Current.GoToAsync(nameof(BankPage), false);
     }
 }

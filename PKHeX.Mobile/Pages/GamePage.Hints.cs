@@ -81,12 +81,14 @@ public partial class GamePage
         _session.BankSlideDir      = -1;
         _session.BankFromGame      = true;   // 银行页据此知道自己是从箱子页来的
 
+        if (!await CommitBoxDirtyAsync()) return;
         await Shell.Current.GoToAsync(nameof(BankPage), false);
     }
 
     // 放生：清空这一格并安全写回存档。只在这里（箱子/队伍详情）提供，银行页没有。
     private async void OnPhoneSheetReleaseTapped(object? sender, TappedEventArgs e)
     {
+        if (!await CommitBoxDirtyAsync()) return;
         var pk = _phoneSheetPk;
         if (pk is null || pk.Species == 0) return;
         Haptic();
