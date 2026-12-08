@@ -22,7 +22,6 @@ public partial class PkmEditorPage : ContentPage
     private bool _movesPopulated;
     private bool _heldItemsPopulated;
     private int  _currentTab = 0;
-    private LegalityAnalysis? _legalityResult;
 
     /// <summary>载入时的 PID 文本，用来判断用户是否真的改过 PID 框。</summary>
     private string _loadedPidText = "";
@@ -151,8 +150,12 @@ public partial class PkmEditorPage : ContentPage
         SwitchTab(0);                  // 每次进场回到「能力」页，避免停在上一只的标签上
         PopulateControls();            // 先把文字/数值填好（立绘随后补，避免"进了页但空着"）
         _dirty         = false;
-        _legalityResult = null;
         LegalityBadge.Text = "";
+        EncounterTypeLabel.Text = "—";
+        LegalityDetailToggle.IsVisible = false;
+        LegalityDetailList.IsVisible   = false;
+        LegalityDetailList.Children.Clear();
+        _legalityDetail.Clear();
         HookDirtySignals();            // 内部只在首次真正挂钩，避免重复订阅
         RefreshSaveButton();
         SpriteCanvas.InvalidateSurface();
@@ -250,6 +253,9 @@ public partial class PkmEditorPage : ContentPage
             if (tab == 4)
                 EnsureHeldItemsPopulated();
             if (tab == 5)
+                _ = RunLegalityAsync();
+            // 「相遇」页要显示「相遇方式」，它由判定算出；进该页顺手算一次，避免停在「—」
+            if (tab == 2)
                 _ = RunLegalityAsync();
 
             UpdateTabHighlights();
@@ -510,69 +516,378 @@ public partial class PkmEditorPage : ContentPage
     //  Legality
     // ──────────────────────────────────────────────
 
+    private bool _legalityDetailExpanded;
+    private List<(bool Bad, string Text)> _legalityDetail = [];
+
+    /// <summary>一次判定要显示的全部内容（在后台线程算好，回 UI 线程只做渲染）。</summary>
+    private sealed record LegalityView(
+        bool Valid,
+        int InvalidCount,
+        int PassedCount,
+        string EncounterKind,
+        string EncounterDetail,
+        IReadOnlyList<string> Failures,
+        IReadOnlyList<(bool Bad, string Text)> All);
+
     private async Task RunLegalityAsync()
     {
         if (_pk is null) return;
 
-        LegalityVerdictLabel.Text      = "Checking…";
+        LegalityVerdictLabel.Text      = "检测中…";
         LegalityVerdictLabel.TextColor = Color.FromArgb("#888888");
         LegalityIssuesList.Children.Clear();
+        LegalityDetailList.Children.Clear();
+        LegalityDetailToggle.IsVisible = false;
+        LegalityDetailList.IsVisible   = false;
+        _legalityDetailExpanded        = false;
+        _legalityDetail.Clear();
+        LegalityEncounterLabel.Text = "";
 
         var pk = _pk;
-        var (result, report) = await Task.Run(() =>
-        {
-            var la = new LegalityAnalysis(pk);
-            return (la, la.Report(verbose: false));
-        });
-        _legalityResult = result;
+        var view = await Task.Run(() => Analyze(pk));
 
-        bool valid = result.Valid;
+        bool valid = view.Valid;
 
         LegalityBadge.Text      = valid ? "✓" : "✗";
         LegalityBadge.TextColor = valid ? Color.FromArgb("#44EE88") : Color.FromArgb("#FF5555");
 
-        LegalityVerdictLabel.Text      = valid ? "✓  Legal" : "✗  Illegal";
+        LegalityVerdictLabel.Text      = valid ? "✓  合法" : "✗  非法";
         LegalityVerdictLabel.TextColor = valid ? Color.FromArgb("#44EE88") : Color.FromArgb("#FF5555");
 
-        if (!valid)
-        {
-            // report contains one issue per line (already localised by PKHeX.Core)
-            foreach (var line in report.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-            {
-                var text = line.Trim();
-                if (string.IsNullOrEmpty(text)) continue;
-                LegalityIssuesList.Children.Add(new Label
-                {
-                    Text      = text,
-                    TextColor = Color.FromArgb("#FF5555"),
-                    FontSize  = 12,
-                    Margin    = new Thickness(0, 1),
-                });
-            }
-
-            int validCount = 0;
-            foreach (var check in result.Results)
-                if (check.Valid) validCount++;
-            int invalidCount = result.Results.Count - validCount;
-
-            LegalityIssuesList.Children.Add(new Label
-            {
-                Text      = $"  {invalidCount} issue(s) · {validCount} checks passed.",
-                TextColor = Color.FromArgb("#446688"),
-                FontSize  = 11,
-                Margin    = new Thickness(0, 8, 0, 0),
-            });
-        }
-        else
+        if (valid)
         {
             LegalityIssuesList.Children.Add(new Label
             {
-                Text      = $"All {result.Results.Count} checks passed.",
+                Text      = $"全部 {view.PassedCount} 项检测通过。",
                 TextColor = Color.FromArgb("#44AA66"),
                 FontSize  = 12,
                 Margin    = new Thickness(0, 4),
             });
         }
+        else
+        {
+            foreach (var line in view.Failures)
+            {
+                LegalityIssuesList.Children.Add(new Label
+                {
+                    Text      = line,
+                    TextColor = Color.FromArgb("#FF5555"),
+                    FontSize  = 12,
+                    Margin    = new Thickness(0, 1),
+                });
+            }
+            LegalityIssuesList.Children.Add(new Label
+            {
+                Text      = $"  {view.InvalidCount} 项问题 · {view.PassedCount} 项通过",
+                TextColor = Color.FromArgb("#446688"),
+                FontSize  = 11,
+                Margin    = new Thickness(0, 8, 0, 0),
+            });
+        }
+
+        // 相遇方式：判定结果里最有用的一条，⚖ 页和「相遇」页都显示
+        LegalityEncounterLabel.Text = view.EncounterDetail.Length == 0
+            ? $"相遇方式：{view.EncounterKind}"
+            : $"相遇方式：{view.EncounterKind} · {view.EncounterDetail}";
+        EncounterTypeLabel.Text = view.EncounterKind;
+
+        // 全部检测项（含通过项），点开才展开
+        _legalityDetail.AddRange(view.All);
+        LegalityDetailToggle.IsVisible      = _legalityDetail.Count > 0;
+        LegalityDetailToggleLabel.Text      = $"查看全部检测项（{_legalityDetail.Count}）";
+    }
+
+    /// <summary>
+    /// 后台线程里跑一次判定，并把报告按简体中文逐条展开（含「通过」项）。
+    /// PKHeX.Core 自带 legality_zh-hans.json，这里直接用它的本地化上下文，
+    /// 不用自己再维护一份翻译表；万一本地化加载失败，退回内部代号，保证页面不空白。
+    /// </summary>
+    private LegalityView Analyze(PKM pk)
+    {
+        var la = new LegalityAnalysis(pk);
+
+        var failures = new List<string>();
+        var all      = new List<(bool Bad, string Text)>(la.Results.Count);
+
+        var localized = false;
+        try
+        {
+            var ctx = LegalityLocalizationContext.Create(la, "zh-Hans");
+            foreach (var chk in la.Results)
+            {
+                string text;
+                try { text = ctx.Humanize(chk, verbose: false); }
+                catch (Exception) { text = $"{chk.Identifier}: {chk.Result}"; }
+                if (!chk.Valid && chk.Identifier == CheckIdentifier.Nickname)
+                    text = AppendNicknameDetail(text, pk);
+                if (!chk.Valid && chk.Identifier == CheckIdentifier.Encounter)
+                    text = AppendEncounterDetail(text, pk, la.EncounterMatch);
+                all.Add((!chk.Valid, text));
+                if (!chk.Valid) failures.Add(text);
+            }
+            localized = true;
+        }
+        catch (Exception)
+        {
+            localized = false;
+        }
+
+        if (!localized)
+        {
+            all.Clear();
+            failures.Clear();
+            foreach (var chk in la.Results)
+            {
+                var text = $"{chk.Identifier}: {chk.Result}";
+                all.Add((!chk.Valid, text));
+                if (!chk.Valid) failures.Add(text);
+            }
+        }
+
+        var enc = la.EncounterMatch;
+        var kind = DescribeEncounterKind(enc);
+        var detail = enc is EncounterInvalid
+            ? ""
+            : $"Lv{enc.LevelMin} · 地点{enc.Location} · {VersionDisplay(enc.Version)}";
+
+        return new LegalityView(la.Valid, failures.Count, all.Count - failures.Count, kind, detail, failures, all);
+    }
+
+    /// <summary>
+    /// 「昵称与种类名不一致」通常只说现象，看不出是"语言和昵称对不上"。
+    /// 这里补上实际值：pk 的语言、当前昵称、该语言该世代的默认名。
+    /// 最主要的一类来源是游戏汉化：语言字节仍是日语/英语，昵称却被写成中文。
+    /// </summary>
+    private string AppendNicknameDetail(string text, PKM pk)
+    {
+        var lang = pk.Language;
+        var langName = (uint)lang < (uint)_strings.languageNames.Length
+                       && !string.IsNullOrWhiteSpace(_strings.languageNames[lang])
+            ? _strings.languageNames[lang]
+            : lang.ToString();
+
+        var expect = SpeciesName.GetSpeciesNameGeneration((ushort)pk.Species, lang, pk.Format);
+        if (string.IsNullOrWhiteSpace(expect))
+            expect = SpeciesName.GetSpeciesName((ushort)pk.Species, lang);
+        if (string.IsNullOrWhiteSpace(expect))
+            return text;
+
+        var body = $"（语言 {langName} · 昵称「{pk.Nickname}」，应为「{expect}」；汉化版产物常见于此）";
+        return text.TrimEnd('。', ' ') + body + "。";
+    }
+
+    private static readonly GameVersion[] Gen5Versions =
+        [GameVersion.W, GameVersion.B, GameVersion.W2, GameVersion.B2];
+
+    /// <summary>
+    /// 「无法匹配来源游戏中的遭遇」最常见的成因：文件里的版本和这张配信卡允许接收的版本对不上。
+    /// 页面顶部的相遇方式那行显示的是"卡的版本"，不是"文件的版本"，很容易被误读成矛盾。
+    /// 这里把两边版本点名；PGF（Gen5 配信卡）还能算出这张卡只允许哪几个版本接收。
+    /// </summary>
+    private string AppendEncounterDetail(string text, PKM pk, IEncounterable? enc)
+    {
+        if (enc is null || enc is EncounterInvalid)
+            return text;
+        if (enc.Version == pk.Version)
+            return text; // 版本一致，不是这条成因，别添噪音
+
+        var fileVer = VersionDisplay(pk.Version);
+        var cardVer = VersionDisplay(enc.Version);
+        var allowed = enc is PGF pgf ? DescribeGen5Receivable(pgf) : string.Empty;
+
+        var body = allowed.Length == 0
+            ? $"（文件版本「{fileVer}」，这张卡是「{cardVer}」，版本对不上）"
+            : $"（文件版本「{fileVer}」，这张卡仅限「{allowed}」接收，版本对不上）";
+        return text.TrimEnd('。', ' ') + body + "。";
+    }
+
+    private static string DescribeGen5Receivable(PGF pgf)
+    {
+        var list = new List<string>(Gen5Versions.Length);
+        foreach (var v in Gen5Versions)
+        {
+            if (pgf.CanBeReceivedByVersion(v))
+                list.Add(VersionDisplay(v));
+        }
+        return string.Join("／", list);
+    }
+
+    /// <summary>
+    /// 来源游戏显示表：显式枚举键 → 中文名。
+    /// 刻意不用「枚举值 = 简中文本行号」的裸索引：上游若在枚举中间插入新版本、
+    /// 文本表没同步，裸索引会静默显示成别的游戏名；显式键最坏只退回英文代号。
+    /// 复合组（DPPt / ORAS / SV 等，枚举值 69 起）不在 58 行简中表内，在此单列。
+    /// </summary>
+    private static readonly Dictionary<GameVersion, string> VersionNames = new()
+    {
+        [GameVersion.Any] = "任意",
+        // Gen3
+        [GameVersion.S]    = "蓝宝石",
+        [GameVersion.R]    = "红宝石",
+        [GameVersion.E]    = "绿宝石",
+        [GameVersion.FR]   = "火红",
+        [GameVersion.LG]   = "叶绿",
+        [GameVersion.CXD]  = "圆形竞技场／XD",
+        [GameVersion.BATREV] = "对战革命",
+        // Gen4 / Gen5
+        [GameVersion.HG]   = "心金",
+        [GameVersion.SS]   = "魂银",
+        [GameVersion.D]    = "钻石",
+        [GameVersion.P]    = "珍珠",
+        [GameVersion.Pt]   = "白金",
+        [GameVersion.W]    = "白",
+        [GameVersion.B]    = "黑",
+        [GameVersion.W2]   = "白2",
+        [GameVersion.B2]   = "黑2",
+        // Gen6 / Gen7
+        [GameVersion.X]    = "X",
+        [GameVersion.Y]    = "Y",
+        [GameVersion.OR]   = "欧米伽红宝石",
+        [GameVersion.AS]   = "阿尔法蓝宝石",
+        [GameVersion.SN]   = "太阳",
+        [GameVersion.MN]   = "月亮",
+        [GameVersion.US]   = "究极之日",
+        [GameVersion.UM]   = "究极之月",
+        [GameVersion.GO]   = "GO",
+        // VC / Gen1 / Gen2
+        [GameVersion.RD]   = "红",
+        [GameVersion.GN]   = "蓝［国际］／绿［日］",
+        [GameVersion.BU]   = "蓝［日］",
+        [GameVersion.YW]   = "皮卡丘",
+        [GameVersion.GD]   = "金",
+        [GameVersion.SI]   = "银",
+        [GameVersion.C]    = "水晶",
+        // Gen8 / Gen9
+        [GameVersion.GP]   = "Let's Go！皮卡丘",
+        [GameVersion.GE]   = "Let's Go！伊布",
+        [GameVersion.SW]   = "剑",
+        [GameVersion.SH]   = "盾",
+        [GameVersion.PLA]  = "传说 阿尔宙斯",
+        [GameVersion.BD]   = "晶灿钻石",
+        [GameVersion.SP]   = "明亮珍珠",
+        [GameVersion.SL]   = "朱",
+        [GameVersion.VL]   = "紫",
+        [GameVersion.ZA]   = "传说 Z-A",
+        [GameVersion.WI]   = "风",
+        [GameVersion.WA]   = "波",
+        [GameVersion.FRX]  = "火红［NX］",
+        [GameVersion.LGX]  = "叶绿［NX］",
+        // 复合组（旧世代汇总版本，没有单一中文名）
+        [GameVersion.DPPt] = "钻石／珍珠／白金",
+        [GameVersion.HGSS] = "心金／魂银",
+        [GameVersion.BW]   = "黑／白",
+        [GameVersion.B2W2] = "黑2／白2",
+        [GameVersion.XY]   = "X／Y",
+        [GameVersion.ORASDEMO] = "欧米伽红宝石／阿尔法蓝宝石（体验版）",
+        [GameVersion.ORAS] = "欧米伽红宝石／阿尔法蓝宝石",
+        [GameVersion.SM]   = "太阳／月亮",
+        [GameVersion.USUM] = "究极之日／究极之月",
+        [GameVersion.SV]   = "朱／紫",
+        // 世代复合组（配信卡自带的通用版本值，例如 WC6 写的 Gen6）
+        [GameVersion.Gen1]  = "第一世代",
+        [GameVersion.Gen2]  = "第二世代",
+        [GameVersion.Gen3]  = "第三世代",
+        [GameVersion.Gen4]  = "第四世代",
+        [GameVersion.Gen5]  = "第五世代",
+        [GameVersion.Gen6]  = "第六世代",
+        [GameVersion.Gen7]  = "第七世代",
+        [GameVersion.Gen7b] = "第七世代 Let's Go",
+        [GameVersion.Gen8]  = "第八世代",
+        [GameVersion.Gen9]  = "第九世代",
+    };
+
+    /// <summary>来源游戏显示：中文名（代号），查不到就只显示代号。</summary>
+    private static string VersionDisplay(GameVersion version)
+    {
+        var code = version.ToString();
+        if (!VersionNames.TryGetValue(version, out var name) || string.IsNullOrEmpty(name) || name == code)
+            return code;
+        return $"{name}（{code}）";
+    }
+
+    /// <summary>
+    /// 把 EncounterMatch 翻成中文类别；类名留在括号里便于对照 PKHeX。
+    /// 先按 PKHeX 给的 <see cref="IEncounterable.Name"/> 归类（配信礼物在各世代叫法不同，
+    /// 实体类名也不统一：WC6 / PCD / EncounterGift3 …），再按类型名前缀兜底。
+    /// </summary>
+    private static string DescribeEncounterKind(IEncounterable enc)
+    {
+        if (enc is EncounterInvalid)
+            return "未匹配到相遇";
+
+        var typeName = enc.GetType().Name;
+        return $"{ClassifyEncounter(enc.Name, typeName)}（{typeName}）";
+    }
+
+    private static string ClassifyEncounter(string name, string typeName)
+    {
+        static bool Has(string text, string value)
+            => text.StartsWith(value, StringComparison.Ordinal);
+
+        // 配信礼物：Event Gift / Gift Encounter / GB Era Event Gift / PCJP Gift / PCNY Gift
+        // 以及 WC1~WC9、PCD、PGT 等实体类名
+        if (Has(name, "Event Gift") || Has(name, "Gift Encounter") || Has(name, "Gift")
+            || Has(name, "PCJP Gift") || Has(name, "PCNY Gift")
+            || Has(typeName, "MysteryGift") || Has(typeName, "WC")
+            || Has(typeName, "PCD") || Has(typeName, "PGT"))
+            return "配信礼物";
+
+        if (name == "Egg" || Has(name, "Egg"))
+            return "孵化";
+        if (Has(name, "Wild Encounter"))
+            return "野生遭遇";
+        if (Has(name, "Static Encounter"))
+            return "静默遭遇";
+        if (Has(name, "N's Pok"))
+            return "N的宝可梦";
+        if (Has(name, "Dream Radar"))
+            return "梦境雷达";
+        if (Has(name, "Entree Forest"))
+            return "梦境世界森林";
+        if (Has(name, "Pokéwalker") || Has(name, "Pokewalker"))
+            return "计步器";
+        if (name.Contains("Shadow Encounter", StringComparison.Ordinal))
+            return "暗黑宝可梦";
+
+        // 类型名兜底
+        if (Has(typeName, "EncounterEgg"))      return "孵化";
+        if (Has(typeName, "EncounterSlot"))     return "野生遭遇";
+        if (Has(typeName, "EncounterStatic"))   return "静默遭遇";
+        if (Has(typeName, "EncounterTrade"))    return "游戏内交换";
+        if (Has(typeName, "EncounterLink"))     return "联动传送";
+        if (Has(typeName, "EncounterOutbreak")) return "大量发生";
+        if (Has(typeName, "EncounterMisc"))     return "特殊遭遇";
+        if (name.Contains("Trade", StringComparison.Ordinal)) return "游戏内交换";
+
+        return name;    // 认不出就保留原样，至少不会显示错误信息
+    }
+
+    /// <summary>点「查看全部检测项」展开/收起明细；明细常驻内存，反复切换不重算。</summary>
+    private void OnLegalityDetailTapped(object? sender, TappedEventArgs e)
+    {
+        if (_legalityDetail.Count == 0)
+            return;
+
+        _legalityDetailExpanded = !_legalityDetailExpanded;
+
+        if (_legalityDetailExpanded && LegalityDetailList.Children.Count == 0)
+        {
+            foreach (var (bad, text) in _legalityDetail)
+            {
+                LegalityDetailList.Children.Add(new Label
+                {
+                    Text      = (bad ? "✗ " : "✓ ") + text,
+                    TextColor = bad ? Color.FromArgb("#FF5555") : Color.FromArgb("#7A88AA"),
+                    FontSize  = 11,
+                    Margin    = new Thickness(0, 1),
+                });
+            }
+        }
+
+        LegalityDetailList.IsVisible = _legalityDetailExpanded;
+        LegalityDetailToggleLabel.Text = _legalityDetailExpanded
+            ? $"收起检测明细（{_legalityDetail.Count}）"
+            : $"查看全部检测项（{_legalityDetail.Count}）";
     }
 
     private void OnStepDec(object sender, EventArgs e)
@@ -645,7 +960,7 @@ public partial class PkmEditorPage : ContentPage
         BallLabel.Text = pk.Ball < _strings.balllist.Length
             ? _strings.balllist[pk.Ball] : pk.Ball.ToString();
         MetLocationLabel.Text = pk.MetLocation.ToString();
-        OriginGameLabel.Text = pk.Version.ToString();
+        OriginGameLabel.Text = VersionDisplay(pk.Version);
 
         // OT
         OTNameEntry.Text = pk.OriginalTrainerName;
@@ -1061,14 +1376,20 @@ public partial class PkmEditorPage : ContentPage
         try { PopulateControls(); }
         finally { _dirtyHooked = wasHooked; }
 
-        _legalityResult    = null;
         LegalityBadge.Text = "";
+        EncounterTypeLabel.Text = "—";
+        LegalityDetailToggle.IsVisible = false;
+        LegalityDetailList.IsVisible   = false;
+        LegalityDetailList.Children.Clear();
+        _legalityDetail.Clear();
+        _legalityDetailExpanded = false;
         SpriteCanvas.InvalidateSurface();
 
         _dirty = false;
         RefreshSaveButton();
 
-        if (_currentTab == 5) _ = RunLegalityAsync();   // 合法性结论已过期，当场重算
+        // 合法性结论已过期，当场重算（⚖ 页或「相遇」页正在看时）
+        if (_currentTab is 2 or 5) _ = RunLegalityAsync();
     }
 
     /// <summary>返回（含系统返回/滑动返回）：有未保存改动先问是否保存。</summary>
