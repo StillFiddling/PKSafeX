@@ -32,15 +32,24 @@ public partial class GamePage
     /// <param name="discard">true 表示已经决定放弃改动（不再追问）。</param>
     private async Task<bool> SwitchToBoxesTabAsync(bool discard = false)
     {
+        bool commit;
         if (_itemsTabActive && _itemsDirty && !discard)
         {
             bool save = await DisplayAlertAsync("道具改动尚未保存",
                 "当前道具页的修改还没写入存档文件。是否保存？", "保存", "不保存");
             if (save && !await SaveItemsAsync())
                 return false;   // 保存失败就留在道具页，避免改动悄悄丢掉
+            commit = save;
+        }
+        else
+        {
+            commit = !discard;
         }
 
-        CommitItems();
+        // 选「不保存」时绝不能把内存副本写回 _sav：否则之后任意一次写盘都会把这次改动带进存档文件
+        if (commit) CommitItems();
+        else { _bag = null; _bagOwner = null; }
+
         _itemsDirty          = false;
         _itemsTabActive      = false;
         _itemEditMode        = false;
@@ -51,6 +60,7 @@ public partial class GamePage
     /// <summary>把道具改动写回存档文件（带冲突保护）。返回是否写入成功。</summary>
     private async Task<bool> SaveItemsAsync()
     {
+        if (!await CommitBoxDirtyAsync()) return false;
         CommitItems();
         bool ok = await WriteSaveGuardedAsync(announce: false);
         if (ok)
@@ -89,6 +99,14 @@ public partial class GamePage
     private void CommitItems()
     {
         if (_bag is null || _sav is null) return;
+        if (!ReferenceEquals(_bagOwner, _sav))
+        {
+            // 存档实例已被替换（切存档 / 从磁盘重载 / 整箱存入后换对象）：
+            // 这份背包是旧存档的快照，与新存档无关，直接作废，绝不能 CopyTo 过去
+            _bag      = null;
+            _bagOwner = null;
+            return;
+        }
         try { _bag.CopyTo(_sav); } catch { }
     }
 
@@ -100,6 +118,7 @@ public partial class GamePage
         _itemCursor = -1;
 
         _bag = _sav?.Inventory;
+        _bagOwner = _bag is null ? null : _sav;
         if (_bag is null || _bag.Pouches.Count == 0) return;
 
         for (int i = 0; i < _bag.Pouches.Count; i++)

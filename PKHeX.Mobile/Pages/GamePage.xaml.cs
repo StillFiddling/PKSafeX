@@ -82,6 +82,7 @@ public partial class GamePage : ContentPage
     // Items tab
     private bool _itemsTabActive;
     private PlayerBag? _bag;
+    private SaveFile? _bagOwner;     // _bag 绑定的存档实例；_sav 一旦被替换，旧副本必须作废
     private int _activePouchIndex;
     private int _itemCursor = -1;
     private bool _itemEditMode;
