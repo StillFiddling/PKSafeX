@@ -11,7 +11,7 @@
 
     <ApplicationId>com.pksafe.x</ApplicationId>
     <AssemblyName>PKSafe</AssemblyName>
-    <ApplicationVersion>100</ApplicationVersion>
+    <ApplicationVersion>101</ApplicationVersion>
     <ApplicationDisplayVersion>1.3.0</ApplicationDisplayVersion>
     <ApplicationTitle>PKSafeX</ApplicationTitle>
 
