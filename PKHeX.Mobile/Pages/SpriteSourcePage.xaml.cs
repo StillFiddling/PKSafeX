@@ -19,12 +19,17 @@ public partial class SpriteSourcePage : ContentPage
     private bool _importing;
     private bool _isAnim;
 
+    // 手柄焦点行：0 = 下载，1 = 导入 ZIP（与页面从上到下的顺序一致）
+    private Border[] _rows = [];
+    private int _focusRow;
+
     /// <summary>home / anim</summary>
     public string Kind { get; set; } = "home";
 
     public SpriteSourcePage()
     {
         InitializeComponent();
+        _rows = [Row_Download, Row_Import];
     }
 
     protected override void OnAppearing()
@@ -56,6 +61,10 @@ public partial class SpriteSourcePage : ContentPage
 
         UpdateStatus();
         UpdateDetail();
+
+        // 每次进入都把焦点放回第一行，并画出高亮（与设置页同一套视觉）
+        _focusRow = 0;
+        UpdateHighlight();
     }
 
     protected override void OnDisappearing()
@@ -315,6 +324,61 @@ public partial class SpriteSourcePage : ContentPage
 
     // ── 导航 ─────────────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// 手柄焦点高亮：与设置页完全一致（聚焦底色 + 蓝框，非聚焦还原行底色并去框）。
+    /// 非聚焦行用 DynamicResource 还原，跟随主题，不会留下写死的颜色。
+    /// </summary>
+    private void UpdateHighlight()
+    {
+        var focusedBg     = Color.FromArgb(ThemeService.Current == PkTheme.Light ? "#EEF2FF" : "#182845");
+        var focusedStroke = Color.FromArgb("#4F80FF");
+
+        for (int i = 0; i < _rows.Length; i++)
+        {
+            bool focused = i == _focusRow;
+            if (focused)
+            {
+                _rows[i].BackgroundColor = focusedBg;
+                _rows[i].Stroke          = focusedStroke;
+            }
+            else
+            {
+                _rows[i].SetDynamicResource(VisualElement.BackgroundColorProperty, "ThSettingsRow");
+                _rows[i].Stroke          = Colors.Transparent;
+            }
+        }
+    }
+
+    private void MoveFocus(int delta)
+    {
+        _focusRow = Math.Clamp(_focusRow + delta, 0, _rows.Length - 1);
+        UpdateHighlight();
+        if (_focusRow >= 0 && _focusRow < _rows.Length)
+            _ = RootScroll.ScrollToAsync(_rows[_focusRow], ScrollToPosition.MakeVisible, false);
+    }
+
+    /// <summary>A 键：执行当前高亮行（下载 / 导入 ZIP）。</summary>
+    private void ActivateRow()
+    {
+        if (_focusRow <= 0)
+        {
+            ToggleDownload();
+            return;
+        }
+
+        if (_importing) return;   // 正在导入：手柄再按不重复触发（也不弹窗，弹窗手柄按不了）
+
+        bool downloading = _isAnim ? SpriteCacheService.IsBulkDownloading
+                                   : HomeSpriteCacheService.IsBulkDownloading;
+        if (downloading)
+        {
+            ImportStatusLabel.Text = "下载进行中，先在第一行按 A 停止下载，再导入。";
+            return;
+        }
+
+        OnImportTapped(this, EventArgs.Empty);
+    }
+
     private async void OnBackClicked(object sender, EventArgs e)
     {
         try { await Shell.Current.GoToAsync(".."); }
@@ -334,8 +398,21 @@ public partial class SpriteSourcePage : ContentPage
         {
             case Android.Views.Keycode.ButtonB:
                 OnBackClicked(this, EventArgs.Empty); break;
+
+            case Android.Views.Keycode.DpadUp:
+                MoveFocus(-1); break;
+
+            case Android.Views.Keycode.DpadDown:
+                MoveFocus(+1); break;
+
+            case Android.Views.Keycode.DpadLeft:
+            case Android.Views.Keycode.DpadRight:
+                // 这一页没有左右语义：吞掉，不记「未绑定」，免得日志被无意义的按键刷屏
+                break;
+
             case Android.Views.Keycode.ButtonA:
-                ToggleDownload(); break;
+                ActivateRow(); break;
+
             default:
                 GamepadRouter.NoteUnbound(keyCode, nameof(SpriteSourcePage));
                 break;

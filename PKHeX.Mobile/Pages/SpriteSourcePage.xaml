@@ -34,7 +34,7 @@
                        VerticalOptions="Center" HorizontalOptions="Center" />
             </Grid>
 
-            <Label Text="A 开始 / 停止   B 返回"
+            <Label Text="↑↓ 选择　A 执行　B 返回"
                    FontSize="10" TextColor="{DynamicResource ThTextDim}"
                    HorizontalOptions="End" />
 
