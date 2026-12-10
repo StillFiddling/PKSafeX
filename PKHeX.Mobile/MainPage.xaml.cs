@@ -240,7 +240,9 @@ public partial class MainPage : ContentPage
         bool usedCache = false;
         if (_session.LoadedSaves.Count == 0)
         {
+            var tCache = Stopwatch.GetTimestamp();
             var cached = SaveIndexCache.Load();
+            DiagLog.Add($"[HOME] cache load {Stopwatch.GetElapsedTime(tCache).TotalMilliseconds:F1}ms -> {cached?.Count ?? 0} 条");
             if (cached is { Count: > 0 })
             {
                 _session.LoadedSaves = cached;
@@ -297,11 +299,13 @@ public partial class MainPage : ContentPage
         await ShowCrashAlertAsync(null, null);
     }
 
-    /// <summary>执行一个启动步骤，失败只记录不抛出。</summary>
+    /// <summary>执行一个启动步骤，失败只记录不抛出。P-06 E 打点：顺带记每步耗时。</summary>
     private static void TryStep(string tag, Action step)
     {
+        var t0 = Stopwatch.GetTimestamp();
         try { step(); }
         catch (Exception ex) { CrashLog.Write($"MainPage.{tag}", ex); }
+        DiagLog.Add($"[HOME] step {tag} {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:F1}ms");
     }
 
     private bool _refreshRunning;
@@ -372,7 +376,9 @@ public partial class MainPage : ContentPage
             if (verified.Count == 0) return;
             _session.LoadedSaves = verified;
             ApplySaveEntries(verified);
+            var tSave = Stopwatch.GetTimestamp();
             SaveIndexCache.Save(verified);
+            DiagLog.Add($"[HOME] cache save {Stopwatch.GetElapsedTime(tSave).TotalMilliseconds:F1}ms");
         }
         catch (Exception ex)
         {
@@ -697,16 +703,27 @@ public partial class MainPage : ContentPage
         _session.LoadedSaves = entries;
         _session.RescanNeeded = false;
         ApplySaveEntries(entries);
+        var tSave = Stopwatch.GetTimestamp();
         SaveIndexCache.Save(entries);   // 下次进软件先读缓存，秒开
+        DiagLog.Add($"[HOME] cache save {Stopwatch.GetElapsedTime(tSave).TotalMilliseconds:F1}ms");
     }
 
     private void ApplySaveEntries(List<SaveEntry> entries)
     {
         var t0 = Stopwatch.GetTimestamp();
         DiagLog.Add($"[HOME] apply start {entries.Count} 个");
+
+        // P-06 E 打点：拆开「建对象」「赋 ItemsSource」「定位/高亮」「Hero」「重绑列表」五段
+        var tVm = Stopwatch.GetTimestamp();
         _saveCards = entries.Select(e => new SaveCardViewModel(e)).ToList();
+        DiagLog.Add($"[HOME] apply.vm {Stopwatch.GetElapsedTime(tVm).TotalMilliseconds:F1}ms");
+
+        var tBind = Stopwatch.GetTimestamp();
         SaveCardsList.ItemsSource = _saveCards;
         SaveCountLabel.Text = $"{_saveCards.Count} 个存档";
+        DiagLog.Add($"[HOME] apply.bind {Stopwatch.GetElapsedTime(tBind).TotalMilliseconds:F1}ms");
+
+        var tCursor = Stopwatch.GetTimestamp();
 
         // Re-clamp cursor and re-apply IsCursor on fresh card objects
         if (_saveCards.Count > 0)
@@ -765,13 +782,19 @@ public partial class MainPage : ContentPage
         }
 
         // Show hero preview for the focused card
+        DiagLog.Add($"[HOME] apply.cursor {Stopwatch.GetElapsedTime(tCursor).TotalMilliseconds:F1}ms");
+
+        var tHero = Stopwatch.GetTimestamp();
         UpdateHeroPreview();
         UpdateActionHighlight();
         _secondary.ShowMainMenu(_saveCards.Cast<object>().ToList(), _cardCursor);
+        DiagLog.Add($"[HOME] apply.hero {Stopwatch.GetElapsedTime(tHero).TotalMilliseconds:F1}ms");
 
         // 冷启动「先竖屏后横屏」时，铺数据发生在转屏之后：此时首项可能已被按 0 高度测过一次。
         // 统一在绑定后延迟一拍重绑，强制重新测量（见 ScheduleSaveListRebind）。
+        var tRebind = Stopwatch.GetTimestamp();
         ScheduleSaveListRebind();
+        DiagLog.Add($"[HOME] apply.rebind {Stopwatch.GetElapsedTime(tRebind).TotalMilliseconds:F1}ms");
         DiagLog.Add($"[HOME] apply done {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:F0}ms");
     }
 
