@@ -49,13 +49,6 @@ public class MainActivity : MauiAppCompatActivity
         // secondary?.Hide();
     }
 
-    protected override void OnResume()
-    {
-        base.OnResume();
-        // 回到前台：进后台时留下的整理快照交给箱子页判断（磁盘未变就静默写回）
-        PendingSaveJournal.OnAppResumed();
-    }
-
     /// <summary>
     /// Strips the Android focus highlight from every RecyclerView in the window.
     /// We intercept all gamepad keys at DispatchKeyEvent so view focus is unused.
@@ -98,6 +91,10 @@ public class MainActivity : MauiAppCompatActivity
         // Re-run every time the window gains focus so RecyclerViews created
         // after navigation (lazy page inflation) are also caught.
         DisableRecyclerViewFocusHighlight();
+        // 回到前台处理进后台时留下的整理快照。必须等到窗口真正拿到焦点：
+        // Activity.OnResume 返回时窗口还没就绪，那一刻弹 ActionSheet 会被系统丢掉
+        // （表现就是"切回不弹、退页面再进才弹"）。延迟 300ms 让页面先完成恢复。
+        Window?.DecorView?.PostDelayed(() => PendingSaveJournal.OnAppResumed(), 300);
         // 双屏（搁置，2026-12-07）：单屏版没有副屏，重新显示 Presentation 的调用已剥离。
         // var secondary = IPlatformApplication.Current?.Services
         //     .GetService<Services.ISecondaryDisplay>();

@@ -3339,7 +3339,9 @@ public partial class GamePage : ContentPage
 
         if (!await SaveSyncService.IsStaleAsync(_session))
         {
-            await WriteSnapshotBackAsync(snap, meta);
+            // 页面实例还活着（dirty 仍为 true）= 只是切后台再切回，静默写回；
+            // dirty 为 false = 进程被杀后重开，需要告诉用户整理已恢复。
+            await WriteSnapshotBackAsync(snap, meta, announce: !_boxDirty);
             return;
         }
 
@@ -3351,7 +3353,8 @@ public partial class GamePage : ContentPage
 
         if (choice == "用箱内整理覆盖（会丢失游戏进度）")
         {
-            await WriteSnapshotBackAsync(snap, meta);
+            // 用户已经在弹窗里做过决定，不再追加提示
+            await WriteSnapshotBackAsync(snap, meta, announce: false);
             return;
         }
 
@@ -3375,8 +3378,10 @@ public partial class GamePage : ContentPage
 
     /// <summary>
     /// 把快照整份写回磁盘（先备份磁盘现状）。写失败保留快照与 dirty，等下次机会，不当成功。
+    /// <paramref name="announce"/> 只在「进程被杀后重开」时为 true：
+    /// 那时用户看不到整理是怎么回来的，需要告知；切后台再切回是自己的整理原样保住，不打扰。
     /// </summary>
-    private async Task WriteSnapshotBackAsync(byte[] snap, PendingSaveJournal.Meta meta)
+    private async Task WriteSnapshotBackAsync(byte[] snap, PendingSaveJournal.Meta meta, bool announce)
     {
         try
         {
@@ -3402,7 +3407,10 @@ public partial class GamePage : ContentPage
                 UpdateTopPanel();
             }
 
-            Toast("已写回存档（含箱内整理）");
+            if (announce)
+                Toast("已恢复上次退出前的箱内整理");
+            else
+                DiagLog.Add("[JOURNAL] silent restore ok");
         }
         catch (Exception ex)
         {
@@ -3429,6 +3437,8 @@ public partial class GamePage : ContentPage
             if (await WriteSaveSilentAsync())
             {
                 _boxDirty = false;
+                // 已经落盘，快照使命结束：清掉，免得下次进箱子页又当作「待恢复」弹提示
+                PendingSaveJournal.Clear();
                 DiagLog.Add("[BOX] disappearing: silent write ok");
             }
         }
