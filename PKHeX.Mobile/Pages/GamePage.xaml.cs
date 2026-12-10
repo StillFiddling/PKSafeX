@@ -249,8 +249,13 @@ public partial class GamePage : ContentPage
         bool freshSave = _sav != sav;
         _sav = sav;
 
+        // 切后台留下的整理快照优先处理：它本身就是一份「待写回的存档」，
+        // 处理期间不再另跑进页面 stale 提示，避免同一件事弹两次窗。
+        bool journalPending = PendingSaveJournal.TryReadMeta(out var journalMeta)
+                              && journalMeta.Uri == _session.ActiveSaveFileUri;
+
         // 若磁盘存档已被游戏更新，进页面时提示一次重新加载（有带走中的宝可梦时不打扰）
-        if (_session.PendingMove is null && !_session.PendingFromBank)
+        if (!journalPending && _session.PendingMove is null && !_session.PendingFromBank)
             _ = CheckStaleOnEnterAsync();
 
         _isPhone = !_secondary.IsAvailable;
@@ -360,6 +365,13 @@ public partial class GamePage : ContentPage
             await Task.Delay(900);  LogOnce("t1600");
         });
 #endif
+
+        // 进后台时把未落盘的箱子整理落成快照的来源（由 MainActivity.OnStop 同步调用）
+        PendingSaveJournal.CaptureProvider = BuildPendingSnapshot;
+        // 回前台时由 Activity.OnResume 回调到这里处理快照；只有箱子页可见时才注册
+        PendingSaveJournal.ResumeHandler   = ConsumePendingJournalAsync;
+        if (journalPending)
+            _ = ConsumePendingJournalAsync();
     }
 
     /// <summary>系统返回 / 滑动返回：道具页有未保存改动时先问是否保存，别直接退出去。</summary>
@@ -419,7 +431,16 @@ public partial class GamePage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
-        _ = CommitBoxDirtyAsync();   // 系统返回兜底：箱内整理未落盘时尽力写回（失败静默）
+        // 页面正在消失：这条路径不允许弹窗（用户可能根本看不到）。
+        // 有未落盘整理时先把快照落进 journal 保命，再尽力静默写回；
+        // 磁盘已被游戏更新就停手，交给回到箱子页时的三选一。
+        if (_boxDirty)
+        {
+            PendingSaveJournal.Capture();
+            _ = CommitBoxDirtySilentAsync();
+        }
+        PendingSaveJournal.CaptureProvider = null;
+        PendingSaveJournal.ResumeHandler   = null;
         if (!_itemsDirty) CommitItems();  // 有未保存的道具改动时不提交，与「不保存」口径保持一致
         ItemRow.Changed -= OnItemChanged;
         _netLoop.Cancel();
@@ -3253,6 +3274,192 @@ public partial class GamePage : ContentPage
     }
 
     // 2026-12-06：箱子页不再提供进入设置的功能（Select 改为存档切换），入口方法随之删除。
+
+    /// <summary>
+    /// 进后台快照的来源：只有箱子确实有未落盘整理、且知道原文件位置时才给快照。
+    /// 在 MainActivity.OnStop 里同步调用，因此这里只做内存序列化，不碰 UI。
+    /// </summary>
+    private PendingSaveJournal.PendingSnapshot? BuildPendingSnapshot()
+    {
+        if (!_boxDirty || _sav is null) return null;
+        if (string.IsNullOrEmpty(_session.ActiveSaveFileUri)) return null;
+
+        try
+        {
+            return new PendingSaveJournal.PendingSnapshot(
+                _session.ActiveSaveFileUri,
+                _session.ActiveSaveFileName,
+                _session.ActiveSaveFingerprint,
+                _sav.Write().ToArray(),
+                DateTime.Now);
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("GamePage.BuildPendingSnapshot", ex);
+            return null;
+        }
+    }
+
+    private static bool _journalConsuming;   // OnResume 与 OnAppearing 可能前后脚触发，只处理一次
+    private static long _journalMutedTicks;  // 用户已选「稍后处理」的那份快照，本进程内不再反复弹
+
+    /// <summary>
+    /// 消费进后台时留下的整理快照：磁盘没变就静默写回；被游戏更新过就三选一，绝不擅自覆盖。
+    /// 取消时保留快照，下次进页面再问。
+    /// </summary>
+    private async Task ConsumePendingJournalAsync()
+    {
+        if (_journalConsuming) return;
+        if (!PendingSaveJournal.TryReadMeta(out var meta)) return;
+        if (_sav is null || meta.Uri != _session.ActiveSaveFileUri) return;   // 不是当前存档：先留着
+        // 用户刚说过「稍后处理」，而这批整理还挂在内存里：别再每次都弹
+        if (_boxDirty && meta.TimeUtcTicks == _journalMutedTicks) return;
+
+        _journalConsuming = true;
+        try
+        {
+            await ConsumePendingJournalCoreAsync(meta);
+        }
+        finally
+        {
+            _journalConsuming = false;
+        }
+    }
+
+    private async Task ConsumePendingJournalCoreAsync(PendingSaveJournal.Meta meta)
+    {
+        var snap = PendingSaveJournal.ReadSnapshot(meta);
+        if (snap is null)
+        {
+            PendingSaveJournal.Clear();   // 快照损坏：丢掉，避免每次都问
+            return;
+        }
+
+        await Task.Delay(250);   // 让回前台后的布局先稳定，再决定要不要弹窗
+
+        if (!await SaveSyncService.IsStaleAsync(_session))
+        {
+            await WriteSnapshotBackAsync(snap, meta);
+            return;
+        }
+
+        var choice = await DisplayActionSheetAsync(
+            $"存档已在游戏内更新，箱内还有未保存的整理（{PendingSaveJournal.TimeOf(meta):HH:mm}）",
+            "取消（稍后再处理）",
+            "放弃本次整理，保留游戏进度",
+            "用箱内整理覆盖（会丢失游戏进度）");
+
+        if (choice == "用箱内整理覆盖（会丢失游戏进度）")
+        {
+            await WriteSnapshotBackAsync(snap, meta);
+            return;
+        }
+
+        if (choice == "放弃本次整理，保留游戏进度")
+        {
+            if (await SaveSyncService.ReloadFromDiskAsync(_session))
+            {
+                _sav = _session.ActiveSave!;
+                _boxDirty = false;
+                LoadBox(_boxIndex);
+                UpdateTopPanel();
+                Toast("已放弃本次整理，保留游戏进度");
+            }
+            PendingSaveJournal.Clear();
+            return;
+        }
+
+        // 取消：快照与 dirty 都保留，等用户主动写盘；同一份快照本进程内不再追问
+        _journalMutedTicks = meta.TimeUtcTicks;
+    }
+
+    /// <summary>
+    /// 把快照整份写回磁盘（先备份磁盘现状）。写失败保留快照与 dirty，等下次机会，不当成功。
+    /// </summary>
+    private async Task WriteSnapshotBackAsync(byte[] snap, PendingSaveJournal.Meta meta)
+    {
+        try
+        {
+            var disk = await SaveSyncService.ReadDiskBytesAsync(_session);
+            if (disk is not null)
+                await Task.Run(() => SaveBackupService.Backup(
+                    _session.ActiveSaveFileUri, _session.ActiveSaveFileName, disk));
+
+            await new FileService().WriteBackAsync(snap, _session.ActiveSaveFileUri);
+            PendingSaveJournal.Clear();
+
+            if (_boxDirty && _sav is not null)
+            {
+                // 同一页面实例：内存就是快照这一刻的内容，只需把基线指纹同步过来，不重载打乱光标
+                _session.ActiveSaveFingerprint = SaveSyncService.ContentFingerprint(_sav);
+                _boxDirty = false;
+            }
+            else if (await SaveSyncService.ReloadFromDiskAsync(_session))
+            {
+                // 进程被杀后重启：内存里没有整理，必须按磁盘（含快照）重载
+                _sav = _session.ActiveSave!;
+                LoadBox(_boxIndex);
+                UpdateTopPanel();
+            }
+
+            Toast("已写回存档（含箱内整理）");
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("GamePage.WriteSnapshotBackAsync", ex);
+            // 保留快照：下次进页面还能再试，绝不当作已保存
+        }
+    }
+
+    /// <summary>
+    /// 离页兜底（不可交互）：磁盘没被改动时静默写回；被改动过就停手，交给 journal 与下次进页面。
+    /// 页面消失这条路径绝不允许弹窗。
+    /// </summary>
+    private async Task CommitBoxDirtySilentAsync()
+    {
+        if (!_boxDirty) return;
+        try
+        {
+            if (await SaveSyncService.IsStaleAsync(_session))
+            {
+                DiagLog.Add("[BOX] disappearing: disk changed, keep journal");
+                return;
+            }
+
+            if (await WriteSaveSilentAsync())
+            {
+                _boxDirty = false;
+                DiagLog.Add("[BOX] disappearing: silent write ok");
+            }
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("GamePage.CommitBoxDirtySilentAsync", ex);
+        }
+    }
+
+    /// <summary>
+    /// 不弹窗的整份写回（先备份磁盘现状）。写之前再核对一次基线，变了就放弃写入。
+    /// 返回是否真的写入了文件。
+    /// </summary>
+    private async Task<bool> WriteSaveSilentAsync()
+    {
+        if (_sav is null) return false;
+        if (string.IsNullOrEmpty(_session.ActiveSaveFileUri)) return false;
+
+        var disk = await SaveSyncService.ReadDiskBytesAsync(_session);
+        if (disk is not null && _session.ActiveSaveFingerprint.Length > 0
+            && !SaveSyncService.MatchesBaseline(disk, _session.ActiveSaveFingerprint))
+            return false;   // 两次判定之间磁盘又变了：宁可不写，也不在不可见路径覆盖游戏进度
+
+        if (disk is not null)
+            await Task.Run(() => SaveBackupService.Backup(
+                _session.ActiveSaveFileUri, _session.ActiveSaveFileName, disk));
+
+        await new FileService().WriteBackAsync(_sav.Write().ToArray(), _session.ActiveSaveFileUri);
+        _session.ActiveSaveFingerprint = SaveSyncService.ContentFingerprint(_sav);
+        return true;
+    }
 
     /// <summary>
     /// 箱内整理的改动只活在内存里，离开页面 / 页面内写盘前先把它整份写回并做冲突确认。

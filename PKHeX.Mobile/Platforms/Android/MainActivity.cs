@@ -40,10 +40,20 @@ public class MainActivity : MauiAppCompatActivity
         base.OnStop();
         // 退后台/锁屏时摇杆可能还推着：先补一次 Up 再停连发，回来不会有残留
         ReleaseStickRepeat();
+        // 箱内整理只改内存，进后台时页面不会走 OnDisappearing：这里把未落盘的整理落成快照，
+        // 回来（或被系统杀进程后再打开）时按指纹静默写回或提示，避免整段整理丢失。
+        PendingSaveJournal.Capture();
         // 双屏（搁置，2026-12-07）：单屏版没有副屏，Presentation 的隐藏调用已剥离。
         // var secondary = IPlatformApplication.Current?.Services
         //     .GetService<Services.ISecondaryDisplay>();
         // secondary?.Hide();
+    }
+
+    protected override void OnResume()
+    {
+        base.OnResume();
+        // 回到前台：进后台时留下的整理快照交给箱子页判断（磁盘未变就静默写回）
+        PendingSaveJournal.OnAppResumed();
     }
 
     /// <summary>
