@@ -785,7 +785,7 @@ public partial class MainPage : ContentPage
         DiagLog.Add($"[HOME] apply.cursor {Stopwatch.GetElapsedTime(tCursor).TotalMilliseconds:F1}ms");
 
         var tHero = Stopwatch.GetTimestamp();
-        UpdateHeroPreview();
+        UpdateHeroPreview(animate: false);
         UpdateActionHighlight();
         _secondary.ShowMainMenu(_saveCards.Cast<object>().ToList(), _cardCursor);
         DiagLog.Add($"[HOME] apply.hero {Stopwatch.GetElapsedTime(tHero).TotalMilliseconds:F1}ms");
@@ -828,7 +828,7 @@ public partial class MainPage : ContentPage
         }
 
         int shownBefore = _lastHeroDisplayIndex;
-        UpdateHeroPreview();
+        UpdateHeroPreview(animate: false);
         // 显示的存档没变时 UpdateHeroPreview 会早退、不重载队伍条，
         // 之前失败留下的空洞回首页后就永远是空的 —— 这里补一次重载
         if (_lastHeroDisplayIndex == shownBefore
@@ -841,7 +841,13 @@ public partial class MainPage : ContentPage
 
     // ── Hero preview ──────────────────────────────────────────────────────────
 
-    private async void UpdateHeroPreview()
+    /// <param name="animate">
+    /// 是否做交叉淡入淡出。只有「用户切换光标、Hero 换成另一张卡」才需要；
+    /// 数据重建（缓存上屏 / 缓存校验 / 全量扫描 / 选中存档补 Active 标）内容没换人，
+    /// 却也会被重置 Opacity=0 再淡入 160ms —— 表现就是首页顶部「画面消失一帧又回来」。
+    /// 这类刷新一律传 false：内容原地替换，不重置透明度。
+    /// </param>
+    private async void UpdateHeroPreview(bool animate = true)
     {
         // Cancel any in-progress cross-fade
         _heroAnimCts?.Cancel();
@@ -881,7 +887,7 @@ public partial class MainPage : ContentPage
         bool wasVisible = HeroPreview.IsVisible;
 
         // Only cross-fade when the displayed save actually changes
-        if (wasVisible && _selectedSave is null)
+        if (animate && wasVisible && _selectedSave is null)
         {
             await HeroCard.FadeToAsync(0, 100);
             if (cts.IsCancellationRequested) return;
@@ -991,9 +997,16 @@ public partial class MainPage : ContentPage
 
         StartFloatAnimation();
 
-        // Fade card in
-        HeroCard.Opacity = 0;
-        await HeroCard.FadeToAsync(1, 160, Easing.CubicOut);
+        // Fade card in（只有换卡才淡入；数据刷新原地替换，避免顶部闪一帧）
+        if (animate)
+        {
+            HeroCard.Opacity = 0;
+            await HeroCard.FadeToAsync(1, 160, Easing.CubicOut);
+        }
+        else
+        {
+            HeroCard.Opacity = 1;
+        }
     }
 
     /// <summary>
@@ -1322,7 +1335,7 @@ public partial class MainPage : ContentPage
             // Force UpdateHeroPreview to do a full redraw so the Active pill appears.
             // Without this reset it skips the update because the display index didn't change.
             _lastHeroDisplayIndex = -2;
-            UpdateHeroPreview();
+            UpdateHeroPreview(animate: false);
             UpdateActionHighlight();
         }
         catch (Exception ex)
