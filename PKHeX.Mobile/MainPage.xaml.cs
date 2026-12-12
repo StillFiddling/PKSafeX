@@ -228,7 +228,7 @@ public partial class MainPage : ContentPage
         // 双屏机但双屏支持暂时关闭：提示一次，说明已按单屏横屏运行
         TryStep("DualScreenNotice", () =>
         {
-            if (Services.AppFlags.DualScreenEnabled) return;
+            if (Services.AppFlags.DualScreenEnabled || Services.AppFlags.DualScreenTest) return;
             if (!Platforms.Android.DualDisplayProbe.HasSecondaryDisplay()) return;
             Dispatcher.Dispatch(async () =>
             {

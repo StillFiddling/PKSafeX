@@ -47,14 +47,13 @@ public static class MauiProgram
         builder.Services.AddTransient<Pages.BoxPage>();
 
 #if ANDROID
-        // 双屏（搁置，2026-12-07）：单屏版固定使用空实现，双屏内容已从单屏版本剥离。
-        // ThorSecondaryDisplay / SecondScreenPage 源码保留在仓库里，不注册、不导航、不订阅，
-        // 后期单开双屏分支时把下面这段恢复即可（原逻辑按 AppFlags.DualScreenEnabled 二选一）。
-        // if (AppFlags.DualScreenEnabled)
-        //     builder.Services.AddSingleton<ISecondaryDisplay, Platforms.Android.ThorSecondaryDisplay>();
-        // else
-        //     builder.Services.AddSingleton<ISecondaryDisplay, SingleScreenFallback>();
-        builder.Services.AddSingleton<ISecondaryDisplay, SingleScreenFallback>();
+        // 双屏（2026-12-07 搁置；2026-12-12 起有测试入口）：
+        // 默认仍固定用空实现；设置页版本号连点 5 次打开「双屏测试模式」后重启，
+        // 才注册 ThorSecondaryDisplay 把副屏通道放出来。是否真有副屏仍由它自己探测。
+        if (AppFlags.DualScreenEnabled || AppFlags.DualScreenTest)
+            builder.Services.AddSingleton<ISecondaryDisplay, Platforms.Android.ThorSecondaryDisplay>();
+        else
+            builder.Services.AddSingleton<ISecondaryDisplay, SingleScreenFallback>();
 #else
         builder.Services.AddSingleton<ISecondaryDisplay, SingleScreenFallback>();
 #endif

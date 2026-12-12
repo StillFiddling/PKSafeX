@@ -48,10 +48,14 @@ public class MainActivity : MauiAppCompatActivity
         // 箱内整理只改内存，进后台时页面不会走 OnDisappearing：这里把未落盘的整理落成快照，
         // 回来（或被系统杀进程后再打开）时按指纹静默写回或提示，避免整段整理丢失。
         PendingSaveJournal.Capture();
-        // 双屏（搁置，2026-12-07）：单屏版没有副屏，Presentation 的隐藏调用已剥离。
-        // var secondary = IPlatformApplication.Current?.Services
-        //     .GetService<Services.ISecondaryDisplay>();
-        // secondary?.Hide();
+        // 双屏（2026-12-07 搁置）：默认没有副屏，这两行不执行。
+        // 打开「双屏测试模式」后注册的是 ThorSecondaryDisplay，退后台要把 Presentation 收起来，
+        // 否则 return 回来时可能叠两层窗口（原文注释保留的原因）。
+        if (AppFlags.DualScreenEnabled || AppFlags.DualScreenTest)
+        {
+            var secondary = IPlatformApplication.Current?.Services?.GetService(typeof(ISecondaryDisplay)) as ISecondaryDisplay;
+            secondary?.Hide();
+        }
     }
 
     /// <summary>
@@ -100,10 +104,12 @@ public class MainActivity : MauiAppCompatActivity
         // Activity.OnResume 返回时窗口还没就绪，那一刻弹 ActionSheet 会被系统丢掉
         // （表现就是"切回不弹、退页面再进才弹"）。延迟 300ms 让页面先完成恢复。
         Window?.DecorView?.PostDelayed(() => PendingSaveJournal.OnAppResumed(), 300);
-        // 双屏（搁置，2026-12-07）：单屏版没有副屏，重新显示 Presentation 的调用已剥离。
-        // var secondary = IPlatformApplication.Current?.Services
-        //     .GetService<Services.ISecondaryDisplay>();
-        // secondary?.Show();
+        // 双屏（2026-12-07 搁置）：重获焦点时把 Presentation 重新亮出来（锁屏/文件选择器回来）。
+        if (AppFlags.DualScreenEnabled || AppFlags.DualScreenTest)
+        {
+            var secondary = IPlatformApplication.Current?.Services?.GetService(typeof(ISecondaryDisplay)) as ISecondaryDisplay;
+            secondary?.Show();
+        }
     }
 
     private void SetImmersiveMode()

@@ -31,6 +31,11 @@ public partial class SettingsPage : ContentPage
     private int _focusRow = 0;
     private Border[] _rows = [];
 
+    // 双屏测试入口（1.4.0）：版本号连点 5 次。连点期间不弹窗，否则弹窗会吞掉后续点击，
+    // 所以单次点击先等 350ms 确认没有后续，再显示版本信息。
+    private int  _versionTapCount;
+    private long _versionTapTick;
+
     private readonly SessionState _session;
     private readonly SaveDirectoryService _dirService = new();
 #if ANDROID
@@ -112,7 +117,10 @@ public partial class SettingsPage : ContentPage
         {
             var name = AppInfo.Current.VersionString;
             var vc   = AppInfo.Current.BuildString;
-            VersionLabel.Text = string.IsNullOrWhiteSpace(vc) ? $"版本 {name}" : $"版本 {name} · vc{vc}";
+            var text = string.IsNullOrWhiteSpace(vc) ? $"版本 {name}" : $"版本 {name} · vc{vc}";
+            // 双屏测试模式开着时直接标出来，免得测完忘了自己还开着
+            if (AppFlags.DualScreenTest) text += " · 双屏测试";
+            VersionLabel.Text = text;
         }
         catch
         {
@@ -122,6 +130,22 @@ public partial class SettingsPage : ContentPage
 
     private async void OnVersionTapped(object? sender, TappedEventArgs e)
     {
+        // 连点 5 次进「双屏测试模式」，单次点击照旧看版本信息
+        long now = Environment.TickCount64;
+        if (now - _versionTapTick > 1200) _versionTapCount = 0;
+        _versionTapTick = now;
+        int count = ++_versionTapCount;
+
+        if (count >= 5)
+        {
+            _versionTapCount = 0;
+            await ShowDualScreenTestDialogAsync();
+            return;
+        }
+
+        await Task.Delay(350);
+        if (_versionTapCount != count) return;   // 后面还有连点，交给最后一下处理
+
         try
         {
             var name  = AppInfo.Current.VersionString;
@@ -137,6 +161,25 @@ public partial class SettingsPage : ContentPage
         {
             await DisplayAlertAsync("版本信息", "读取失败：" + ex.Message, "好");
         }
+    }
+
+    /// <summary>
+    /// 双屏测试模式开关（1.4.0）：只有「设置页版本号连点 5 次」可达，不放可见设置项。
+    /// 切换只写 Preferences，MauiProgram 启动时读一次，所以必须重启 App 才生效。
+    /// </summary>
+    private async Task ShowDualScreenTestDialogAsync()
+    {
+        bool on = AppFlags.DualScreenTest;
+        string body = on
+            ? "当前：已开启，副屏通道已放出（ThorSecondaryDisplay）。\n\n关闭后重启 App 恢复单屏。"
+            : "开启后重启 App 生效：启动时注册 ThorSecondaryDisplay，配合「开发者选项 → 模拟辅助显示设备」或真 Thor 验证副屏。\n\n没有副屏的设备打开也照样走单屏。";
+        bool go = await DisplayAlertAsync("双屏测试模式", body, on ? "关闭" : "开启", "取消");
+        if (!go) return;
+
+        Preferences.Default.Set(AppFlags.KeyDualScreenTest, !on);
+        DiagLog.Add($"[DUAL] test mode = {!on}");
+        await DisplayAlertAsync("双屏测试模式",
+            !on ? "已开启，重启 App 生效。" : "已关闭，重启 App 恢复单屏。", "好");
     }
 
     protected override void OnDisappearing()

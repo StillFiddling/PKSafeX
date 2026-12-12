@@ -15,4 +15,21 @@ public static class AppFlags
     /// （用 static readonly 而不是 const：const 会让 if 里的注册代码变成不可达，产生 CS0162。）
     /// </summary>
     public static readonly bool DualScreenEnabled = false;
+
+    /// <summary>
+    /// 双屏测试模式（1.4.0）：设置页版本号连点 5 次切换，写 Preferences 持久化，默认关闭。
+    /// 它只放宽「启动时注册谁」——打开即注册 ThorSecondaryDisplay，把副屏通道放出来；
+    /// IsAvailable 仍由 DisplayManager 真实探测，没有副屏的设备照样走单屏，不会出现空白或崩溃。
+    /// MauiProgram 在启动时读一次，所以切换后需重启 App 生效。
+    /// </summary>
+    public const string KeyDualScreenTest = "dual_screen_test";
+
+    public static bool DualScreenTest
+    {
+        get
+        {
+            try { return Microsoft.Maui.Storage.Preferences.Default.Get(KeyDualScreenTest, false); }
+            catch { return false; }
+        }
+    }
 }
