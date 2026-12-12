@@ -72,7 +72,7 @@ public partial class MainPage : ContentPage
         catch (Exception ex)
         {
             // 记录到 crash.log，下次启动可看到真实原因；这里不再往上抛以免整个进程直接死掉
-            CrashLog.Write("MainPage.InitializeComponent", ex);
+            CrashLog.WriteCrash("MainPage.InitializeComponent", ex);
         }
 
         // 双击「N 个存档」小字 → 扫描诊断（看清每个文件夹为什么读不到存档）
@@ -169,6 +169,8 @@ public partial class MainPage : ContentPage
             catch (Exception ex) { CrashLog.Write("MainPage.SecondaryMenu", ex); }
         }
 
+        TryStep("UpdateLinkFsToggle", UpdateLinkFsToggle);
+
         DiagLog.Add($"[HOME] appear done {HomeMs():F0}ms");
     }
 
@@ -240,11 +242,24 @@ public partial class MainPage : ContentPage
         bool usedCache = false;
         if (_session.LoadedSaves.Count == 0)
         {
+            var tCache = Stopwatch.GetTimestamp();
             var cached = SaveIndexCache.Load();
+            DiagLog.Add($"[HOME] cache load {Stopwatch.GetElapsedTime(tCache).TotalMilliseconds:F1}ms -> {cached?.Count ?? 0} 条");
             if (cached is { Count: > 0 })
             {
-                _session.LoadedSaves = cached;
-                usedCache = true;
+                // LinkFS 通道被冻结时不铺它的缓存：否则关了开关，卡片还会先冒出来一屏
+                if (_dirService.IsLinkFsFrozen())
+                {
+                    var kept = cached.Where(s => !SaveDirectoryService.IsLinkFsEntry(s)).ToList();
+                    if (kept.Count != cached.Count)
+                        DiagLog.Add($"[HOME] linkfs frozen: drop {cached.Count - kept.Count} cached entries");
+                    cached = kept;
+                }
+                if (cached.Count > 0)
+                {
+                    _session.LoadedSaves = cached;
+                    usedCache = true;
+                }
             }
         }
 
@@ -253,6 +268,18 @@ public partial class MainPage : ContentPage
         {
             SessionState.PendingFullRescan = false;
             _session.RescanNeeded = true;
+        }
+
+        // 设置里关掉「首页 LinkFS 开关」时，LinkFS 通道按冻结处理：内存里残留的 LinkFS 卡片也要一起清掉，
+        // 否则回到首页还会看到它们（扫描与缓存加载那两处都已经跳过）。幂等，每次进首页对一遍即可。
+        if (_dirService.IsLinkFsFrozen() && _session.LoadedSaves.Any(SaveDirectoryService.IsLinkFsEntry))
+        {
+            var kept = _session.LoadedSaves.Where(s => !SaveDirectoryService.IsLinkFsEntry(s)).ToList();
+            int dropped = _session.LoadedSaves.Count - kept.Count;
+            _session.LoadedSaves = kept;
+            TryStep("DropFrozenLinkFs", () => ApplySaveEntries(kept));
+            SaveIndexCache.Save(kept);
+            DiagLog.Add($"[HOME] linkfs frozen by settings, dropped {dropped}");
         }
 
         if (SessionState.PendingAddCount > 0)
@@ -293,15 +320,26 @@ public partial class MainPage : ContentPage
         // 走到这里说明首页已可用，清除「启动未完成」标记
         CrashLog.MarkBootHealthy();
 
+        // 离页/切后台的静默写回失败过：那条路径不能弹窗，只能在这里补一次提示，
+        // 否则用户会以为改动已经存住了。
+        var writeFail = SessionState.LastWriteFailure;
+        if (!string.IsNullOrEmpty(writeFail))
+        {
+            SessionState.LastWriteFailure = null;
+            ShowTip($"上次写回没成功：{writeFail}", 4000);
+        }
+
         // 上次若发生过未捕获异常，这里把摘要亮出来（可截图反馈，也可清理）
         await ShowCrashAlertAsync(null, null);
     }
 
-    /// <summary>执行一个启动步骤，失败只记录不抛出。</summary>
+    /// <summary>执行一个启动步骤，失败只记录不抛出。P-06 E 打点：顺带记每步耗时。</summary>
     private static void TryStep(string tag, Action step)
     {
+        var t0 = Stopwatch.GetTimestamp();
         try { step(); }
         catch (Exception ex) { CrashLog.Write($"MainPage.{tag}", ex); }
+        DiagLog.Add($"[HOME] step {tag} {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:F1}ms");
     }
 
     private bool _refreshRunning;
@@ -369,10 +407,15 @@ public partial class MainPage : ContentPage
         {
             var verified = await Task.Run(async () => await _dirService.VerifyCachedAsync(_session.LoadedSaves));
             DiagLog.Add($"[HOME] verify done {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:F0}ms");
-            if (verified.Count == 0) return;
+            // 全部条目都被判失效时也必须落地：提前 return 会把「miss 已到阈值」的结果每轮丢掉，
+            // 列表和缓存里那批死条目因此永远清不掉（回首页、重启都只是原地打转）。
+            if (verified.Count == 0)
+                DiagLog.Add($"[HOME] verify dropped all {_session.LoadedSaves.Count} entries");
             _session.LoadedSaves = verified;
             ApplySaveEntries(verified);
+            var tSave = Stopwatch.GetTimestamp();
             SaveIndexCache.Save(verified);
+            DiagLog.Add($"[HOME] cache save {Stopwatch.GetElapsedTime(tSave).TotalMilliseconds:F1}ms");
         }
         catch (Exception ex)
         {
@@ -463,13 +506,16 @@ public partial class MainPage : ContentPage
                 return;
             }
 
-            if (!CrashLog.HasLog) return;
+            // 只有真崩溃（[CRASH]）才弹；业务异常（[BIZ]，例如写盘失败）只留档。
+            // 诊断页已经把同一份记录显示过的，本次启动不再重复弹。
+            if (!CrashLog.HasCrashRecord) return;
+            if (CrashLog.AlertedThisRun) return;
 
             // 对外测试版：不把原始堆栈糊到玩家脸上，只说明已记录、怎么反馈。
             bool clear = await DisplayAlertAsync(
                 "上次退出不太正常",
                 "上次运行可能异常结束，相关信息已记录下来（不影响存档）。\n\n"
-                + "如果之后遇到卡顿或闪退，可以在设置里打开「诊断记录」，再点「导出布局日志」发给作者。",
+                + "如果之后遇到卡顿或闪退，可以在设置里打开「诊断记录」，再点「导出日志」发给作者。",
                 "知道了", "清除这条记录");
             if (clear) CrashLog.Clear();
         }
@@ -697,16 +743,27 @@ public partial class MainPage : ContentPage
         _session.LoadedSaves = entries;
         _session.RescanNeeded = false;
         ApplySaveEntries(entries);
+        var tSave = Stopwatch.GetTimestamp();
         SaveIndexCache.Save(entries);   // 下次进软件先读缓存，秒开
+        DiagLog.Add($"[HOME] cache save {Stopwatch.GetElapsedTime(tSave).TotalMilliseconds:F1}ms");
     }
 
     private void ApplySaveEntries(List<SaveEntry> entries)
     {
         var t0 = Stopwatch.GetTimestamp();
         DiagLog.Add($"[HOME] apply start {entries.Count} 个");
+
+        // P-06 E 打点：拆开「建对象」「赋 ItemsSource」「定位/高亮」「Hero」「重绑列表」五段
+        var tVm = Stopwatch.GetTimestamp();
         _saveCards = entries.Select(e => new SaveCardViewModel(e)).ToList();
+        DiagLog.Add($"[HOME] apply.vm {Stopwatch.GetElapsedTime(tVm).TotalMilliseconds:F1}ms");
+
+        var tBind = Stopwatch.GetTimestamp();
         SaveCardsList.ItemsSource = _saveCards;
         SaveCountLabel.Text = $"{_saveCards.Count} 个存档";
+        DiagLog.Add($"[HOME] apply.bind {Stopwatch.GetElapsedTime(tBind).TotalMilliseconds:F1}ms");
+
+        var tCursor = Stopwatch.GetTimestamp();
 
         // Re-clamp cursor and re-apply IsCursor on fresh card objects
         if (_saveCards.Count > 0)
@@ -765,13 +822,20 @@ public partial class MainPage : ContentPage
         }
 
         // Show hero preview for the focused card
-        UpdateHeroPreview();
+        DiagLog.Add($"[HOME] apply.cursor {Stopwatch.GetElapsedTime(tCursor).TotalMilliseconds:F1}ms");
+
+        var tHero = Stopwatch.GetTimestamp();
+        UpdateHeroPreview(animate: false);
         UpdateActionHighlight();
         _secondary.ShowMainMenu(_saveCards.Cast<object>().ToList(), _cardCursor);
+        DiagLog.Add($"[HOME] apply.hero {Stopwatch.GetElapsedTime(tHero).TotalMilliseconds:F1}ms");
 
         // 冷启动「先竖屏后横屏」时，铺数据发生在转屏之后：此时首项可能已被按 0 高度测过一次。
         // 统一在绑定后延迟一拍重绑，强制重新测量（见 ScheduleSaveListRebind）。
+        var tRebind = Stopwatch.GetTimestamp();
         ScheduleSaveListRebind();
+        DiagLog.Add($"[HOME] apply.rebind {Stopwatch.GetElapsedTime(tRebind).TotalMilliseconds:F1}ms");
+        UpdateLinkFsToggle();
         DiagLog.Add($"[HOME] apply done {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:F0}ms");
     }
 
@@ -805,7 +869,7 @@ public partial class MainPage : ContentPage
         }
 
         int shownBefore = _lastHeroDisplayIndex;
-        UpdateHeroPreview();
+        UpdateHeroPreview(animate: false);
         // 显示的存档没变时 UpdateHeroPreview 会早退、不重载队伍条，
         // 之前失败留下的空洞回首页后就永远是空的 —— 这里补一次重载
         if (_lastHeroDisplayIndex == shownBefore
@@ -818,7 +882,13 @@ public partial class MainPage : ContentPage
 
     // ── Hero preview ──────────────────────────────────────────────────────────
 
-    private async void UpdateHeroPreview()
+    /// <param name="animate">
+    /// 是否做交叉淡入淡出。只有「用户切换光标、Hero 换成另一张卡」才需要；
+    /// 数据重建（缓存上屏 / 缓存校验 / 全量扫描 / 选中存档补 Active 标）内容没换人，
+    /// 却也会被重置 Opacity=0 再淡入 160ms —— 表现就是首页顶部「画面消失一帧又回来」。
+    /// 这类刷新一律传 false：内容原地替换，不重置透明度。
+    /// </param>
+    private async void UpdateHeroPreview(bool animate = true)
     {
         // Cancel any in-progress cross-fade
         _heroAnimCts?.Cancel();
@@ -858,7 +928,7 @@ public partial class MainPage : ContentPage
         bool wasVisible = HeroPreview.IsVisible;
 
         // Only cross-fade when the displayed save actually changes
-        if (wasVisible && _selectedSave is null)
+        if (animate && wasVisible && _selectedSave is null)
         {
             await HeroCard.FadeToAsync(0, 100);
             if (cts.IsCancellationRequested) return;
@@ -968,9 +1038,16 @@ public partial class MainPage : ContentPage
 
         StartFloatAnimation();
 
-        // Fade card in
-        HeroCard.Opacity = 0;
-        await HeroCard.FadeToAsync(1, 160, Easing.CubicOut);
+        // Fade card in（只有换卡才淡入；数据刷新原地替换，避免顶部闪一帧）
+        if (animate)
+        {
+            HeroCard.Opacity = 0;
+            await HeroCard.FadeToAsync(1, 160, Easing.CubicOut);
+        }
+        else
+        {
+            HeroCard.Opacity = 1;
+        }
     }
 
     /// <summary>
@@ -981,6 +1058,7 @@ public partial class MainPage : ContentPage
     private async Task LoadPartyAsync(SaveEntry entry, CancellationToken ct = default)
     {
         int gen = ++_partyGen;
+        var swParty = System.Diagnostics.Stopwatch.StartNew();
 
         PartyStrip.IsVisible = false;
         foreach (var img in _partyImages)
@@ -1012,7 +1090,15 @@ public partial class MainPage : ContentPage
         }
         catch { return; }
 
-        if (gen != _partyGen || ct.IsCancellationRequested || party.Length == 0) return;
+        if (gen != _partyGen || ct.IsCancellationRequested) return;
+
+        if (party.Length == 0)
+        {
+            Services.DiagLog.Add($"party uri={entry.FileName} n=0 parse={swParty.ElapsedMilliseconds}ms");
+            return;
+        }
+        long tParse = swParty.ElapsedMilliseconds;
+        int localHits = 0;
 
         // 老版本的图可能还躺在旧缓存目录（迁移只在批量下载/精灵包安装时跑过），先补齐
         try { await HomeSpriteCacheService.EnsureMigratedAsync().ConfigureAwait(true); } catch { }
@@ -1025,12 +1111,21 @@ public partial class MainPage : ContentPage
             _partyImages[i].IsVisible = true;
             if (HomeSpriteCacheService.TryGetLocalImageSource(party[i].Species, party[i].Form, party[i].Shiny)
                 is { } local)
+            {
                 _partyImages[i].Source = local;
+                localHits++;
+            }
         }
         PartyStrip.IsVisible = true;
+        long tLocal = swParty.ElapsedMilliseconds;
 
         // 没网就别排队等超时：本地有多少显示多少
-        if (!HasInternet()) return;
+        if (!HasInternet())
+        {
+            Services.DiagLog.Add($"party uri={entry.FileName} n={party.Length} local={localHits}"
+                + $" parse={tParse}ms local+ui={tLocal - tParse}ms net=off");
+            return;
+        }
 
         // 按 (slug, 闪光) 合并下载：队伍里两只同种只下一次，
         // 也避免被服务层 _inFlight 去重直接返回 null 挡成空格
@@ -1082,6 +1177,9 @@ public partial class MainPage : ContentPage
             if (_partyImages[i].Source is null && loaded[perSlot[i]] is { } src)
                 _partyImages[i].Source = src;
         }
+
+        Services.DiagLog.Add($"party uri={entry.FileName} n={party.Length} local={localHits} fetch={keys.Count}"
+            + $" parse={tParse}ms local+ui={tLocal - tParse}ms net={swParty.ElapsedMilliseconds - tLocal}ms");
     }
 
     /// <summary>有无可用网络（权限/平台异常按"有"处理，别把图直接掐掉）。</summary>
@@ -1255,12 +1353,18 @@ public partial class MainPage : ContentPage
             // test11 问题7 P1：载入时优先读磁盘真实内容，读不到才回落到卡片缓存字节。
             // 只换基线不换内存会更危险（会拿旧数据覆盖游戏新进度），所以这里连解析用的
             // 字节一起换掉——内存 sav、写回基线、磁盘三者天然一致。
+            var swLoad = System.Diagnostics.Stopwatch.StartNew();
             byte[] bytes = entry.RawData.ToArray();
+            long tCopy = swLoad.ElapsedMilliseconds;
+            string byteSrc = "cache";
             try
             {
                 var disk = await new FileService().ReadBackAsync(entry.FileUri);
                 if (disk is { Length: > 0 })
+                {
                     bytes = disk;
+                    byteSrc = "disk";
+                }
                 else
                     Services.DiagLog.Add($"load-save fallback-to-cache uri={entry.FileName} (disk unreadable)");
             }
@@ -1268,6 +1372,7 @@ public partial class MainPage : ContentPage
             {
                 Services.DiagLog.Add($"load-save read-disk-failed uri={entry.FileName}: {ex.GetType().Name}");
             }
+            long tDisk = swLoad.ElapsedMilliseconds;
 
             var sav = await Task.Run(() =>
             {
@@ -1275,6 +1380,7 @@ public partial class MainPage : ContentPage
                 SaveUtil.TryGetSaveFile(data, out var s);
                 return s;
             });
+            long tParse = swLoad.ElapsedMilliseconds;
 
             if (sav is null)
             {
@@ -1291,6 +1397,7 @@ public partial class MainPage : ContentPage
             _session.ActiveSaveFileName = entry.FileName;
             _session.ActiveSaveFileUri = entry.FileUri;
             SaveSyncService.CaptureBaseline(_session, sav);
+            long tBase = swLoad.ElapsedMilliseconds;
             _selectedSave = entry;
 
             var active = _saveCards.FirstOrDefault(c => c.Entry == entry);
@@ -1299,8 +1406,13 @@ public partial class MainPage : ContentPage
             // Force UpdateHeroPreview to do a full redraw so the Active pill appears.
             // Without this reset it skips the update because the display index didn't change.
             _lastHeroDisplayIndex = -2;
-            UpdateHeroPreview();
+            UpdateHeroPreview(animate: false);
             UpdateActionHighlight();
+
+            long tUi = swLoad.ElapsedMilliseconds;
+            Services.DiagLog.Add($"load-save ok uri={entry.FileName} ver={entry.Version} bytes={bytes.Length:N0} src={byteSrc}"
+                + $" copy={tCopy}ms disk={tDisk - tCopy}ms parse={tParse - tDisk}ms baseline={tBase - tParse}ms"
+                + $" ui={tUi - tBase}ms total={tUi}ms linkfs={SaveDirectoryService.IsLinkFsUri(entry.FileUri)}");
         }
         catch (Exception ex)
         {
@@ -1320,9 +1432,93 @@ public partial class MainPage : ContentPage
         ShowTip(UiText.PickSave);
     }
 
-    /// <summary>底部短提示：复用一个浮层，2 秒后自动收起。</summary>
-    private void ShowTip(string text, int ms = 2000)
+    // ── LinkFS 通道开关（首页只有一个图标，触屏可点；手柄暂未绑定）──────────
+
+    /// <summary>
+    /// 开关只在监视目录里存在 LinkFS 映射、且设置里打开了「首页 LinkFS 开关」时出现，不写文字：
+    /// 连通用实心链路图标，冻结用断链图标 + 降透明度，状态一眼能看出来。
+    /// </summary>
+    private void UpdateLinkFsToggle()
     {
+        try
+        {
+            bool has = _dirService.HasLinkFsDirectory();
+            bool show = has && _dirService.IsLinkFsToggleShown();
+            LinkFsToggle.IsVisible = show;
+            if (!has) return;
+
+            bool frozen = _dirService.IsLinkFsFrozen();
+            if (!show)
+            {
+                // 设置里关掉了入口：图标没地方恢复，空态文案要改指向设置，别让人以为存档被删了
+                EmptyHint.Text = frozen
+                    ? "LinkFS 已冻结，可在「设置」→「首页 LinkFS 开关」打开后恢复。"
+                    : "没有找到存档，请在「设置」中添加文件夹。";
+                return;
+            }
+
+            LinkFsIcon.Text = frozen ? Theme.Ph.LinkBreak : Theme.Ph.Link;
+            LinkFsIcon.TextColor = frozen
+                ? Color.FromArgb("#FF6060")
+                : Color.FromArgb("#5CA0FF");
+            LinkFsIcon.Opacity = frozen ? 0.85 : 1;
+
+            // 冻结后列表可能变空，空态文案不能再让人以为是存档被删了
+            EmptyHint.Text = frozen
+                ? "LinkFS 已冻结，点上方图标恢复。"
+                : "没有找到存档，请在「设置」中添加文件夹。";
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("MainPage.UpdateLinkFsToggle", ex);
+        }
+    }
+
+    private void OnLinkFsToggleTapped(object? sender, TappedEventArgs e) => ToggleLinkFsChannel();
+
+    /// <summary>
+    /// 冻结 = 关闭通道：不扫这条映射，卡片与缓存一起清掉（语义是用户主动关掉，
+    /// 不是文件丢失）。再点一次 = 打开通道，对该目录强制扫一次并加载回来。
+    /// </summary>
+    private async void ToggleLinkFsChannel()
+    {
+        try
+        {
+            Haptic();
+
+            if (!_dirService.IsLinkFsFrozen())
+            {
+                _dirService.SetLinkFsFrozen(true);
+                int before = _session.LoadedSaves.Count;
+                var kept = _session.LoadedSaves
+                    .Where(s => !SaveDirectoryService.IsLinkFsEntry(s)).ToList();
+                _session.LoadedSaves = kept;
+                ApplySaveEntries(kept);
+                SaveIndexCache.Save(kept);
+                UpdateLinkFsToggle();
+                int dropped = before - kept.Count;
+                ShowTip(dropped > 0 ? $"LinkFS 已冻结（移出 {dropped} 条）" : "LinkFS 已冻结", 2500);
+                DiagLog.Add($"[HOME] linkfs frozen, dropped {dropped}");
+                return;
+            }
+
+            _dirService.SetLinkFsFrozen(false);
+            UpdateLinkFsToggle();
+            var linkDirs = _dirService.GetWatchedDirectories()
+                .Where(SaveDirectoryService.IsLinkFsUri).ToList();
+            foreach (var dir in linkDirs) SessionState.RequestAdd(dir, false);
+            ShowTip("LinkFS 已连通，正在扫描…", 2500);
+            DiagLog.Add($"[HOME] linkfs unfrozen, rescan {linkDirs.Count} dirs");
+            await AddPendingSafeAsync();
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("MainPage.ToggleLinkFs", ex);
+        }
+    }
+
+    /// <summary>底部短提示：复用一个浮层，2 秒后自动收起。</summary>
+    private void ShowTip(string text, int ms = 2000)    {
         TipLabel.Text = text;
         QuitToast.IsVisible = true;
         QuitToast.Opacity = 1;

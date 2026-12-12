@@ -30,6 +30,11 @@ public class MainActivity : MauiAppCompatActivity
         VolumeControlStream = Android.Media.Stream.Music;
         // 屏幕方向由设置页的三态开关决定（默认强制竖屏），这里只负责按偏好应用一次
         ScreenOrientationService.ApplySaved();
+        // 边到边只在这里设一次。SetDecorFitsSystemWindows(false) 在 Android 11+ 内部会
+        // requestApplyInsets()，触发整棵视图树重新分发 insets（等于整页重排一帧）。
+        // 以前它写在 SetImmersiveMode() 里、而后者每次窗口聚焦都会调一次，结果就是
+        // 冷启动首帧已经画好又被重排：表现为首页顶部标牌"闪一下"（画面消失一帧又回来）。
+        WindowCompat.SetDecorFitsSystemWindows(Window, false);
         SetImmersiveMode();
         // 等 Shell 自己的返回回调注册完成后再加，保证我们排在最前面（后注册优先）
         Window?.DecorView?.Post(InstallBackCallback);
@@ -40,6 +45,9 @@ public class MainActivity : MauiAppCompatActivity
         base.OnStop();
         // 退后台/锁屏时摇杆可能还推着：先补一次 Up 再停连发，回来不会有残留
         ReleaseStickRepeat();
+        // 箱内整理只改内存，进后台时页面不会走 OnDisappearing：这里把未落盘的整理落成快照，
+        // 回来（或被系统杀进程后再打开）时按指纹静默写回或提示，避免整段整理丢失。
+        PendingSaveJournal.Capture();
         // 双屏（搁置，2026-12-07）：单屏版没有副屏，Presentation 的隐藏调用已剥离。
         // var secondary = IPlatformApplication.Current?.Services
         //     .GetService<Services.ISecondaryDisplay>();
@@ -88,6 +96,10 @@ public class MainActivity : MauiAppCompatActivity
         // Re-run every time the window gains focus so RecyclerViews created
         // after navigation (lazy page inflation) are also caught.
         DisableRecyclerViewFocusHighlight();
+        // 回到前台处理进后台时留下的整理快照。必须等到窗口真正拿到焦点：
+        // Activity.OnResume 返回时窗口还没就绪，那一刻弹 ActionSheet 会被系统丢掉
+        // （表现就是"切回不弹、退页面再进才弹"）。延迟 300ms 让页面先完成恢复。
+        Window?.DecorView?.PostDelayed(() => PendingSaveJournal.OnAppResumed(), 300);
         // 双屏（搁置，2026-12-07）：单屏版没有副屏，重新显示 Presentation 的调用已剥离。
         // var secondary = IPlatformApplication.Current?.Services
         //     .GetService<Services.ISecondaryDisplay>();
@@ -97,10 +109,17 @@ public class MainActivity : MauiAppCompatActivity
     private void SetImmersiveMode()
     {
         if (Window?.DecorView is null) return;
-        WindowCompat.SetDecorFitsSystemWindows(Window, false);
         var ctrl = WindowCompat.GetInsetsController(Window, Window.DecorView);
         if (ctrl is null) return;
-        ctrl.Hide(WindowInsetsCompat.Type.StatusBars() | WindowInsetsCompat.Type.NavigationBars());
+
+        // 只在系统栏确实可见时才隐藏。Hide() 同样会让系统重新分发一次 insets，
+        // 已经藏好了还每次聚焦都再调一遍，等于每次回前台都把首帧重排掉。
+        // 仍保留调用是为了应对"某些 ROM 切出时会自己把状态栏恢复回来"。
+        var mask = WindowInsetsCompat.Type.StatusBars() | WindowInsetsCompat.Type.NavigationBars();
+        var insets = ViewCompat.GetRootWindowInsets(Window.DecorView);
+        if (insets is null || insets.IsVisible(mask))
+            ctrl.Hide(mask);
+
         ctrl.SystemBarsBehavior = WindowInsetsControllerCompat.BehaviorShowTransientBarsBySwipe;
     }
 

@@ -91,6 +91,7 @@ public partial class SettingsPage : ContentPage
         ThemeSwitch.IsToggled         = ThemeService.Current == PkTheme.Light;
         MoireSwitch.IsToggled         = Preferences.Default.Get(KeyMoireBg, true);
         AutoScanSwitch.IsToggled      = Preferences.Default.Get(KeyAutoScanAll, false);
+        LinkFsShowSwitch.IsToggled    = _dirService.IsLinkFsToggleShown();
         DiagSwitch.IsToggled          = DiagLog.Enabled;
 
         _loading = false;
@@ -149,7 +150,7 @@ public partial class SettingsPage : ContentPage
 
     private void BuildRows()
     {
-        _rows = [Row_Language, Row_Orientation, Row_Shiny, Row_Radar, Row_Folders, Row_AutoScan,
+        _rows = [Row_Language, Row_Orientation, Row_Shiny, Row_Radar, Row_Folders, Row_LinkFsShow, Row_AutoScan,
                  Row_Legality, Row_Theme, Row_HeroBg, Row_Animated3D, Row_Sprites, Row_AnimSprites,
                  Row_ExportDiag, Row_DiagSwitch, Row_SaveBackup];
     }
@@ -351,6 +352,23 @@ public partial class SettingsPage : ContentPage
     }
 #endif
 
+    /// <summary>
+    /// 首页 LinkFS 入口开关：关 = 通道按冻结处理（不扫、不显示它的存档）；开 = 连通并补扫。
+    /// 首页回来时会自己按新状态对齐（清掉残留的 LinkFS 卡片），这里只改标记与请求重扫。
+    /// </summary>
+    private void OnLinkFsShowToggled(object? sender, ToggledEventArgs e)
+    {
+        if (_loading) return;
+        _dirService.SetLinkFsToggleShown(e.Value);
+        DiagLog.Add($"[SETTINGS] linkfs entry {(e.Value ? "on" : "off")}");
+        if (!e.Value) return;
+
+        // 打开通道：只请求重扫 LinkFS 目录，别为它触发整盘全量扫描
+        var linkDirs = _dirService.GetWatchedDirectories()
+            .Where(SaveDirectoryService.IsLinkFsUri).ToList();
+        foreach (var dir in linkDirs) SessionState.RequestAdd(dir, false);
+    }
+
     private void OnDiagSwitchToggled(object? sender, ToggledEventArgs e)
     {
         if (_loading) return;
@@ -482,31 +500,49 @@ public partial class SettingsPage : ContentPage
     private async void OnExportDiagTapped(object? sender, TappedEventArgs e)
         => await ExportDiagAsync();
 
-    /// <summary>诊断（临时）：布局日志写入文件（应用外部目录）+ 复制到剪贴板，两条路都留。</summary>
+    /// <summary>诊断（临时）：崩溃记录 + 布局日志一并写文件（应用外部目录）+ 复制到剪贴板，两条路都留。
+    /// 崩溃记录不需要「诊断记录」开关，一律带上；诊断日志仍要开关打开才有内容。</summary>
     private async Task ExportDiagAsync()
     {
         try
         {
-            if (!DiagLog.Enabled)
+            var crash = CrashLog.ReadText();
+            var diag = DiagLog.Enabled ? DiagLog.Text() : string.Empty;
+
+            if (string.IsNullOrEmpty(crash) && string.IsNullOrEmpty(diag))
             {
-                await DisplayAlertAsync("诊断记录没开",
-                    "正式版默认不记录诊断。要反馈问题的话，先把下面「诊断记录」打开，再复现一次卡顿，然后回来点这里导出。", "好");
+                if (!DiagLog.Enabled)
+                {
+                    await DisplayAlertAsync("诊断记录没开",
+                        "正式版默认不记录诊断。要反馈问题的话，先把下面「诊断记录」打开，再复现一次卡顿，然后回来点这里导出。", "好");
+                }
+                else
+                {
+                    await DisplayAlertAsync("还没有日志",
+                        "诊断已打开，但还没记录到内容。请复现一次卡顿（比如冷启动后立刻点图鉴），再回来导出。", "好");
+                }
                 return;
             }
 
-            if (DiagLog.Count == 0)
-            {
-                await DisplayAlertAsync("还没有日志",
-                    "诊断已打开，但还没记录到内容。请复现一次卡顿（比如冷启动后立刻点图鉴），再回来导出。", "好");
-                return;
-            }
+            var sep = Environment.NewLine + Environment.NewLine;
+            var text = string.Empty;
+            if (!string.IsNullOrEmpty(crash))
+                text += "=== 崩溃记录 crash.log ===" + Environment.NewLine + crash + sep;
+            if (!string.IsNullOrEmpty(diag))
+                text += "=== 布局诊断 diag.log ===" + Environment.NewLine + diag;
 
-            var text = DiagLog.Text();
             await Clipboard.Default.SetTextAsync(text);
-            var path = DiagLog.Dump(); // 同时写一份文件（应用外部目录优先），方便直接取走
+            var path = DiagLog.Dump(text); // 同时写一份文件（应用外部目录优先），方便直接取走
+
+            var items = crash.Length > 0 ? "崩溃记录" : string.Empty;
+            if (!string.IsNullOrEmpty(diag))
+            {
+                var diagPart = $"诊断日志 {DiagLog.Count} 行";
+                items = items.Length > 0 ? items + " + " + diagPart : diagPart;
+            }
 
             await DisplayAlertAsync("日志已保存并复制",
-                $"共 {DiagLog.Count} 行。\n\n已复制到剪贴板，可直接粘贴发送。\n文件也已保存到：\n{path}", "好");
+                $"内容：{items}\n\n已复制到剪贴板，可直接粘贴发送。\n文件也已保存到：\n{path}", "好");
         }
         catch (Exception ex)
         {

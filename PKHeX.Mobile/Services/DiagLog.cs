@@ -83,11 +83,11 @@ public static class DiagLog
         return header + Environment.NewLine + Environment.NewLine + string.Join(Environment.NewLine, _lines);
     }
 
-    /// <summary>把缓冲写成文本文件，返回文件路径（文件管理里可直接取走）。</summary>
-    public static string Dump()
+    /// <summary>把文本写成文本文件，返回文件路径（文件管理里可直接取走）。不传 text 时写诊断缓冲。</summary>
+    public static string Dump(string? text = null)
     {
         var name = $"pksafe-layout-{DateTime.Now:yyyyMMdd-HHmmss}.log";
-        var text = Text();
+        var body = text ?? Text();
 
         // 优先写到应用外部目录（/Android/data/<pkg>/files/），文件管理里能看到、能直接拷走；
         // 失败再退回 Cache 目录，两者都写，保证至少有一份。
@@ -100,13 +100,13 @@ public static class DiagLog
             {
                 Directory.CreateDirectory(dir);
                 primary = Path.Combine(dir, name);
-                File.WriteAllText(primary, text);
+                File.WriteAllText(primary, body);
             }
         }
         catch { primary = null; }
 #endif
         var cache = Path.Combine(FileSystem.CacheDirectory, name);
-        try { File.WriteAllText(cache, text); } catch { }
+        try { File.WriteAllText(cache, body); } catch { }
         return primary ?? cache;
     }
 }

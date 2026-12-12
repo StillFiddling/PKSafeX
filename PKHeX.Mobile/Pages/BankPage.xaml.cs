@@ -53,7 +53,7 @@ public partial class BankPage : ContentPage
 
     // Start 管理菜单（2026-12-06 起与箱子页 Start 编辑菜单同款浮层，不再用系统 ActionSheet）
     private bool _menuOpen;
-    private int  _menuCursor;   // 0 移除当前格 / 1 重命名箱子 / 2 新建箱子 / 3 删除箱子
+    private int  _menuCursor;   // 与 BankPage.xaml 的 BankMenuItem_* 顺序一致：0 整箱取出 / 1 重命名 / 2 新建 / 3 删除 / 4 移除当前格
 
     public BankPage(ISecondaryDisplay secondary, SessionState session)
     {

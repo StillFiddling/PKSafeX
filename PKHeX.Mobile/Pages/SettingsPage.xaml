@@ -126,6 +126,26 @@
 
             <BoxView HeightRequest="1" Color="{DynamicResource ThDivider}" />
 
+            <!-- 首页 LinkFS 开关显示：LinkFS 对应的 3DS 直连还在测试，默认不在首页放入口 -->
+            <Border x:Name="Row_LinkFsShow" StyleId="Toggle"
+                    BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
+                    StrokeShape="RoundRectangle 6" Padding="12,10">
+                <Grid ColumnDefinitions="*,Auto">
+                    <VerticalStackLayout Grid.Column="0" Spacing="4">
+                        <Label Text="首页 LinkFS 开关"
+                               FontAttributes="Bold" FontSize="15"
+                               TextColor="{DynamicResource ThTextPrimary}" />
+                        <Label Text="LinkFS 的 3DS 直连还在测试，默认不在首页存档标题行放通道图标；关着时 LinkFS 通道按冻结处理（不扫描、不显示它的存档）。要试验就打开。"
+                               FontSize="12" TextColor="{DynamicResource ThTextSecondary}" />
+                    </VerticalStackLayout>
+                    <Switch Grid.Column="1" x:Name="LinkFsShowSwitch"
+                            OnColor="{DynamicResource ThAccent}"
+                            Toggled="OnLinkFsShowToggled" VerticalOptions="Center" />
+                </Grid>
+            </Border>
+
+            <BoxView HeightRequest="1" Color="{DynamicResource ThDivider}" />
+
             <!-- 自动扫描全部模拟器（默认关闭；开启需「所有文件访问权限」）-->
             <Border x:Name="Row_AutoScan"
                     BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
@@ -282,7 +302,7 @@
                                FontAttributes="Bold" FontSize="15"
                                TextColor="{DynamicResource ThTextPrimary}" />
                         <Label x:Name="DiagLogSummaryLabel"
-                               Text="复制已记录的诊断日志，可直接发给作者。需先打开下面的「诊断记录」，复现后回来导出。"
+                               Text="复制崩溃记录与诊断日志，可直接发给作者。崩溃记录不需要开关；诊断日志要先打开下面的「诊断记录」并复现问题。"
                                FontSize="12" TextColor="{DynamicResource ThTextSecondary}" />
                     </VerticalStackLayout>
                     <Label Grid.Column="1" Text="›" FontSize="20"

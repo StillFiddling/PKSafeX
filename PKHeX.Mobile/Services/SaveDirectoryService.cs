@@ -1,5 +1,7 @@
 namespace PKHeX.Mobile.Services;
 
+using System.Diagnostics;
+
 public record SaveEntry(
     string FileUri,
     string FileName,
@@ -58,6 +60,14 @@ public class SaveDirectoryService
     private const string EdenRootKey  = "eden_roots";
     private const char   Sep          = '|';
 
+    /// <summary>
+    /// LinkFS（LinkKit 的 DocumentsProvider）的 authority。冻结开关只服务于这条映射通道：
+    /// 它枚举不出来时会把整页存档抹掉，用户需要一个「先关掉通道」的临时手段。
+    /// </summary>
+    private const string LinkFsAuthority = "com.linkkit.fs.documents";
+    private const string LinkFsFrozenKey = "linkfs_frozen";
+    private const string LinkFsShowKey   = "linkfs_toggle_show";   // 首页 LinkFS 入口是否显示（默认关）
+
     /// <summary>这些扩展名才可能是存档（含无扩展名的 3DS main）。</summary>
     private static readonly HashSet<string> SaveExtensions =
         [".sav", ".dsv", ".srm", ".bin", ".dat", ".gci", ".bak", ".main", ".dsv.bak", ""];
@@ -99,6 +109,40 @@ public class SaveDirectoryService
         if (string.IsNullOrWhiteSpace(raw)) return [];
         return [.. raw.Split(Sep, StringSplitOptions.RemoveEmptyEntries)];
     }
+
+    /// <summary>监视目录里有没有 LinkFS 映射目录；没有就不显示首页那个开关。</summary>
+    public bool HasLinkFsDirectory() => GetWatchedDirectories().Any(d => IsLinkFsUri(d));
+
+    /// <summary>
+    /// 首页 LinkFS 入口是否显示。默认关闭：LinkFS 对应的 3DS 直连还在测试，
+    /// 不给普通用户在首页放一个通道开关。要试的人去「设置 → 首页 LinkFS 开关」打开。
+    /// </summary>
+    public bool IsLinkFsToggleShown() => Preferences.Default.Get(LinkFsShowKey, false);
+
+    /// <summary>
+    /// 改首页入口开关。打开 = 连通（清掉冻结标记，回首页后补扫该目录）；关闭 = 按冻结处理。
+    /// </summary>
+    public void SetLinkFsToggleShown(bool show)
+    {
+        Preferences.Default.Set(LinkFsShowKey, show);
+        if (show) Preferences.Default.Set(LinkFsFrozenKey, false);
+    }
+
+    /// <summary>
+    /// LinkFS 通道是否冻结：<b>设置里的入口开关关着时一律按冻结处理</b>（不扫、不校验、卡片不显示），
+    /// 开关打开后由首页图标决定是否临时冻结。冻结后不扫描、不校验，卡片和缓存一起清掉。
+    /// </summary>
+    public bool IsLinkFsFrozen()
+        => !IsLinkFsToggleShown() || Preferences.Default.Get(LinkFsFrozenKey, false);
+
+    public void SetLinkFsFrozen(bool frozen) => Preferences.Default.Set(LinkFsFrozenKey, frozen);
+
+    /// <summary>该路径是否来自 LinkFS（content://com.linkkit.fs.documents/…）。</summary>
+    public static bool IsLinkFsUri(string? uri)
+        => !string.IsNullOrEmpty(uri)
+           && uri.Contains("://" + LinkFsAuthority, StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsLinkFsEntry(SaveEntry e) => IsLinkFsUri(e.FileUri);
 
     public void AddDirectory(string uri)
     {
@@ -164,11 +208,28 @@ public class SaveDirectoryService
         ScanReport.Reset();
         var result = new List<SaveEntry>();
 
+        // P-06 E 打点：只观测，不改扫描行为
+        if (DiagLog.Enabled) ScanTiming.Begin();
+
+        var tDirs = Stopwatch.GetTimestamp();
         var dirs = GetWatchedDirectories();
         ScanReport.Add($"监视目录：{dirs.Count} 个");
+        // LinkFS 通道被冻结时不扫这条映射：它枚举不出来会把整页存档抹掉，
+        // 冻结就是「先别动它」，卡片与缓存由首页那边一并清掉。
+        var linkFrozen = IsLinkFsFrozen();
         foreach (var dir in dirs)
+        {
+            if (linkFrozen && IsLinkFsUri(dir))
+            {
+                ScanReport.Add($"已冻结 LinkFS 通道：跳过 {ShortUri(dir)}");
+                continue;
+            }
             result.AddRange(await ScanDirectoryOrPathAsync(dir));
+        }
+        if (DiagLog.Enabled)
+            DiagLog.Add($"[SCAN] 目录枚举 {dirs.Count} 个目录 {Stopwatch.GetElapsedTime(tDirs).TotalMilliseconds:F0}ms {result.Count} 条");
 
+        var tFiles = Stopwatch.GetTimestamp();
         var files = GetWatchedFiles();
         if (files.Count > 0)
         {
@@ -179,14 +240,20 @@ public class SaveDirectoryService
                 if (entry != null) result.Add(entry);
             }
         }
+        if (DiagLog.Enabled)
+            DiagLog.Add($"[SCAN] 单独文件 {files.Count} 个 {Stopwatch.GetElapsedTime(tFiles).TotalMilliseconds:F0}ms");
 
+        var tRoots = Stopwatch.GetTimestamp();
         var roots = GetEdenRoots();
         if (roots.Count > 0)
             ScanReport.Add($"模拟器根目录：{roots.Count} 个");
         foreach (var root in roots)
             result.AddRange(await ScanEdenRootAsync(root));
+        if (DiagLog.Enabled)
+            DiagLog.Add($"[SCAN] 模拟器根目录 {roots.Count} 个 {Stopwatch.GetElapsedTime(tRoots).TotalMilliseconds:F0}ms");
 
         // 全自动扫描：默认关闭，只有设置里打开开关且已授权才执行
+        var tAuto = Stopwatch.GetTimestamp();
         if (Microsoft.Maui.Storage.Preferences.Default.Get("auto_scan_all", false))
         {
             try
@@ -203,17 +270,22 @@ public class SaveDirectoryService
                 ScanReport.Add($"自动扫描失败：{ex.GetType().Name} {ex.Message}");
             }
         }
+        if (DiagLog.Enabled)
+            DiagLog.Add($"[SCAN] 自动扫描 {Stopwatch.GetElapsedTime(tAuto).TotalMilliseconds:F0}ms");
 
         // 1) 内容完全相同的文件只留一份（同一存档的多份拷贝）
         //    test11 S5：先按"可写优先"排序再按内容去重——同一份存档可能同时以
         //    只读 tree 条目和可写 doc 条目出现，若留了只读那份，用户点进去只会得到
         //    「只能看不能存」。部分 provider 判不出写权限时按可写处理，不阻断扫描。
+        var tDedup = Stopwatch.GetTimestamp();
         var ordered = result
             .OrderByDescending(IsWritableEntry)   // OrderByDescending 是稳定排序，同档位保持原顺序
             .ToList();
         var seenHash = new HashSet<string>();
         ordered.RemoveAll(e => !seenHash.Add(Fingerprint(e.RawData)));
         result = ordered;
+        if (DiagLog.Enabled)
+            DiagLog.Add($"[SCAN] 内容去重(SHA-256) {Stopwatch.GetElapsedTime(tDedup).TotalMilliseconds:F0}ms 剩 {result.Count} 条");
 
         // 2) 同一目录下「同一存档 + 它的备份」只留最新那份。
         //    不同目录里的同名文件（例如两个模拟器各自一个 main）都保留；
@@ -228,6 +300,13 @@ public class SaveDirectoryService
         result = [.. byPath.Values];
 
         ScanReport.Add($"识别出 {result.Count} 个存档");
+
+        if (DiagLog.Enabled)
+        {
+            var (readMs, parseMs, filesSeen, totalMs) = ScanTiming.End();
+            DiagLog.Add($"[SCAN] 全量完成 总 {totalMs:F0}ms / 读字节 {readMs:F0}ms / 解析 {parseMs:F0}ms / {filesSeen} 个文件 / {result.Count} 条");
+        }
+
         return result;
     }
 
@@ -320,9 +399,16 @@ public class SaveDirectoryService
                     var info = new FileInfo(realPath);
                     if (!info.Exists || info.Length == 0) return null;
 
+                    var tRead = Stopwatch.GetTimestamp();
                     var data = File.ReadAllBytes(realPath);
                     var rawData = data.ToArray();
-                    if (!PKHeX.Core.SaveUtil.TryGetSaveFile(data, out var sav))
+                    if (DiagLog.Enabled) ScanTiming.AddRead(tRead);
+
+                    // P-06 E 打点：解析耗时单独计，用来判断 1.7s 里解析占多少
+                    var tParse = Stopwatch.GetTimestamp();
+                    bool parsed = PKHeX.Core.SaveUtil.TryGetSaveFile(data, out var sav);
+                    if (DiagLog.Enabled) ScanTiming.AddParse(tParse);
+                    if (!parsed || sav is null)
                     {
                         ScanReport.Add($"跳过 {info.Name}：{FormatSize(data.Length)}，不是支持的存档格式");
                         return null;
@@ -349,17 +435,22 @@ public class SaveDirectoryService
                 var uri = global::Android.Net.Uri.Parse(fileUri);
                 if (uri == null) return null;
 
+                var tReadUri = Stopwatch.GetTimestamp();
                 using var stream = context.ContentResolver?.OpenInputStream(uri);
                 if (stream == null) return null;
                 using var ms = new MemoryStream();
                 stream.CopyTo(ms);
                 var data2 = ms.ToArray();
+                if (DiagLog.Enabled) ScanTiming.AddRead(tReadUri);
                 if (data2.Length == 0) return null;
 
                 // Copy before TryGetSaveFile: Switch (Gen 8/9) saves are decrypted
                 // in-place by SwishCrypto, which would corrupt RawData for re-parsing.
                 var raw2 = data2.ToArray();
-                if (!PKHeX.Core.SaveUtil.TryGetSaveFile(data2, out var sav2)) return null;
+                var tParseUri = Stopwatch.GetTimestamp();
+                bool parsed2 = PKHeX.Core.SaveUtil.TryGetSaveFile(data2, out var sav2);
+                if (DiagLog.Enabled) ScanTiming.AddParse(tParseUri);
+                if (!parsed2 || sav2 is null) return null;
 
                 // Query display name and last-modified timestamp
                 string[] proj = [
@@ -844,11 +935,15 @@ public class SaveDirectoryService
         const int MissLimit = 2;
         var result = new List<SaveEntry>();
         int gone = 0, keptAfterFail = 0;
+        // 冻结的 LinkFS 条目不再探活：探不到就会计 miss，两轮后照样删，
+        // 但冻结的语义是「用户主动关掉通道」，应当立刻从列表和缓存里移除。
+        var linkFrozen = IsLinkFsFrozen();
 
         foreach (var e in cached)
         {
             try
             {
+                if (linkFrozen && IsLinkFsEntry(e)) { gone++; continue; }
                 var meta = await GetMetaAsync(e.FileUri);
                 if (meta is null)
                 {

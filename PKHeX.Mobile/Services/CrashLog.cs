@@ -24,11 +24,12 @@ public static class CrashLog
         {
             AppDomain.CurrentDomain.UnhandledException += (_, e) =>
             {
-                if (e.ExceptionObject is Exception ex) Write("Unhandled", ex);
-                else Write("Unhandled", e.ExceptionObject?.ToString() ?? "unknown");
+                if (e.ExceptionObject is Exception ex) WriteCrash("Unhandled", ex);
+                else WriteCrash("Unhandled", e.ExceptionObject?.ToString() ?? "unknown");
             };
             TaskScheduler.UnobservedTaskException += (_, e) =>
             {
+                // 多半是 fire-and-forget 漏 catch，按业务异常记（照留档，但不弹「异常退出」）
                 Write("UnobservedTask", e.Exception);
                 e.SetObserved();
             };
@@ -39,16 +40,25 @@ public static class CrashLog
         }
     }
 
+    /// <summary>业务异常：只留档，不触发「上次退出不太正常」弹窗（写盘失败、取图失败等走这里）。</summary>
     public static void Write(string tag, Exception ex) => Write(tag, ex.ToString());
 
-    public static void Write(string tag, string? detail)
+    public static void Write(string tag, string? detail) => Append("BIZ", tag, detail);
+
+    /// <summary>真崩溃：未处理异常、启动装配失败。下次启动会弹提示并进诊断页。</summary>
+    public static void WriteCrash(string tag, Exception ex) => WriteCrash(tag, ex.ToString());
+
+    public static void WriteCrash(string tag, string? detail) => Append("CRASH", tag, detail);
+
+    private static void Append(string kind, string tag, string? detail)
     {
         try
         {
             lock (_lock)
             {
                 var sb = new StringBuilder();
-                sb.Append('[').Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")).Append("] ").AppendLine(tag);
+                sb.Append('[').Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")).Append("] [")
+                  .Append(kind).Append("] ").AppendLine(tag);
                 sb.AppendLine(detail ?? "(null)");
                 sb.AppendLine(new string('-', 48));
 
@@ -68,6 +78,46 @@ public static class CrashLog
     }
 
     public static bool HasLog => SafeExists();
+
+    /// <summary>
+    /// 是否存在「真崩溃」记录：有 [CRASH] 才算；整份记录里既无 [CRASH] 也无 [BIZ]（升级前的旧格式）
+    /// 按崩溃处理，清除一次后即干净。业务异常（[BIZ]）不算，避免一次写盘失败就弹「上次退出不太正常」。
+    /// </summary>
+    public static bool HasCrashRecord
+    {
+        get
+        {
+            try
+            {
+                var text = ReadText();
+                if (string.IsNullOrEmpty(text)) return false;
+                if (text.Contains("[CRASH]")) return true;
+                if (text.Contains("[BIZ]")) return false;
+                return true;
+            }
+            catch
+            {
+                return false;   // 读不到就当没有：宁可少弹一次，也不要误报
+            }
+        }
+    }
+
+    /// <summary>整份记录原文（上限 64KB），供「导出日志」带走。</summary>
+    public static string ReadText()
+    {
+        try
+        {
+            if (!File.Exists(FilePath)) return string.Empty;
+            return File.ReadAllText(FilePath);
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    /// <summary>本次启动是否已把崩溃记录展示给用户（诊断页），避免首页再弹一次同一份。</summary>
+    public static bool AlertedThisRun { get; set; }
 
     // ── 启动健康标记：上次启动是否走到了首页初始化完成 ──────────────────────
 
