@@ -46,7 +46,7 @@ public partial class SecondScreenPage : ContentPage
     private int  _bounceSlot    = -1;
     private long _bounceStartMs;
 
-    // Bank grid state (Mode C — driven by BankViewPage)
+    // Bank grid state (Mode C — driven by BankPage)
     private PKM?[]   _bankSlots      = [];
     private int      _bankCursorSlot;
     private SKRect[] _bankSlotRects  = [];
@@ -179,7 +179,7 @@ public partial class SecondScreenPage : ContentPage
     public void InvalidateBoxCanvas() => BoxCanvas.InvalidateSurface();
 
     // ──────────────────────────────────────────────
-    //  Bank grid (Mode C — driven by BankViewPage)
+    //  Bank grid (Mode C — driven by BankPage)
     // ──────────────────────────────────────────────
 
     public void ShowBankGrid(PKM?[] slots, int cursorSlot, string boxName, int boxIndex, int boxCount)

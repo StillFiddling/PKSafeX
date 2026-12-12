@@ -3377,6 +3377,19 @@ public partial class GamePage : ContentPage
     }
 
     /// <summary>
+    /// 静默写回失败：记进会话状态，回首页时补一次提示。
+    /// 离页/切后台这条路径本身不允许弹窗（用户可能看不到），所以只记录，不在这里提示。
+    /// </summary>
+    private void NoteSilentWriteFailure(Exception ex)
+    {
+        var why = (ex.Message ?? string.Empty).Split('\n')[0].Trim();
+        if (why.Length > 80) why = why[..80];
+        SessionState.LastWriteFailure = string.IsNullOrEmpty(why)
+            ? _session.ActiveSaveFileName
+            : $"{_session.ActiveSaveFileName} · {why}";
+    }
+
+    /// <summary>
     /// 把快照整份写回磁盘（先备份磁盘现状）。写失败保留快照与 dirty，等下次机会，不当成功。
     /// <paramref name="announce"/> 只在「进程被杀后重开」时为 true：
     /// 那时用户看不到整理是怎么回来的，需要告知；切后台再切回是自己的整理原样保住，不打扰。
@@ -3415,6 +3428,7 @@ public partial class GamePage : ContentPage
         catch (Exception ex)
         {
             CrashLog.Write("GamePage.WriteSnapshotBackAsync", ex);
+            NoteSilentWriteFailure(ex);
             // 保留快照：下次进页面还能再试，绝不当作已保存
         }
     }
@@ -3445,6 +3459,7 @@ public partial class GamePage : ContentPage
         catch (Exception ex)
         {
             CrashLog.Write("GamePage.CommitBoxDirtySilentAsync", ex);
+            NoteSilentWriteFailure(ex);
         }
     }
 

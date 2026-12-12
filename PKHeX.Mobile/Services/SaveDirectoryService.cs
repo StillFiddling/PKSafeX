@@ -60,6 +60,14 @@ public class SaveDirectoryService
     private const string EdenRootKey  = "eden_roots";
     private const char   Sep          = '|';
 
+    /// <summary>
+    /// LinkFS（LinkKit 的 DocumentsProvider）的 authority。冻结开关只服务于这条映射通道：
+    /// 它枚举不出来时会把整页存档抹掉，用户需要一个「先关掉通道」的临时手段。
+    /// </summary>
+    private const string LinkFsAuthority = "com.linkkit.fs.documents";
+    private const string LinkFsFrozenKey = "linkfs_frozen";
+    private const string LinkFsShowKey   = "linkfs_toggle_show";   // 首页 LinkFS 入口是否显示（默认关）
+
     /// <summary>这些扩展名才可能是存档（含无扩展名的 3DS main）。</summary>
     private static readonly HashSet<string> SaveExtensions =
         [".sav", ".dsv", ".srm", ".bin", ".dat", ".gci", ".bak", ".main", ".dsv.bak", ""];
@@ -101,6 +109,40 @@ public class SaveDirectoryService
         if (string.IsNullOrWhiteSpace(raw)) return [];
         return [.. raw.Split(Sep, StringSplitOptions.RemoveEmptyEntries)];
     }
+
+    /// <summary>监视目录里有没有 LinkFS 映射目录；没有就不显示首页那个开关。</summary>
+    public bool HasLinkFsDirectory() => GetWatchedDirectories().Any(d => IsLinkFsUri(d));
+
+    /// <summary>
+    /// 首页 LinkFS 入口是否显示。默认关闭：LinkFS 对应的 3DS 直连还在测试，
+    /// 不给普通用户在首页放一个通道开关。要试的人去「设置 → 首页 LinkFS 开关」打开。
+    /// </summary>
+    public bool IsLinkFsToggleShown() => Preferences.Default.Get(LinkFsShowKey, false);
+
+    /// <summary>
+    /// 改首页入口开关。打开 = 连通（清掉冻结标记，回首页后补扫该目录）；关闭 = 按冻结处理。
+    /// </summary>
+    public void SetLinkFsToggleShown(bool show)
+    {
+        Preferences.Default.Set(LinkFsShowKey, show);
+        if (show) Preferences.Default.Set(LinkFsFrozenKey, false);
+    }
+
+    /// <summary>
+    /// LinkFS 通道是否冻结：<b>设置里的入口开关关着时一律按冻结处理</b>（不扫、不校验、卡片不显示），
+    /// 开关打开后由首页图标决定是否临时冻结。冻结后不扫描、不校验，卡片和缓存一起清掉。
+    /// </summary>
+    public bool IsLinkFsFrozen()
+        => !IsLinkFsToggleShown() || Preferences.Default.Get(LinkFsFrozenKey, false);
+
+    public void SetLinkFsFrozen(bool frozen) => Preferences.Default.Set(LinkFsFrozenKey, frozen);
+
+    /// <summary>该路径是否来自 LinkFS（content://com.linkkit.fs.documents/…）。</summary>
+    public static bool IsLinkFsUri(string? uri)
+        => !string.IsNullOrEmpty(uri)
+           && uri.Contains("://" + LinkFsAuthority, StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsLinkFsEntry(SaveEntry e) => IsLinkFsUri(e.FileUri);
 
     public void AddDirectory(string uri)
     {
@@ -172,8 +214,18 @@ public class SaveDirectoryService
         var tDirs = Stopwatch.GetTimestamp();
         var dirs = GetWatchedDirectories();
         ScanReport.Add($"监视目录：{dirs.Count} 个");
+        // LinkFS 通道被冻结时不扫这条映射：它枚举不出来会把整页存档抹掉，
+        // 冻结就是「先别动它」，卡片与缓存由首页那边一并清掉。
+        var linkFrozen = IsLinkFsFrozen();
         foreach (var dir in dirs)
+        {
+            if (linkFrozen && IsLinkFsUri(dir))
+            {
+                ScanReport.Add($"已冻结 LinkFS 通道：跳过 {ShortUri(dir)}");
+                continue;
+            }
             result.AddRange(await ScanDirectoryOrPathAsync(dir));
+        }
         if (DiagLog.Enabled)
             DiagLog.Add($"[SCAN] 目录枚举 {dirs.Count} 个目录 {Stopwatch.GetElapsedTime(tDirs).TotalMilliseconds:F0}ms {result.Count} 条");
 
@@ -883,11 +935,15 @@ public class SaveDirectoryService
         const int MissLimit = 2;
         var result = new List<SaveEntry>();
         int gone = 0, keptAfterFail = 0;
+        // 冻结的 LinkFS 条目不再探活：探不到就会计 miss，两轮后照样删，
+        // 但冻结的语义是「用户主动关掉通道」，应当立刻从列表和缓存里移除。
+        var linkFrozen = IsLinkFsFrozen();
 
         foreach (var e in cached)
         {
             try
             {
+                if (linkFrozen && IsLinkFsEntry(e)) { gone++; continue; }
                 var meta = await GetMetaAsync(e.FileUri);
                 if (meta is null)
                 {

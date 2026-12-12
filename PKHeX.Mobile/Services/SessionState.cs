@@ -75,6 +75,12 @@ public class SessionState
     /// <summary>由管理页等拿不到 SessionState 实例的页面置位，首页取用后清空。</summary>
     public static bool PendingFullRescan { get; set; }
 
+    /// <summary>
+    /// 静默写回失败留下的说明（离页/切后台这条路径不允许弹窗，只能记下来）。
+    /// 首页下次可见时提示一次并清空；只保留最近一条，够定位即可。
+    /// </summary>
+    public static string? LastWriteFailure { get; set; }
+
     /// <summary>登记一个需要「只读这一个」的路径，避免为此触发全量重扫。</summary>
     public static void RequestAdd(string uri, bool isFile)
     {

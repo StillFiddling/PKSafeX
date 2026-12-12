@@ -45,4 +45,8 @@ public static class Ph
 
     // Misc
     public const string CardsThree = "\uee50";
+
+    // LinkFS 通道开关（连通 / 断开）
+    public const string Link      = "\ue2e2";
+    public const string LinkBreak = "\ue2e4";
 }

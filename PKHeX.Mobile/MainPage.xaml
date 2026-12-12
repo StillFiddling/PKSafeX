@@ -209,6 +209,24 @@
                            FontFamily="NunitoBold" FontSize="10"
                            TextColor="{DynamicResource ThTextHint}" />
                 </Border>
+
+                <!-- LinkFS 通道开关：只有监视目录里存在 LinkFS 映射时才出现。
+                     不写文字，只用图标：连通 = Link，冻结 = LinkBreak。
+                     放在标题行里横跨两列居中，不额外占一行高度（不挤掉存档卡片）。
+                     手柄暂不绑定（触屏可点），后续单独加键位。 -->
+                <Border x:Name="LinkFsToggle" Grid.ColumnSpan="2" IsVisible="False"
+                        StrokeShape="RoundRectangle 8" Stroke="Transparent"
+                        BackgroundColor="{DynamicResource ThBadgeBg}"
+                        Padding="8,3"
+                        HorizontalOptions="Center" VerticalOptions="Center">
+                    <Border.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnLinkFsToggleTapped" />
+                    </Border.GestureRecognizers>
+                    <Label x:Name="LinkFsIcon" Text="{x:Static theme:Ph.Link}"
+                           FontFamily="Phosphor" FontSize="15"
+                           TextColor="{DynamicResource ThTextDim}"
+                           HorizontalOptions="Center" VerticalOptions="Center" />
+                </Border>
             </Grid>
 
             <!-- Save card list -->
@@ -218,7 +236,7 @@
                             Margin="14,0,14,12"
                             SelectionChanged="OnSaveCardSelectionChanged">
                 <CollectionView.EmptyView>
-                    <Label Text="没有找到存档，请在「设置」中添加文件夹。"
+                    <Label x:Name="EmptyHint" Text="没有找到存档，请在「设置」中添加文件夹。"
                            FontFamily="Nunito" FontSize="14"
                            TextColor="{DynamicResource ThTextSecondary}"
                            HorizontalOptions="Center" VerticalOptions="Center"

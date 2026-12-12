@@ -19,7 +19,7 @@ public partial class App : Application
         catch (Exception ex)
         {
             StartupError = ex;
-            CrashLog.Write("App.InitializeComponent", ex);
+            CrashLog.WriteCrash("App.InitializeComponent", ex);
         }
 
         try
@@ -62,7 +62,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            CrashLog.Write("AppShell", ex);
+            CrashLog.WriteCrash("AppShell", ex);
             return new Window(BuildErrorPage(ex));
         }
     }
@@ -85,6 +85,9 @@ public partial class App : Application
     /// <summary>上次启动崩溃时的诊断页：显示崩溃摘要，并提供「继续进入」和「清除记录」。</summary>
     internal static ContentPage BuildDiagnosticPage()
     {
+        // 这次启动已经把崩溃记录摆在用户面前了，首页不必再弹一遍
+        CrashLog.AlertedThisRun = true;
+
         var label = new Label
         {
             Text = "上次启动没有走完，以下是记录到的异常摘要：\n\n" + CrashLog.ReadLast(1200),
@@ -125,7 +128,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            CrashLog.Write("App.GoToShell", ex);
+            CrashLog.WriteCrash("App.GoToShell", ex);
         }
     }
 }
