@@ -9,11 +9,11 @@ using static PKHeX.Mobile.Services.ThemeService;
 namespace PKHeX.Mobile.Pages;
 
 /// <summary>
-/// Box grid page rendered on the AYN Thor's second AMOLED display (bottom screen).
+/// Box grid view: rendered on the AYN Thor second display, or in the in-app split host (dual test).
 /// GamePage drives this page via UpdateBoxGrid / InvalidateBoxCanvas.
 /// The primary (top) screen shows GamePage's Row 0 (trainer card + Pokémon detail).
 /// </summary>
-public partial class SecondScreenPage : ContentPage
+public partial class SecondScreenView : ContentView
 {
     private const int Columns = 6;
     private const int Rows    = 5;
@@ -52,7 +52,7 @@ public partial class SecondScreenPage : ContentPage
     private SKRect[] _bankSlotRects  = [];
     private int      _lastBankW, _lastBankH;
 
-    public SecondScreenPage()
+    public SecondScreenView()
     {
         InitializeComponent();
         ThemeService.ThemeChanged += OnThemeChanged;

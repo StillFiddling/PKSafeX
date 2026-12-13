@@ -1,4 +1,5 @@
 using PKHeX.Mobile.Pages;
+using PKHeX.Mobile.Services;
 
 namespace PKHeX.Mobile;
 
@@ -17,7 +18,33 @@ public partial class AppShell : Shell
         Routing.RegisterRoute(nameof(SpriteSourcePage), typeof(SpriteSourcePage));
         Routing.RegisterRoute(nameof(WelcomePage), typeof(WelcomePage));
         Routing.RegisterRoute(nameof(DexPage),     typeof(DexPage));
-        // 双屏（搁置，2026-12-07）：SecondScreenPage 属于副屏 Presentation，不注册路由、不参与导航。
-        // 单开双屏分支时由 ThorSecondaryDisplay 直接 new，仍不需要路由。
+        // 副屏内容已抽成 SecondScreenView（ContentView）：真机由 ThorSecondaryDisplay 包一层
+        // ContentPage 送进 Presentation；双屏测试模式由 DualSimHost 挂到当前页下半屏。均不需要路由。
+
+        // 双屏测试（应用内双区模拟，1.4.0）：每次导航后把当前页切成上/下两区。
+        Navigated += (_, _) => SyncDualSimHost();
+        Loaded    += (_, _) => SyncDualSimHost();
+    }
+
+    private void SyncDualSimHost()
+    {
+        if (!AppFlags.DualScreenTest) return;
+
+        void Sync()
+        {
+            try
+            {
+                if (CurrentPage is ContentPage page) DualSimHost.Attach(page);
+                else DualSimHost.Detach();
+            }
+            catch (Exception ex)
+            {
+                DiagLog.Add($"[DUAL] shell sync FAIL: {ex.Message}");
+            }
+        }
+
+        var dispatcher = Dispatcher;
+        if (dispatcher is null) { Sync(); return; }
+        dispatcher.Dispatch(Sync);
     }
 }

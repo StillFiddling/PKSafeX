@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8" ?>
-<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+<ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:skia="clr-namespace:SkiaSharp.Views.Maui.Controls;assembly=SkiaSharp.Views.Maui.Controls"
              xmlns:theme="clr-namespace:PKHeX.Mobile.Theme"
-             x:Class="PKHeX.Mobile.Pages.SecondScreenPage"
+             x:Class="PKHeX.Mobile.Pages.SecondScreenView"
              BackgroundColor="{DynamicResource ThPageBg}"
-             Shell.NavBarIsVisible="False">
+             >
 
     <Grid>
 
@@ -837,4 +837,4 @@
         </Grid>
 
     </Grid>
-</ContentPage>
+</ContentView>

@@ -48,9 +48,13 @@ public static class MauiProgram
 
 #if ANDROID
         // 双屏（2026-12-07 搁置；2026-12-12 起有测试入口）：
-        // 默认仍固定用空实现；设置页版本号连点 5 次打开「双屏测试模式」后重启，
-        // 才注册 ThorSecondaryDisplay 把副屏通道放出来。是否真有副屏仍由它自己探测。
-        if (AppFlags.DualScreenEnabled || AppFlags.DualScreenTest)
+        // 默认仍固定用空实现。设置页版本号连点 5 次打开「双屏测试模式」后重启：
+        //  - 1.4.0 起测试模式走「应用内双区模拟」（SplitSecondaryDisplay），
+        //    把本屏切成上/下两块，下块承载原来的副屏内容，不依赖系统副屏；
+        //  - DualScreenEnabled 仍保留真机 Thor 通道（ThorSecondaryDisplay，自己探测副屏）。
+        if (AppFlags.DualScreenTest)
+            builder.Services.AddSingleton<ISecondaryDisplay, SplitSecondaryDisplay>();
+        else if (AppFlags.DualScreenEnabled)
             builder.Services.AddSingleton<ISecondaryDisplay, Platforms.Android.ThorSecondaryDisplay>();
         else
             builder.Services.AddSingleton<ISecondaryDisplay, SingleScreenFallback>();

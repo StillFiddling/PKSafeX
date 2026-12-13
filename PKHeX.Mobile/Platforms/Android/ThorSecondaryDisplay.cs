@@ -27,12 +27,12 @@ public sealed class ThorSecondaryDisplay : ISecondaryDisplay, IDisposable
     private const string Tag = "ThorDisplay";
 
     private readonly IServiceProvider _services;
-    private SecondScreenPage _secondPage = new();
+    private SecondScreenView _view = new();
     private ThorPresentation?         _presentation;
     private Display?                  _cachedDisplay;
 
-    // Replayed on _secondPage whenever Show() recreates the Presentation (sleep/picker/etc.)
-    // The lambda closes over value-type params and reads _secondPage at invoke time so it
+    // Replayed on _view whenever Show() recreates the Presentation (sleep/picker/etc.)
+    // The lambda closes over value-type params and reads _view at invoke time so it
     // always targets the freshly-created page, not the old dismissed one.
     private Action? _restoreAction;
 
@@ -64,9 +64,9 @@ public sealed class ThorSecondaryDisplay : ISecondaryDisplay, IDisposable
         }
 
         _presentation?.Dismiss();
-        _secondPage.Cleanup();
-        _secondPage   = new SecondScreenPage();
-        _presentation = new ThorPresentation(activity, display, _secondPage, _services);
+        _view.Cleanup();
+        _view   = new SecondScreenView();
+        _presentation = new ThorPresentation(activity, display, _view, _services);
 
         try
         {
@@ -98,100 +98,100 @@ public sealed class ThorSecondaryDisplay : ISecondaryDisplay, IDisposable
         bool moveMode, PKM? movePk, int moveSourceBox, int moveSourceSlot,
         int currentBoxIndex, string boxName, bool?[] legalityCache, bool showLegalityBadges)
     {
-        _restoreAction = () => _secondPage.UpdateBoxGrid(
+        _restoreAction = () => _view.UpdateBoxGrid(
             box, cursorSlot, selectedSlot,
             moveMode, movePk, moveSourceBox, moveSourceSlot,
             currentBoxIndex, boxName, legalityCache, showLegalityBadges);
-        MainThread.BeginInvokeOnMainThread(() => _secondPage.UpdateBoxGrid(
+        MainThread.BeginInvokeOnMainThread(() => _view.UpdateBoxGrid(
             box, cursorSlot, selectedSlot,
             moveMode, movePk, moveSourceBox, moveSourceSlot,
             currentBoxIndex, boxName, legalityCache, showLegalityBadges));
     }
 
     public void UpdateCursor(int cursorSlot, int selectedSlot, bool moveMode, PKM? movePk, int currentBoxIndex)
-        => MainThread.BeginInvokeOnMainThread(() => _secondPage.UpdateCursor(cursorSlot, selectedSlot, moveMode, movePk, currentBoxIndex));
+        => MainThread.BeginInvokeOnMainThread(() => _view.UpdateCursor(cursorSlot, selectedSlot, moveMode, movePk, currentBoxIndex));
 
     public void InvalidateBoxCanvas()
-        => MainThread.BeginInvokeOnMainThread(() => _secondPage.InvalidateBoxCanvas());
+        => MainThread.BeginInvokeOnMainThread(() => _view.InvalidateBoxCanvas());
 
     public void ShowMainMenu(IList<object> saves, int cursorIndex)
     {
-        _restoreAction = () => _secondPage.ShowMainMenu(saves, cursorIndex);
-        MainThread.BeginInvokeOnMainThread(() => _secondPage.ShowMainMenu(saves, cursorIndex));
+        _restoreAction = () => _view.ShowMainMenu(saves, cursorIndex);
+        MainThread.BeginInvokeOnMainThread(() => _view.ShowMainMenu(saves, cursorIndex));
     }
 
     public void UpdateMainMenuState(int cursorIndex, int focusSection, int actionCursor)
-        => MainThread.BeginInvokeOnMainThread(() => _secondPage.UpdateMainMenuState(cursorIndex, focusSection, actionCursor));
+        => MainThread.BeginInvokeOnMainThread(() => _view.UpdateMainMenuState(cursorIndex, focusSection, actionCursor));
 
     public void ShowBankGrid(PKM?[] slots, int cursorSlot, string boxName, int boxIndex, int boxCount)
     {
-        _restoreAction = () => _secondPage.ShowBankGrid(slots, cursorSlot, boxName, boxIndex, boxCount);
-        MainThread.BeginInvokeOnMainThread(() => _secondPage.ShowBankGrid(slots, cursorSlot, boxName, boxIndex, boxCount));
+        _restoreAction = () => _view.ShowBankGrid(slots, cursorSlot, boxName, boxIndex, boxCount);
+        MainThread.BeginInvokeOnMainThread(() => _view.ShowBankGrid(slots, cursorSlot, boxName, boxIndex, boxCount));
     }
 
     public void UpdateBankCursor(int cursorSlot)
-        => MainThread.BeginInvokeOnMainThread(() => _secondPage.UpdateBankCursor(cursorSlot));
+        => MainThread.BeginInvokeOnMainThread(() => _view.UpdateBankCursor(cursorSlot));
 
     public void InvalidateBankCanvas()
-        => MainThread.BeginInvokeOnMainThread(() => _secondPage.InvalidateBankCanvas());
+        => MainThread.BeginInvokeOnMainThread(() => _view.InvalidateBankCanvas());
 
     public void ShowWelcomeStep(int step, Action<string> onEvent)
     {
-        _restoreAction = () => _secondPage.ShowWelcomeStep(step, onEvent);
-        MainThread.BeginInvokeOnMainThread(() => _secondPage.ShowWelcomeStep(step, onEvent));
+        _restoreAction = () => _view.ShowWelcomeStep(step, onEvent);
+        MainThread.BeginInvokeOnMainThread(() => _view.ShowWelcomeStep(step, onEvent));
     }
 
     public void NotifyWelcomeSaveFound(string gameName)
-        => MainThread.BeginInvokeOnMainThread(() => _secondPage.NotifyWelcomeSaveFound(gameName));
+        => MainThread.BeginInvokeOnMainThread(() => _view.NotifyWelcomeSaveFound(gameName));
 
     public void HideWelcome()
     {
         _restoreAction = null;
-        MainThread.BeginInvokeOnMainThread(() => _secondPage.HideWelcome());
+        MainThread.BeginInvokeOnMainThread(() => _view.HideWelcome());
     }
 
     public void ShowReelSlide(int slideIndex, string headline, string subtext, Action onSkip)
     {
-        _restoreAction = () => _secondPage.ShowReelSlide(slideIndex, headline, subtext, onSkip);
-        MainThread.BeginInvokeOnMainThread(() => _secondPage.ShowReelSlide(slideIndex, headline, subtext, onSkip));
+        _restoreAction = () => _view.ShowReelSlide(slideIndex, headline, subtext, onSkip);
+        MainThread.BeginInvokeOnMainThread(() => _view.ShowReelSlide(slideIndex, headline, subtext, onSkip));
     }
 
     public void ShowReelTransition()
-        => MainThread.BeginInvokeOnMainThread(() => _secondPage.ShowReelTransition());
+        => MainThread.BeginInvokeOnMainThread(() => _view.ShowReelTransition());
 
     public void HideReel()
     {
         _restoreAction = null;
-        MainThread.BeginInvokeOnMainThread(() => _secondPage.HideReel());
+        MainThread.BeginInvokeOnMainThread(() => _view.HideReel());
     }
 
     public void ShowBankManageMenu(int boxIndex, string boxName, int boxCount, Action<string> onAction)
     {
-        _restoreAction = () => _secondPage.ShowBankManageMenu(boxIndex, boxName, boxCount, onAction);
-        MainThread.BeginInvokeOnMainThread(() => _secondPage.ShowBankManageMenu(boxIndex, boxName, boxCount, onAction));
+        _restoreAction = () => _view.ShowBankManageMenu(boxIndex, boxName, boxCount, onAction);
+        MainThread.BeginInvokeOnMainThread(() => _view.ShowBankManageMenu(boxIndex, boxName, boxCount, onAction));
     }
 
     public void HideBankManageMenu()
     {
         _restoreAction = null;
-        MainThread.BeginInvokeOnMainThread(() => _secondPage.HideBankManageMenu());
+        MainThread.BeginInvokeOnMainThread(() => _view.HideBankManageMenu());
     }
 
     public void ShowDexStats(int totalCaught, int totalSpecies, int[] caughtPerGen, int[] totalPerGen)
     {
-        _restoreAction = () => _secondPage.ShowDexStats(totalCaught, totalSpecies, caughtPerGen, totalPerGen);
-        MainThread.BeginInvokeOnMainThread(() => _secondPage.ShowDexStats(totalCaught, totalSpecies, caughtPerGen, totalPerGen));
+        _restoreAction = () => _view.ShowDexStats(totalCaught, totalSpecies, caughtPerGen, totalPerGen);
+        MainThread.BeginInvokeOnMainThread(() => _view.ShowDexStats(totalCaught, totalSpecies, caughtPerGen, totalPerGen));
     }
 
     public void HideDexStats()
     {
         _restoreAction = null;
-        MainThread.BeginInvokeOnMainThread(() => _secondPage.HideDexStats());
+        MainThread.BeginInvokeOnMainThread(() => _view.HideDexStats());
     }
 
     public void Dispose()
     {
-        _secondPage.Cleanup();
+        _view.Cleanup();
         try { _presentation?.Dismiss(); }
         catch { }
         _presentation = null;
@@ -248,13 +248,16 @@ public sealed class ThorSecondaryDisplay : ISecondaryDisplay, IDisposable
 
     private sealed class ThorPresentation : Presentation
     {
+        private readonly SecondScreenView  _view;
         private readonly ContentPage      _page;
         private readonly IServiceProvider _services;
 
-        public ThorPresentation(Activity activity, Display display, ContentPage page, IServiceProvider services)
+        public ThorPresentation(Activity activity, Display display, SecondScreenView view, IServiceProvider services)
             : base(activity, display)
         {
-            _page     = page;
+            _view     = view;
+            // 副屏内容现在是可复用视图（ContentView），Presentation 需要一个 ContentPage 作壳。
+            _page     = new ContentPage { Content = view };
             _services = services;
         }
 
