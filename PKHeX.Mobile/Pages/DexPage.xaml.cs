@@ -127,17 +127,25 @@ public partial class DexPage : ContentPage
     // Pan state
     private float _panStartOffset;
 
-    // Fling（抬手后的惯性滚动）：PanGestureRecognizer 只给位移、不给速度，自己在 Running 里采样估速度
-    private const float FlingTau         = 0.35f;  // 速度衰减时间常数（秒），对齐系统列表的恒定阻力感
+    // Fling（抬手后的惯性滚动）：PanGestureRecognizer 只给位移、不给速度，自己在 Running 里采样估速度。
+    // 曲线照 Android OverScroller 的 SplineOverScroller 走：位移是"抬手后经过时间"的纯函数，
+    // 掉帧只会少画帧，不会像指数衰减那样把位移吃掉。
     private const float FlingMinStart    = 800f;   // 抬手速度低于此值不启动（px/s）
-    private const float FlingMaxVelocity = 12000f; // 采样抖动限幅（px/s）
-    private const float FlingStopSpeed   = 120f;   // 衰减到此值收尾（px/s）
+    private const int   FlingCapRows     = 20;     // 最高限定：一次最多滑 20 行（超了抬摩擦压缩）
+    private const float FlingFriction    = 0.015f; // ViewConfiguration.getScrollFriction() 的默认值
+    private const float FlingInflection  = 0.35f;  // OverScroller 的 INFLEXION
+    private const float FlingMaxDpSpeed  = 8000f;  // ViewConfiguration.getScaledMaximumFlingVelocity()（dp/s）
     private const int   FlingWarmMaxRows = 20;     // 预判预热上限（HOME 内存 LRU 已放宽到 200 条）
+    private static readonly float FlingDecelRate = (float)(Math.Log(0.78) / Math.Log(0.9)); // ≈2.3582
+    private static float[]? _flingSplinePos;       // 101 点位置表（与 AOSP 同款，首次用时构建）
 
     private readonly List<(long Ticks, float Offset)> _panSamples = [];
     private IDispatcherTimer?        _flingTimer;
-    private float                    _flingVelocity;
-    private long                     _flingLastTicks;
+    private float                    _flingVelocity;    // 非 0 = 正在甩；同时是本次抬手初速
+    private float                    _flingTotalPx;     // 本次总位移（带符号，正 = 往下滚）
+    private float                    _flingDurationMs;  // 本次时长（ms）
+    private long                     _flingStartTicks;  // 本次抬手时刻
+    private float                    _flingStartOffset; // 本次起点偏移
     private CancellationTokenSource? _flingWarmCts;
 
     // 停手后补一次回收：LRU 淘汰只摘引用不 Dispose（见 HomeSpriteCacheService.MemPut 注释），
@@ -753,7 +761,90 @@ public partial class DexPage : ContentPage
         if (dtMs < 8) return 0f; // 样本跨度太短，除出来的速度不可信
 
         float v = (last.Offset - first.Offset) * 1000f / dtMs;
-        return Math.Clamp(v, -FlingMaxVelocity, FlingMaxVelocity);
+        // 上限按系统口径 8000dp/s（此机 density 3.5 → 28000px/s），只用来挡采样抖动
+        float maxV = (float)(DeviceDisplay.MainDisplayInfo.Density * FlingMaxDpSpeed);
+        return Math.Clamp(v, -maxV, maxV);
+    }
+
+    /// <summary>
+    /// AOSP SplineOverScroller 的 101 点位置表：贝塞尔控制点 P1=0.5·INFLEXION、P2=1−(1−INFLEXION)。
+    /// 首次使用时构建一次，之后复用。
+    /// </summary>
+    private static float[] FlingSpline()
+    {
+        if (_flingSplinePos is not null) return _flingSplinePos;
+
+        const int nb = 100;
+        float p1 = 0.5f * FlingInflection;
+        float p2 = 1f - (1f - FlingInflection);
+        var pos = new float[nb + 1];
+        float xMin = 0f;
+        for (int i = 0; i < nb; i++)
+        {
+            float alpha = (float)i / nb;
+            float xMax = 1f, x = 0f, coef = 0f, tx = 0f;
+            for (int guard = 0; guard < 60; guard++)
+            {
+                x    = xMin + (xMax - xMin) / 2f;
+                coef = 3f * x * (1f - x);
+                tx   = coef * ((1f - x) * p1 + x * p2) + x * x * x;
+                if (MathF.Abs(tx - alpha) < 1e-5f) break;
+                if (tx > alpha) xMax = x; else xMin = x;
+            }
+            pos[i] = coef * ((1f - x) * 0.5f + x) + x * x * x;
+        }
+        pos[nb] = 1f;
+        return _flingSplinePos = pos;
+    }
+
+    /// <summary>时间比例 0..1 → 位移比例 0..1（100 段线性插值，与 AOSP 同一做法）。</summary>
+    private static float FlingSplineFrac(float tf)
+    {
+        if (tf <= 0f) return 0f;
+        if (tf >= 1f) return 1f;
+
+        var pos = FlingSpline();
+        float s = tf * 100f;
+        int   idx = (int)s;
+        return pos[idx] + (s - idx) * (pos[idx + 1] - pos[idx]);
+    }
+
+    /// <summary>
+    /// 按系统公式算本次 (总位移px, 时长ms)。超过 capPx 时不砍初速，而是抬高摩擦把两者一起压缩：
+    /// 系统里 D/T 恒等于 0.00035·|v|，与摩擦无关，所以抬手瞬间的速度不会有落差。
+    /// </summary>
+    private (float distPx, float durMs) FlingPlan(float velocity, float capPx)
+    {
+        float ppi    = (float)(DeviceDisplay.MainDisplayInfo.Density * 160.0);
+        float phys   = 9.80665f * 39.37f * ppi * 0.84f;   // 与 Android 的 mPhysicalCoeff 同式
+        float v      = MathF.Abs(velocity);
+        float k      = FlingDecelRate / (FlingDecelRate - 1f);
+        float friction = FlingFriction;
+
+        double DistWith(float f)
+        {
+            float  fc = f * phys;
+            double l  = Math.Log(FlingInflection * v / fc);
+            return fc * Math.Exp(k * l);
+        }
+
+        if (DistWith(friction) > capPx)
+        {
+            float lo = friction, hi = friction;
+            for (int i = 0; i < 24 && DistWith(hi) > capPx && hi < 2f; i++) hi *= 1.5f;
+            for (int i = 0; i < 40 && hi - lo > 1e-6f; i++)
+            {
+                float mid = (lo + hi) / 2f;
+                if (DistWith(mid) > capPx) lo = mid; else hi = mid;
+            }
+            friction = hi;
+        }
+
+        float  fc2 = friction * phys;
+        double l2  = Math.Log(FlingInflection * v / fc2);
+        double d   = fc2 * Math.Exp(k * l2);
+        double t   = 1000.0 * Math.Exp(l2 / (FlingDecelRate - 1f));
+        return ((float)d * MathF.Sign(velocity), (float)t);
     }
 
     private void StartFling(float velocity)
@@ -771,10 +862,23 @@ public partial class DexPage : ContentPage
         }
 
         // 先按预判落点做本地预热：绘制线程只读内存/已有缩略，不预热就会边滑边解码掉帧
-        WarmFlingRange(velocity);
+        var (distPx, durMs) = FlingPlan(velocity, _rowHeight * FlingCapRows);
+        if (durMs <= 0f || MathF.Abs(distPx) < 1f)
+        {
+            ScheduleGcAfterIdle();
+            RequestWindowPreload(allowNetwork: true);
+            return;
+        }
 
-        _flingVelocity  = velocity;
-        _flingLastTicks = Environment.TickCount64;
+        WarmFlingRange(distPx);
+
+        _flingVelocity    = velocity;   // 只作"正在甩"的标记
+        _flingTotalPx     = distPx;
+        _flingDurationMs  = durMs;
+        _flingStartTicks  = Environment.TickCount64;
+        _flingStartOffset = _scrollOffsetPx;
+        DiagLog.Add($"[DEX] fling v={velocity:F0} d={distPx:F0}px dur={durMs:F0}ms "
+                    + $"cap={_rowHeight * FlingCapRows:F0}px");
 
         if (_flingTimer is null)
         {
@@ -789,23 +893,24 @@ public partial class DexPage : ContentPage
     private void OnFlingTick(object? sender, EventArgs e)
     {
         if (_flingVelocity == 0f) { StopFling(requestPreload: true); return; }
+        if (_flingDurationMs <= 0f) { StopFling(requestPreload: true); return; }
 
-        long  now    = Environment.TickCount64;
-        float realDt = (now - _flingLastTicks) / 1000f;
-        _flingLastTicks = now;
-        if (realDt <= 0f) return;
+        // 位移只跟"抬手后经过的时间"有关：掉帧只少画一帧，落点不会缩水
+        float tf = (Environment.TickCount64 - _flingStartTicks) / _flingDurationMs;
+        if (tf >= 1f)
+        {
+            SetScrollOffset(_flingStartOffset + _flingTotalPx);
+            DexCanvas.InvalidateSurface();
+            StopFling(requestPreload: true);
+            return;
+        }
 
-        // 衰减按"真实经过时间"算（掉帧/切后台回来，速度该掉多少掉多少）；
-        // 位移步长单独钳到 33ms 以内，避免一帧跳出几百像素的瞬移感
-        _flingVelocity *= MathF.Exp(-realDt / FlingTau);
-        float step = MathF.Min(realDt, 0.033f);
-
-        float before = _scrollOffsetPx;
-        SetScrollOffset(before + _flingVelocity * step);
+        float target = _flingStartOffset + _flingTotalPx * FlingSplineFrac(tf);
+        SetScrollOffset(target);
         DexCanvas.InvalidateSurface();
 
-        bool hitEdge = MathF.Abs(_scrollOffsetPx - before) < 0.01f; // 被 clamp 贴边：直接停，不回弹
-        if (MathF.Abs(_flingVelocity) < FlingStopSpeed || hitEdge)
+        // 被 clamp 贴边（列表到头）：直接停，不回弹
+        if (MathF.Abs(_scrollOffsetPx - target) > 0.5f)
             StopFling(requestPreload: true);
     }
 
@@ -863,19 +968,19 @@ public partial class DexPage : ContentPage
     }
 
     /// <summary>
-    /// 惯性总位移 = v0·τ（指数衰减积分）。按落点把要滑到的行提前解码进图鉴专用缓存，
+    /// 惯性总位移（由系统公式算出，见 FlingPlan）按落点把要滑到的行提前解码进图鉴专用缓存，
     /// 走的是 TryDecodeForPool（读盘 + 直接按 256 缩放解码，不联网、不写全局 LRU），范围封顶 20 行。
     /// </summary>
-    private void WarmFlingRange(float velocity)
+    private void WarmFlingRange(float distPx)
     {
         var (first, last) = VisibleRows();
         if (last < first || _rowHeight <= 0) return;
 
-        int rows = (int)MathF.Ceiling(MathF.Abs(velocity) * FlingTau / _rowHeight) + 1;
+        int rows = (int)MathF.Ceiling(MathF.Abs(distPx) / _rowHeight) + 1;
         rows = Math.Clamp(rows, 1, FlingWarmMaxRows);
 
-        int f = velocity > 0 ? first : first - rows;
-        int l = velocity > 0 ? last + rows : last;
+        int f = distPx > 0 ? first : first - rows;
+        int l = distPx > 0 ? last + rows : last;
         f = Math.Max(0, f);
         l = Math.Min(TotalRows - 1, l);
         if (l < f) return;
