@@ -36,6 +36,7 @@ public static class DualSimHost
         view.SlotTapped   += i => { try { Sink?.OnSecondarySlotTap(i); } catch (Exception ex) { DiagLog.Add($"[DUAL] slot tap FAIL: {ex.Message}"); } };
         view.SlotHold     += i => { try { Sink?.OnSecondarySlotHold(i); } catch (Exception ex) { DiagLog.Add($"[DUAL] slot hold FAIL: {ex.Message}"); } };
         view.MenuRowTapped += i => { try { Sink?.OnSecondaryMenuTap(i); } catch (Exception ex) { DiagLog.Add($"[DUAL] menu tap FAIL: {ex.Message}"); } };
+        view.MenuTileTapped += t => { try { Sink?.OnSecondaryMenuTileTap(t); } catch (Exception ex) { DiagLog.Add($"[DUAL] tile tap FAIL: {ex.Message}"); } };
 
         return view;
     }

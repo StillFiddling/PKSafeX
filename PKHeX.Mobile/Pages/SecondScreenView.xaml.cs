@@ -75,6 +75,9 @@ public partial class SecondScreenView : ContentView
     /// <summary>下屏存档列表某一行被轻点（index = 行号）。</summary>
     public event Action<int>? MenuRowTapped;
 
+    /// <summary>下屏五个功能键被轻点（0=礼包 1=导出 2=箱子 3=银行 4=图鉴，与 MainPage.ActivateTile 同编号）。</summary>
+    public event Action<int>? MenuTileTapped;
+
     private void OnBoxCanvasTouch(object? sender, SkiaSharp.Views.Maui.SKTouchEventArgs e)
     {
         switch (e.ActionType)
@@ -144,11 +147,26 @@ public partial class SecondScreenView : ContentView
         return -1;
     }
 
-    private void OnMenuSaveRowTapped(object? sender, TappedEventArgs e)
+    /// <summary>
+    /// 存档列表点选：套用竖屏逻辑（选中即打开）。点完把选中清掉，
+    /// 否则同一行第二次点不会再触发 SelectionChanged。
+    /// </summary>
+    private void OnMenuSaveSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
+        var item = e.CurrentSelection.Count > 0 ? e.CurrentSelection[0] : null;
+        if (MenuSavesList.SelectedItem is not null) MenuSavesList.SelectedItem = null;
+        if (item is null) return;
         if (MenuSavesList.ItemsSource is not IList<object> saves) return;
-        int idx = e.Parameter is null ? -1 : saves.IndexOf(e.Parameter);
+
+        int idx = saves.IndexOf(item);
+        DiagLog.Add($"[DUAL] menu row idx={idx} item={item.GetType().Name}");
         if (idx >= 0) MenuRowTapped?.Invoke(idx);
+    }
+
+    /// <summary>五个功能键：编号与竖屏 MainPage.ActivateTile 完全一致，动作也走同一套。</summary>
+    private void OnMenuTileTapped(object? sender, TappedEventArgs e)
+    {
+        if (e.Parameter is string s && int.TryParse(s, out var tile)) MenuTileTapped?.Invoke(tile);
     }
 
 

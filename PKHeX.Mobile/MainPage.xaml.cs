@@ -1631,6 +1631,13 @@ public partial class MainPage : ContentPage, ISecondaryInputSink
         return true;
     }
 
+    // 下屏五个功能键：直接套用竖屏同一套动作（ActivateTile），不另写一份逻辑。
+    bool ISecondaryInputSink.OnSecondaryMenuTileTap(int tile)
+    {
+        ActivateTile(tile);
+        return true;
+    }
+
     private void OnHeroCardTapped(object? sender, TappedEventArgs e) => ActivatePrimaryButton();
     private void OnBoxesTapped(object? sender, EventArgs e) => ActivateTile(2);
     private void OnSettingsTapped(object? sender, EventArgs e) => _ = NavigateTo(nameof(SettingsPage));

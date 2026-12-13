@@ -694,7 +694,8 @@
 
             <!-- Save card list -->
             <CollectionView x:Name="MenuSavesList" Grid.Row="1"
-                            SelectionMode="None"
+                            SelectionMode="Single"
+                            SelectionChanged="OnMenuSaveSelectionChanged"
                             BackgroundColor="Transparent"
                             Margin="14,0">
                 <CollectionView.EmptyView>
@@ -707,11 +708,6 @@
                 <CollectionView.ItemTemplate>
                     <DataTemplate>
                         <Grid Margin="0,0,0,8">
-                            <!-- 双屏测试模式下可点选存档（CommandParameter 用整项，回推时再换成索引） -->
-                            <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnMenuSaveRowTapped"
-                                                      CommandParameter="{Binding .}" />
-                            </Grid.GestureRecognizers>
                             <Border StrokeShape="RoundRectangle 14"
                                     BackgroundColor="{Binding CardBackground}"
                                     Stroke="{Binding CardStroke}"
@@ -765,6 +761,9 @@
                             BackgroundColor="{DynamicResource ThCardBg}"
                             Stroke="{DynamicResource ThTileStroke}" StrokeThickness="1"
                             Padding="0" HeightRequest="70">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnMenuTileTapped" CommandParameter="2" />
+                        </Border.GestureRecognizers>
                         <VerticalStackLayout Spacing="5" VerticalOptions="Center" HorizontalOptions="Center">
                             <Border StrokeShape="RoundRectangle 9" Stroke="Transparent" BackgroundColor="#1F3B8BFF"
                                     WidthRequest="34" HeightRequest="34" HorizontalOptions="Center">
@@ -780,6 +779,9 @@
                             BackgroundColor="{DynamicResource ThCardBg}"
                             Stroke="{DynamicResource ThTileStroke}" StrokeThickness="1"
                             Padding="0" HeightRequest="70">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnMenuTileTapped" CommandParameter="0" />
+                        </Border.GestureRecognizers>
                         <VerticalStackLayout Spacing="5" VerticalOptions="Center" HorizontalOptions="Center">
                             <Border StrokeShape="RoundRectangle 9" Stroke="Transparent" BackgroundColor="#1FFF6B9D"
                                     WidthRequest="34" HeightRequest="34" HorizontalOptions="Center">
@@ -795,6 +797,9 @@
                             BackgroundColor="{DynamicResource ThCardBg}"
                             Stroke="{DynamicResource ThTileStroke}" StrokeThickness="1"
                             Padding="0" HeightRequest="70">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnMenuTileTapped" CommandParameter="1" />
+                        </Border.GestureRecognizers>
                         <VerticalStackLayout Spacing="5" VerticalOptions="Center" HorizontalOptions="Center">
                             <Border StrokeShape="RoundRectangle 9" Stroke="Transparent" BackgroundColor="#1F34D990"
                                     WidthRequest="34" HeightRequest="34" HorizontalOptions="Center">
@@ -810,6 +815,9 @@
                             BackgroundColor="{DynamicResource ThCardBg}"
                             Stroke="{DynamicResource ThTileStroke}" StrokeThickness="1"
                             Padding="0" HeightRequest="70">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnMenuTileTapped" CommandParameter="3" />
+                        </Border.GestureRecognizers>
                         <VerticalStackLayout Spacing="5" VerticalOptions="Center" HorizontalOptions="Center">
                             <Border StrokeShape="RoundRectangle 9" Stroke="Transparent" BackgroundColor="#1FA78BFA"
                                     WidthRequest="34" HeightRequest="34" HorizontalOptions="Center">
@@ -825,6 +833,9 @@
                             BackgroundColor="{DynamicResource ThCardBg}"
                             Stroke="{DynamicResource ThTileStroke}" StrokeThickness="1"
                             Padding="0" HeightRequest="70">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnMenuTileTapped" CommandParameter="4" />
+                        </Border.GestureRecognizers>
                         <VerticalStackLayout Spacing="5" VerticalOptions="Center" HorizontalOptions="Center">
                             <Border StrokeShape="RoundRectangle 9" Stroke="Transparent"
                                     BackgroundColor="{DynamicResource ThIconBgPurple}"
