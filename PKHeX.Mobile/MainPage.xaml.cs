@@ -11,7 +11,7 @@ using SkiaSharp.Views.Maui;
 
 namespace PKHeX.Mobile;
 
-public partial class MainPage : ContentPage
+public partial class MainPage : ContentPage, ISecondaryInputSink
 {
     private readonly ISecondaryDisplay _secondary;
     private readonly SessionState _session;
@@ -1620,6 +1620,15 @@ public partial class MainPage : ContentPage
             SetCardCursor(_saveCards.IndexOf(vm));
             _ = LoadSaveAsync(vm.Entry);
         }
+    }
+
+    // 下屏触摸（1.4.0 方案 A）：下屏存档列表被轻点时打开对应存档，等价于点主屏卡片。
+    bool ISecondaryInputSink.OnSecondaryMenuTap(int index)
+    {
+        if ((uint)index >= (uint)_saveCards.Count) return false;
+        SetCardCursor(index);
+        _ = LoadSaveAsync(_saveCards[index].Entry);
+        return true;
     }
 
     private void OnHeroCardTapped(object? sender, TappedEventArgs e) => ActivatePrimaryButton();

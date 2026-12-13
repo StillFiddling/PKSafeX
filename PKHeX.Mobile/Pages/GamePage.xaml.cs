@@ -11,7 +11,7 @@ using static PKHeX.Mobile.Services.ThemeService;
 
 namespace PKHeX.Mobile.Pages;
 
-public partial class GamePage : ContentPage
+public partial class GamePage : ContentPage, ISecondaryInputSink
 {
     private const int Columns = 6;
     private const int Rows    = 5;
@@ -1914,6 +1914,29 @@ public partial class GamePage : ContentPage
                 _tapSeq++;
                 break;
         }
+    }
+
+    // 下屏触摸（1.4.0 方案 A）：下屏视图做命中判定后回调到这里，
+    // 语义与手柄 A / 主屏触屏完全一致，不动存档数据本身。
+    bool ISecondaryInputSink.OnSecondarySlotTap(int index)
+    {
+        if (_sav is null) return false;
+        int max = _searchMode ? _searchResults.Length : _currentBox.Length;
+        if ((uint)index >= (uint)max) return false;
+
+        PrimaryActionAt(index);
+        return true;
+    }
+
+    bool ISecondaryInputSink.OnSecondarySlotHold(int index)
+    {
+        if (_sav is null) return false;
+        if (_searchMode || _moveMode) return false;
+        if ((uint)index >= (uint)_currentBox.Length) return false;
+
+        _cursorSlot = index;
+        OpenCursorDetail();
+        return true;
     }
 
     private int HitSlotAt(SkiaSharp.SKPoint p)

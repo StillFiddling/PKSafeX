@@ -52,6 +52,106 @@ public partial class SecondScreenView : ContentView
     private SKRect[] _bankSlotRects  = [];
     private int      _lastBankW, _lastBankH;
 
+    // ──────────────────────────────────────────────
+    //  Touch input（双屏测试模式：下屏可触摸）
+    //  语义与 GamePage.OnBoxTouch 一致：轻点=抓取/放入，长按=详情。
+    //  这里只负责命中与手势判定，真正的动作由当前页（ISecondaryInputSink）执行，
+    //  避免视图自己维护一份存档状态。
+    // ──────────────────────────────────────────────
+
+    private const int   TouchHoldMs = 350;
+    private const float TouchSlopDp = 8f;
+    private float   _touchSlopPx = 28f;
+    private SKPoint _touchDownPt;
+    private bool    _touchPressed, _touchMoved, _touchHoldFired;
+    private int     _touchSeq, _touchDownIdx = -1;
+
+    /// <summary>下屏箱子格子被轻点（index = 槽位）。</summary>
+    public event Action<int>? SlotTapped;
+
+    /// <summary>下屏箱子格子被长按（详情）。</summary>
+    public event Action<int>? SlotHold;
+
+    /// <summary>下屏存档列表某一行被轻点（index = 行号）。</summary>
+    public event Action<int>? MenuRowTapped;
+
+    private void OnBoxCanvasTouch(object? sender, SkiaSharp.Views.Maui.SKTouchEventArgs e)
+    {
+        switch (e.ActionType)
+        {
+            case SkiaSharp.Views.Maui.SKTouchAction.Pressed:
+            {
+                _touchPressed   = true;
+                _touchMoved     = false;
+                _touchHoldFired = false;
+                _touchDownPt    = e.Location;
+                float density   = (float)DeviceDisplay.MainDisplayInfo.Density;
+                _touchSlopPx    = (density > 0f ? density : 1f) * TouchSlopDp;
+
+                int seq = ++_touchSeq;
+                int idx = HitSlotAt(e.Location);
+                _touchDownIdx = idx;
+                if (idx >= 0)
+                {
+                    Dispatcher.StartTimer(TimeSpan.FromMilliseconds(TouchHoldMs), () =>
+                    {
+                        if (seq != _touchSeq) return false;
+                        if (!_touchPressed || _touchMoved || _touchHoldFired) return false;
+                        _touchHoldFired = true;
+                        SlotHold?.Invoke(idx);
+                        return false;
+                    });
+                }
+                e.Handled = true;
+                break;
+            }
+
+            case SkiaSharp.Views.Maui.SKTouchAction.Moved:
+                if (_touchPressed)
+                {
+                    float dx = e.Location.X - _touchDownPt.X, dy = e.Location.Y - _touchDownPt.Y;
+                    if (dx * dx + dy * dy > _touchSlopPx * _touchSlopPx) _touchMoved = true;
+                }
+                break;
+
+            case SkiaSharp.Views.Maui.SKTouchAction.Released:
+            {
+                bool tap = _touchPressed && !_touchMoved && !_touchHoldFired;
+                _touchPressed = false;
+                _touchSeq++;
+                if (tap)
+                {
+                    int hit = HitSlotAt(e.Location);
+                    if (hit < 0) hit = _touchDownIdx;   // 落在格子缝隙里用按下时的格子兜底
+                    if (hit >= 0) SlotTapped?.Invoke(hit);
+                }
+                e.Handled = true;
+                break;
+            }
+
+            case SkiaSharp.Views.Maui.SKTouchAction.Cancelled:
+                _touchPressed = false;
+                _touchSeq++;
+                break;
+        }
+    }
+
+    private int HitSlotAt(SKPoint p)
+    {
+        int max = Math.Min(_box.Length, _slotRects.Length);
+        for (int i = 0; i < max; i++)
+            if (_slotRects[i].Contains(p.X, p.Y)) return i;
+        return -1;
+    }
+
+    private void OnMenuSaveRowTapped(object? sender, TappedEventArgs e)
+    {
+        if (MenuSavesList.ItemsSource is not IList<object> saves) return;
+        int idx = e.Parameter is null ? -1 : saves.IndexOf(e.Parameter);
+        if (idx >= 0) MenuRowTapped?.Invoke(idx);
+    }
+
+
     public SecondScreenView()
     {
         InitializeComponent();

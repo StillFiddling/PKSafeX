@@ -21,9 +21,24 @@ public static class DualSimHost
     private static Grid?             _wrapper;
 
     /// <summary>唯一的副屏视图实例（懒建，首次调用须在主线程）。</summary>
-    public static SecondScreenView View => _view ??= new SecondScreenView();
+    public static SecondScreenView View => _view ??= CreateView();
 
     public static bool IsAttached => _page is not null;
+
+    /// <summary>当前挂在下屏的页面；它同时是下屏触摸动作的接收方。</summary>
+    private static ISecondaryInputSink? Sink => _page as ISecondaryInputSink;
+
+    private static SecondScreenView CreateView()
+    {
+        var view = new SecondScreenView();
+
+        // 下屏触摸（1.4.0 方案 A）：视图只判定命中，动作交给当前页面。
+        view.SlotTapped   += i => { try { Sink?.OnSecondarySlotTap(i); } catch (Exception ex) { DiagLog.Add($"[DUAL] slot tap FAIL: {ex.Message}"); } };
+        view.SlotHold     += i => { try { Sink?.OnSecondarySlotHold(i); } catch (Exception ex) { DiagLog.Add($"[DUAL] slot hold FAIL: {ex.Message}"); } };
+        view.MenuRowTapped += i => { try { Sink?.OnSecondaryMenuTap(i); } catch (Exception ex) { DiagLog.Add($"[DUAL] menu tap FAIL: {ex.Message}"); } };
+
+        return view;
+    }
 
     /// <summary>把指定页切成上/下两区，并在下半屏挂载副屏视图。重复调用同一页是空操作。</summary>
     public static void Attach(ContentPage page)

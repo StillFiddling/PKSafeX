@@ -42,8 +42,9 @@
                 </Border>
             </Grid>
 
-            <!-- Box grid canvas -->
-            <skia:SKCanvasView Grid.Row="1" x:Name="BoxCanvas" PaintSurface="OnBoxPaint" />
+            <!-- Box grid canvas（双屏测试模式下可触摸：轻点=抓/放，长按=详情） -->
+            <skia:SKCanvasView Grid.Row="1" x:Name="BoxCanvas" PaintSurface="OnBoxPaint"
+                               EnableTouchEvents="True" Touch="OnBoxCanvasTouch" />
 
             <!-- Info bar -->
             <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Padding="16,8,16,12">
@@ -706,6 +707,11 @@
                 <CollectionView.ItemTemplate>
                     <DataTemplate>
                         <Grid Margin="0,0,0,8">
+                            <!-- 双屏测试模式下可点选存档（CommandParameter 用整项，回推时再换成索引） -->
+                            <Grid.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnMenuSaveRowTapped"
+                                                      CommandParameter="{Binding .}" />
+                            </Grid.GestureRecognizers>
                             <Border StrokeShape="RoundRectangle 14"
                                     BackgroundColor="{Binding CardBackground}"
                                     Stroke="{Binding CardStroke}"
