@@ -684,6 +684,7 @@ public partial class MainPage : ContentPage
             RootGrid.ColumnDefinitions[1].Width = new GridLength(0);
             Grid.SetRow(BottomPanel, 1);
             Grid.SetColumn(BottomPanel, 0);
+            BottomPanel.IsVisible = true;   // 应用内上下分区：下屏就是这块，必须显示
             HeroPanel.MinimumHeightRequest = 0;
             return;
         }

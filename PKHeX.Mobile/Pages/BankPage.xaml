@@ -9,7 +9,7 @@
              BackgroundColor="{DynamicResource ThPageBg}">
 
     <!-- 外层 Grid：详情浮层是 RootGrid 的兄弟，避免底部被溢出裁掉 -->
-    <Grid>
+    <Grid x:Name="ShellGrid" RowDefinitions="*">
         <Grid x:Name="RootGrid" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto"
               BackgroundColor="{DynamicResource ThPageBg}">
 

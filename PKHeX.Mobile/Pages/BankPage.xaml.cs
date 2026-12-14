@@ -74,16 +74,16 @@ public partial class BankPage : ContentPage
         _isLandscape = landscape;
         _layoutApplied = true;
 
-        // 1.4.0 双屏：上屏 = 存档头 + ◀▶ 换箱 + 悬停信息，下屏 = 横屏单栏那套银行页
-        // （换箱导航 + 银行网格 + 底栏功能徽章）。版式直接复用横屏单栏，再切成上下两行，
-        // 不另写一套双屏操作逻辑。
+        // 1.4.0 双屏（新口径）：上屏 = 横屏整栏整页（换箱导航 + 银行网格 + 底栏徽章，功能全保留），
+        // 下屏 = 当前选中那只的详情（把横屏详情浮层常驻到下半屏）。
+        // 版式完全复用横屏那一套，不另写双屏操作逻辑。
         bool dual = AppFlags.DualScreenTest;
 
         if (landscape || dual)
         {
-            HeaderRow.IsVisible    = dual;      // 双屏才把存档头留在上屏
+            HeaderRow.IsVisible    = false;     // 横屏整页不占存档大条
             BoxTopSpacer.IsVisible = false;
-            BankInfoBar.IsVisible  = dual;      // 双屏把悬停信息搬上屏
+            BankInfoBar.IsVisible  = false;     // 悬停信息走画布内提示，不占行
             LsBottomBar.IsVisible  = true;
             NavRow.Padding         = new Thickness(12, 2, 12, 2);
 
@@ -132,13 +132,36 @@ public partial class BankPage : ContentPage
 
         if (dual)
         {
-            // 上屏：存档头（Auto）+ 换箱导航（Auto）+ 悬停信息（占掉上半剩余高度）
-            // 下屏：银行网格（Star）+ 底栏徽章（Auto）
-            RootGrid.RowDefinitions[2].Height = new GridLength(0);
-            RootGrid.RowDefinitions[3].Height = GridLength.Star;
-            RootGrid.RowDefinitions[4].Height = GridLength.Star;
-            Grid.SetRow(BankInfoBar, 3);
-            BankInfoBar.VerticalOptions = LayoutOptions.Center;
+            // 上下两区：上屏整页 = RootGrid（行结构与横屏单栏一致），下屏 = 详情常驻
+            ShellGrid.RowDefinitions.Clear();
+            ShellGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
+            ShellGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
+            Grid.SetRow(RootGrid, 0);
+            Grid.SetRow(DetailOverlay, 1);
+            Grid.SetRowSpan(BankMenuOverlay, 2);      // 菜单仍盖整页
+
+            DetailOverlay.IsVisible        = true;
+            DetailOverlay.InputTransparent = false;
+            DetailScrim.IsVisible          = false;
+            DetailPanel.HorizontalOptions  = LayoutOptions.Fill;
+            DetailPanel.VerticalOptions    = LayoutOptions.Fill;
+            DetailPanel.Margin             = new Thickness(6, 4, 6, 6);
+            DetailPanel.Opacity            = 1;
+            DetailPanel.Scale              = 1;
+            DetailPanel.TranslationY       = 0;
+        }
+        else
+        {
+            ShellGrid.RowDefinitions.Clear();
+            ShellGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
+            Grid.SetRow(RootGrid, 0);
+            Grid.SetRow(DetailOverlay, 0);
+            Grid.SetRowSpan(BankMenuOverlay, 1);
+            DetailScrim.IsVisible         = true;
+            DetailPanel.Margin            = default;
+            DetailPanel.HorizontalOptions = LayoutOptions.Center;
+            DetailPanel.VerticalOptions   = LayoutOptions.Center;
+            if (!_detailVisible) DetailOverlay.IsVisible = false;
         }
 
         // 横幅的可视状态依赖 _isLandscape（旧代码在 OnAppearing 里早于布局调用，横屏进场会闪一帧）

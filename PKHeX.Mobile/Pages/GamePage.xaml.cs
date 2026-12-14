@@ -258,7 +258,8 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
         if (!journalPending && _session.PendingMove is null && !_session.PendingFromBank)
             _ = CheckStaleOnEnterAsync();
 
-        _isPhone = !_secondary.IsAvailable;
+        // 双屏测试（1.4.0 应用内上下分区）也走手机那套详情/浮层逻辑，只是把详情停在下半屏。
+        _isPhone = !_secondary.IsAvailable || AppFlags.DualScreenTest;
 
         // 从编辑器/银行返回：清掉残留选中态与浮层位移，避免"再点同格直跳编辑器"和卡片贴底
         DeselectSlot();
@@ -326,20 +327,20 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
         _secondary.Show();
 
         // Apply layout for current device mode and orientation
-        if (_isPhone)
+        if (_isPhone && !AppFlags.DualScreenTest)
             ApplyPhoneLayout(Width > Height);
         else if (AppFlags.DualScreenTest)
         {
-            // 1.4.0 双屏：上屏 = 横屏时被隐掉的训练家/详情面板；下屏 = 横屏单栏那套页面
-            // （◀▶ 换箱 + 箱子网格 + 底栏功能徽章）。直接复用横屏单栏版式再切成上下两行，
-            // 不另写一套双屏操作逻辑。
+            // 1.4.0 双屏：上屏 = 横屏单栏整页（◀▶ 换箱 + 搜索 + 箱子网格 + 底栏功能徽章），
+            // 下屏 = 手机那套宝可梦详情常驻（点格子即刷新，不再是弹层）。
             ApplyPhoneLayout(true);
-            RootGrid.RowSpacing                    = 2;
-            RootGrid.RowDefinitions[0].Height      = GridLength.Star;
-            RootGrid.RowDefinitions[1].Height      = GridLength.Star;
-            Grid.SetRow(BottomGrid, 1);
+            RootGrid.RowSpacing               = 2;
+            RootGrid.RowDefinitions[0].Height = GridLength.Star;
+            RootGrid.RowDefinitions[1].Height = GridLength.Star;
+            Grid.SetRow(BottomGrid, 0);
             Grid.SetColumn(BottomGrid, 0);
-            TopScreenPanel.IsVisible               = true;
+            TopScreenPanel.IsVisible          = false;
+            DockDetailToBottom();
         }
         else
         {
@@ -486,10 +487,31 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
     protected override void OnSizeAllocated(double width, double height)
     {
         base.OnSizeAllocated(width, height);
+        if (AppFlags.DualScreenTest) return;    // 双屏上下分区不随转屏重排
         if (!_isPhone || width <= 0 || height <= 0) return;
         bool landscape = width > height;
         if (landscape != _isLandscapePhone)
             ApplyPhoneLayout(landscape);
+    }
+
+    /// <summary>
+    /// 双屏（1.4.0）：把手机那套详情卡片从「弹层」改成「常驻下半屏」。
+    /// 控件不复制，只是换了行列归属并去掉遮罩/动画。
+    /// </summary>
+    private void DockDetailToBottom()
+    {
+        Grid.SetRow(PhoneDetailSheet, 1);
+        Grid.SetRowSpan(PhoneDetailSheet, 1);
+        PhoneDetailSheet.InputTransparent = false;
+        PhoneDetailSheet.IsVisible        = true;
+        PhoneSheetScrim.IsVisible         = false;   // 半屏常驻不需要遮罩
+        PhoneSheetScrim.InputTransparent  = true;
+        PhoneSheetPanel.HorizontalOptions = LayoutOptions.Fill;
+        PhoneSheetPanel.VerticalOptions   = LayoutOptions.Fill;
+        PhoneSheetPanel.Margin            = new Thickness(6, 2, 6, 6);
+        PhoneSheetPanel.Opacity           = 1;
+        PhoneSheetPanel.Scale             = 1;
+        PhoneSheetPanel.TranslationY      = 0;
     }
 
     /// <summary>
@@ -2617,6 +2639,16 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
         _ = PhoneSheetScroll.ScrollToAsync(0, 0, false);
         PrefetchCry(pk);   // 后台预取叫声，避免第一次按 R 等网络
 
+        if (AppFlags.DualScreenTest)
+        {
+            // 双屏：详情常驻下半屏，不做遮罩/淡入，选中即换内容
+            PhoneDetailSheet.InputTransparent = false;
+            PhoneSheetPanel.Opacity = 1;
+            PhoneSheetPanel.Scale   = 1;
+            _phoneSheetVisible = true;
+            return;
+        }
+
         PhoneSheetPanel.TranslationY = 0;   // 兜底：清掉历史位移残留
         PhoneDetailSheet.InputTransparent = false;
         PhoneSheetScrim.InputTransparent  = false;
@@ -2638,6 +2670,14 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
     private async Task HidePhoneDetailSheetAsync()
     {
         if (!_phoneSheetVisible) return;
+        if (AppFlags.DualScreenTest)
+        {
+            // 双屏：下屏常驻详情，取消选中不把下半屏清空，留着上一只的内容
+            _phoneSheetVisible = false;
+            _sheetRepeat.Stop();
+            _sheetEditFocused  = false;
+            return;
+        }
         int seq = ++PhoneSheetSeq;
         _phoneSheetVisible = false;
         _sheetRepeat.Stop();
@@ -2751,6 +2791,17 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
     /// <summary>卡片宽度：宽 min(屏宽×0.92, 560)（横竖屏相同）。竖屏高度先复位，由 ApplySheetHeight 量出后写回。</summary>
     private void ApplySheetSize()
     {
+        if (AppFlags.DualScreenTest)
+        {
+            // 双屏：卡片铺满下半屏，由外层 Grid 决定尺寸
+            PhoneSheetPanel.WidthRequest         = -1;
+            PhoneSheetPanel.HeightRequest        = -1;
+            PhoneSheetPanel.MaximumHeightRequest = double.PositiveInfinity;
+            PhoneSheetPanel.MinimumHeightRequest = -1;
+            _sheetMaxH = 0;
+            _sheetCardH = 0;
+            return;
+        }
         double w = Width  > 0 ? Width  : (Window?.Width  ?? 400);
         double h = Height > 0 ? Height : (Window?.Height ?? 700);
         PhoneSheetPanel.WidthRequest = Math.Min(w * 0.92, 560);

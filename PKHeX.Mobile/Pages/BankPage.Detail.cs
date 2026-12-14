@@ -55,6 +55,19 @@ public partial class BankPage
                 CryService.Prefetch(CryService.Slug(en[pk.Species]));
         }
 
+        if (AppFlags.DualScreenTest)
+        {
+            // 双屏：详情常驻下半屏，不做遮罩/淡入，选中即换内容
+            DetailOverlay.IsVisible        = true;
+            DetailOverlay.InputTransparent = false;
+            DetailScrim.IsVisible          = false;
+            DetailPanel.Opacity            = 1;
+            DetailPanel.Scale              = 1;
+            DetailPanel.TranslationY       = 0;
+            _detailVisible = true;
+            return;
+        }
+
         DetailPanel.TranslationY = 0;
         DetailScrim.Opacity      = 0;
         DetailPanel.Opacity      = 0;
@@ -72,6 +85,13 @@ public partial class BankPage
     private async Task HideDetailAsync()
     {
         if (!_detailVisible) return;
+        if (AppFlags.DualScreenTest)
+        {
+            // 双屏：下屏常驻详情，取消选中不把下半屏清空，留着上一只的内容
+            _detailVisible = false;
+            _detailRepeat.Stop();
+            return;
+        }
         int seq = ++_detailSeq;
         _detailVisible = false;
         _detailRepeat.Stop();
@@ -142,6 +162,17 @@ public partial class BankPage
     /// </summary>
     private void ApplyDetailSheetSize()
     {
+        if (AppFlags.DualScreenTest)
+        {
+            // 双屏：卡片铺满下半屏，由外层 Grid 决定尺寸
+            DetailPanel.WidthRequest         = -1;
+            DetailPanel.HeightRequest        = -1;
+            DetailPanel.MaximumHeightRequest = double.PositiveInfinity;
+            DetailPanel.MinimumHeightRequest = -1;
+            _detailMaxH  = 0;
+            _detailCardH = 0;
+            return;
+        }
         double w = Width  > 0 ? Width  : (Window?.Width  ?? 400);
         double h = Height > 0 ? Height : (Window?.Height ?? 700);
         DetailPanel.WidthRequest = Math.Min(w * 0.92, 560);
@@ -170,6 +201,7 @@ public partial class BankPage
     /// </summary>
     private void ApplyDetailSheetHeight()
     {
+        if (AppFlags.DualScreenTest) { _detailCardH = 0; return; }   // 双屏铺满下半屏，不量高
         if (_isLandscape) { _detailCardH = DetailPanel.HeightRequest; return; }
 
         double maxH  = _detailMaxH > 0 ? _detailMaxH : 700;
