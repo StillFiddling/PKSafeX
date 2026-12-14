@@ -41,6 +41,7 @@ public partial class MysteryGiftDBPage : ContentPage
         ApplyFilter();
         UpdateSupportBanner();
         StartShinySpriteTopUps();
+        ApplyGiftDualFrame();
     }
 
     /// <summary>
@@ -113,6 +114,20 @@ public partial class MysteryGiftDBPage : ContentPage
     private int _orientToken;
     private int _topIndex;
 
+    // ── 双屏模拟：整页缩进上屏 16:9，下屏留黑（1.4.0 比例测试） ──
+    private readonly DualScreenSinglePageHost _dualHost = new();
+
+    private void ApplyGiftDualFrame(double width = 0, double height = 0)
+    {
+        if (!AppFlags.DualScreenTest) return;
+
+        // 屏框宽度固定按横屏逻辑宽布局，这里必须钉死横屏，别让整屏竖屏尺寸把右栏关掉
+        _landscape = true;
+        _orientToken++;
+        ApplyOrientationLayout(true);
+        _dualHost.Apply(this, width, height);
+    }
+
     /// <summary>方向滞回阈值：长短边差不到 20% 就当「中间态」，保持原方向不动。</summary>
     private const double OrientRatio = 1.2;
 
@@ -120,6 +135,13 @@ public partial class MysteryGiftDBPage : ContentPage
     {
         base.OnSizeAllocated(width, height);
         if (width <= 0 || height <= 0) return;
+
+        // 双屏模拟：尺寸固定死在屏框上，不再按整屏尺寸判横竖屏（否则会被判成竖屏把右栏关掉）
+        if (AppFlags.DualScreenTest)
+        {
+            ApplyGiftDualFrame(width, height);
+            return;
+        }
 
         // 不用计时器猜方向：转屏过程中会连着来几个中间尺寸（如 375×340），
         // 那些尺寸长短边差不多，用倍数阈值直接挡住；
