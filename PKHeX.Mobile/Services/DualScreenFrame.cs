@@ -61,6 +61,27 @@ public static class DualScreenFrame
         content.Scale   = frameW / designW;
     }
 
+    /// <summary>
+    /// 按「屏框高度」定比例：内容高度 = 框高，宽度按框的宽高比铺满，整体不缩放（Scale=1）。
+    /// 这样内容和真机分辨率/CDPI 无关 —— 不管真机是 1080×1920 还是别的，上屏内容的字号、
+    /// 图标、间距都按「框高」这一个量等比走动，不会再被固定的设计稿宽度（814）压小。
+    /// </summary>
+    public static void FitByHeight(Grid host, View content, double frameW, double frameH)
+    {
+        if (frameW <= 0 || frameH <= 0) return;
+
+        host.WidthRequest  = frameW;
+        host.HeightRequest = frameH;
+
+        content.WidthRequest      = frameW;     // 框已经是目标宽高比，宽=框宽、高=框高即等比铺满
+        content.HeightRequest     = frameH;
+        content.HorizontalOptions = LayoutOptions.Fill;
+        content.VerticalOptions   = LayoutOptions.Fill;
+        content.AnchorX = 0.5;
+        content.AnchorY = 0.5;
+        content.Scale   = 1;
+    }
+
     /// <summary>恢复内容在普通布局下的尺寸约束（退出双屏模拟时调用）。</summary>
     public static void Unfit(View content)
     {
@@ -111,14 +132,19 @@ public sealed class DualScreenSinglePageHost
     /// </summary>
     public void Apply(ContentPage page, double width = 0, double height = 0)
     {
+        // 舞台是页面内容的子布局，坐标系就是「页面内容区」，所以尺寸必须以页面为准。
+        // （之前优先取 Window：Window 含状态栏/导航栏，比内容区高，舞台整体下移、比例看着不对。）
         double pw = width  > 0 ? width  : page.Width;
         double ph = height > 0 ? height : page.Height;
 
-        var win = page.Window;
-        if (win is not null && win.Width > 0 && win.Height > 0)
+        if (pw <= 0 || ph <= 0)
         {
-            pw = win.Width;
-            ph = win.Height;
+            var win = page.Window;
+            if (win is not null && win.Width > 0 && win.Height > 0)
+            {
+                pw = win.Width;
+                ph = win.Height;
+            }
         }
         if (pw <= 0) pw = 375;
         if (ph <= 0) ph = 814;
@@ -147,6 +173,8 @@ public sealed class DualScreenSinglePageHost
         if (_rail is not null && _railParent is not null
             && _railParent.ColumnDefinitions.Count > _railColumn)
             _railParent.ColumnDefinitions[_railColumn].Width = new GridLength(0);
+
+        DiagLog.Add($"[DUAL] {page.GetType().Name} pw={pw:F0} ph={ph:F0} sh={sh:F0} top={wTop:F0} bot={wBottom:F0} y={yTop:F0} rail={( _rail is null ? "no" : "yes")}");
     }
 
     /// <summary>把页级浮层（存档切换等）挂进下屏，跟下屏一起缩放。</summary>

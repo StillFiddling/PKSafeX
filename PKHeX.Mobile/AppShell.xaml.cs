@@ -38,11 +38,15 @@ public partial class AppShell : Shell
                 // 不再交给 DualSimHost 搬内容、挂 SecondScreenView。
                 // 图鉴也排除：它按自身可用宽高判横竖屏并重排，被切成上下两块后高度不够判成竖屏、
                 // 重排又改尺寸，会无限来回翻转（test5 真机问题 3）。图鉴先按普通整页用。
+                // 神秘礼物页也排除了：它自己用 DualScreenSinglePageHost 排上下两块，
+                // 若再被 DualSimHost 接管，上半屏塞页面、下半屏塞 SecondScreenView（旧副屏的箱子视图），
+                // 表现就是「礼物下屏显示半秒后被箱子模块替换」。
                 if (CurrentPage is ContentPage page
                     && page is not MainPage
                     && page is not GamePage
                     && page is not BankPage
-                    && page is not DexPage)
+                    && page is not DexPage
+                    && page is not MysteryGiftDBPage)
                     DualSimHost.Attach(page);
                 else
                     DualSimHost.Detach();

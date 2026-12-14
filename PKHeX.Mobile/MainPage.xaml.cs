@@ -720,6 +720,9 @@ public partial class MainPage : ContentPage
         var (sh, wTop, wBottom) = Services.DualScreenSim.ComputeFor(this, w, h);
         if (sh <= 0) return;
 
+        if (_topFrame is null)
+            DiagLog.Add($"[DUAL] MainPage first w={w:F0} h={h:F0} page={Width:F0}x{Height:F0} win={Window?.Width:F0}x{Window?.Height:F0} sh={sh:F0} top={wTop:F0} bot={wBottom:F0}");
+
         if (RootGrid.RowDefinitions.Count != 4)
         {
             RootGrid.RowDefinitions.Clear();
@@ -736,7 +739,9 @@ public partial class MainPage : ContentPage
 
         BuildMainDualFrames();
 
-        Services.DualScreenFrame.Fit(_topFrame!,    HeroPanel,   wTop,    sh);
+        // 上屏按「屏框高度」定比例：内容高度撑满上屏框高、宽度按 16:9 铺满，不整体缩放。
+        // （原先用 814 设计宽整体缩到 375，等于字和图都缩到 46%，看着偏小；也与真机分辨率无关。）
+        Services.DualScreenFrame.FitByHeight(_topFrame!, HeroPanel, wTop, sh);
         Services.DualScreenFrame.Fit(_bottomFrame!, BottomPanel, wBottom, sh);
 
         HeroPanel.MinimumHeightRequest  = 0;

@@ -206,6 +206,8 @@ public partial class DexPage : ContentPage
         // 上屏按横屏排（顶/底栏折进右栏、画布吃满），右栏已经在下屏了
         if (_landscape != true) ApplyOrientationLayout(true);
 
+        if (_dualHost.BottomHeight <= 0)
+            DiagLog.Add($"[DUAL] DexPage first onSize {width:F0}x{height:F0} page={Width:F0}x{Height:F0} win={Window?.Width:F0}x{Window?.Height:F0}");
         _dualHost.Apply(this, width, height);
 
         if (_saveSwitcher is not null) _dualHost.AttachOverlay(_saveSwitcher);
