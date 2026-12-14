@@ -328,6 +328,19 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
         // Apply layout for current device mode and orientation
         if (_isPhone)
             ApplyPhoneLayout(Width > Height);
+        else if (AppFlags.DualScreenTest)
+        {
+            // 1.4.0 双屏：上屏 = 横屏时被隐掉的训练家/详情面板；下屏 = 横屏单栏那套页面
+            // （◀▶ 换箱 + 箱子网格 + 底栏功能徽章）。直接复用横屏单栏版式再切成上下两行，
+            // 不另写一套双屏操作逻辑。
+            ApplyPhoneLayout(true);
+            RootGrid.RowSpacing                    = 2;
+            RootGrid.RowDefinitions[0].Height      = GridLength.Star;
+            RootGrid.RowDefinitions[1].Height      = GridLength.Star;
+            Grid.SetRow(BottomGrid, 1);
+            Grid.SetColumn(BottomGrid, 0);
+            TopScreenPanel.IsVisible               = true;
+        }
         else
         {
             // Thor: top screen (Row 0 = *) + second screen collapsed (Row 1 = 0)

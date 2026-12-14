@@ -34,9 +34,12 @@ public partial class AppShell : Shell
         {
             try
             {
-                // 首页（1.4.0）：自己按「上屏 Hero / 下屏存档卡片+功能键+徽章」上下分区排版，
-                // 不再交给 DualSimHost 搬内容、挂 SecondScreenView。其余页暂沿用旧挂载逻辑。
-                if (CurrentPage is ContentPage page && page is not MainPage)
+                // 1.4.0：首页 / 箱子页 / 银行页都自己按「上屏信息 + 下屏横屏页面」上下分区排版，
+                // 不再交给 DualSimHost 搬内容、挂 SecondScreenView。其余页（图鉴等）暂沿用旧挂载逻辑。
+                if (CurrentPage is ContentPage page
+                    && page is not MainPage
+                    && page is not GamePage
+                    && page is not BankPage)
                     DualSimHost.Attach(page);
                 else
                     DualSimHost.Detach();

@@ -74,11 +74,16 @@ public partial class BankPage : ContentPage
         _isLandscape = landscape;
         _layoutApplied = true;
 
-        if (landscape)
+        // 1.4.0 双屏：上屏 = 存档头 + ◀▶ 换箱 + 悬停信息，下屏 = 横屏单栏那套银行页
+        // （换箱导航 + 银行网格 + 底栏功能徽章）。版式直接复用横屏单栏，再切成上下两行，
+        // 不另写一套双屏操作逻辑。
+        bool dual = AppFlags.DualScreenTest;
+
+        if (landscape || dual)
         {
-            HeaderRow.IsVisible    = false;
+            HeaderRow.IsVisible    = dual;      // 双屏才把存档头留在上屏
             BoxTopSpacer.IsVisible = false;
-            BankInfoBar.IsVisible  = false;
+            BankInfoBar.IsVisible  = dual;      // 双屏把悬停信息搬上屏
             LsBottomBar.IsVisible  = true;
             NavRow.Padding         = new Thickness(12, 2, 12, 2);
 
@@ -113,6 +118,27 @@ public partial class BankPage : ContentPage
             ModeBanner.VerticalOptions   = LayoutOptions.Center;
             ModeBanner.HeightRequest     = -1;
             ModeBanner.Margin            = new Thickness(12, 0, 12, 6);
+        }
+
+        // 行划分：先回到默认（竖屏各行按内容、画布占满剩余），双屏再切成上下两半
+        RootGrid.RowDefinitions[0].Height = GridLength.Auto;
+        RootGrid.RowDefinitions[1].Height = GridLength.Auto;
+        RootGrid.RowDefinitions[2].Height = GridLength.Auto;
+        RootGrid.RowDefinitions[3].Height = GridLength.Auto;
+        RootGrid.RowDefinitions[4].Height = GridLength.Star;
+        RootGrid.RowDefinitions[5].Height = GridLength.Auto;
+        Grid.SetRow(BankInfoBar, 5);
+        BankInfoBar.VerticalOptions = LayoutOptions.Fill;
+
+        if (dual)
+        {
+            // 上屏：存档头（Auto）+ 换箱导航（Auto）+ 悬停信息（占掉上半剩余高度）
+            // 下屏：银行网格（Star）+ 底栏徽章（Auto）
+            RootGrid.RowDefinitions[2].Height = new GridLength(0);
+            RootGrid.RowDefinitions[3].Height = GridLength.Star;
+            RootGrid.RowDefinitions[4].Height = GridLength.Star;
+            Grid.SetRow(BankInfoBar, 3);
+            BankInfoBar.VerticalOptions = LayoutOptions.Center;
         }
 
         // 横幅的可视状态依赖 _isLandscape（旧代码在 OnAppearing 里早于布局调用，横屏进场会闪一帧）
