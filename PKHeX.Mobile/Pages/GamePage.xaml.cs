@@ -336,16 +336,17 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
             ApplyPhoneLayout(Width > Height);
         else if (AppFlags.DualScreenTest)
         {
-            // 1.4.0 双屏：上屏 = 横屏单栏整页（◀▶ 换箱 + 搜索 + 箱子网格 + 底栏功能徽章），
-            // 下屏 = 手机那套宝可梦详情常驻（点格子即刷新，不再是弹层）。
+            // 1.4.0 双屏（2026-12-14 定稿排法）：
+            // 上屏 = 手机那套宝可梦详情常驻；下屏 = 横屏单栏整页（◀▶ 换箱 + 搜索 + 箱子网格 + 底栏徽章）。
+            // 点开编辑器时编辑器占下屏，详情仍留上屏。
             ApplyPhoneLayout(true);
             RootGrid.RowSpacing               = 2;
             RootGrid.RowDefinitions[0].Height = GridLength.Star;
             RootGrid.RowDefinitions[1].Height = GridLength.Star;
-            Grid.SetRow(BottomGrid, 0);
+            Grid.SetRow(BottomGrid, 1);
             Grid.SetColumn(BottomGrid, 0);
             TopScreenPanel.IsVisible          = false;
-            DockDetailToBottom();
+            DockDetailToTop();
         }
         else
         {
@@ -360,6 +361,13 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
 
         LoadBox(_boxIndex);
         BuildPortraitHints();
+
+        // 双屏：上屏先把光标那只填上，别停在一张空白卡上（长按开详情走的也是同一条路径）
+        if (AppFlags.DualScreenTest)
+        {
+            var cur = CursorPk;
+            if (cur is not null && cur.Species > 0) _ = ShowPhoneDetailSheetAsync(cur);
+        }
 
 #if ANDROID
         // 诊断（临时）：返回后两个时间点打印各行的实测高度，排查银行页/箱子页 2.5dp 位移
@@ -503,23 +511,28 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
     }
 
     /// <summary>
-    /// 双屏（1.4.0）：把手机那套详情卡片从「弹层」改成「常驻下半屏」。
+    /// 双屏（1.4.0）：把手机那套详情卡片从「弹层」改成「常驻上屏」。
     /// 控件不复制，只是换了行列归属并去掉遮罩/动画。
     /// </summary>
-    private void DockDetailToBottom()
+    private void DockDetailToTop()
     {
-        Grid.SetRow(PhoneDetailSheet, 1);
+        Grid.SetRow(PhoneDetailSheet, 0);
         Grid.SetRowSpan(PhoneDetailSheet, 1);
-        PhoneDetailSheet.InputTransparent = false;
         PhoneDetailSheet.IsVisible        = true;
+        // 还没选中任何一只时：不显示空白卡、也不吃上屏触摸
+        PhoneDetailSheet.InputTransparent = true;
+        PhoneSheetPanel.Opacity           = 0;
         PhoneSheetScrim.IsVisible         = false;   // 半屏常驻不需要遮罩
         PhoneSheetScrim.InputTransparent  = true;
         PhoneSheetPanel.HorizontalOptions = LayoutOptions.Fill;
         PhoneSheetPanel.VerticalOptions   = LayoutOptions.Fill;
-        PhoneSheetPanel.Margin            = new Thickness(6, 2, 6, 6);
-        PhoneSheetPanel.Opacity           = 1;
+        PhoneSheetPanel.Margin            = new Thickness(6, 4, 6, 6);
         PhoneSheetPanel.Scale             = 1;
         PhoneSheetPanel.TranslationY      = 0;
+        _phoneSheetVisible                = false;
+        // 先把内容区排成「单列三块」，否则 XAML 默认单行会让招式/能力/详情叠在同一格里
+        ApplySheetSize();
+        ApplySheetContentLayout();
     }
 
     /// <summary>
@@ -3359,8 +3372,8 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
             _editorOpen     = true;
         }
 
-        _editorHost.IsVisible     = true;
-        PhoneDetailSheet.IsVisible = false;       // 下屏让给编辑器
+        _editorHost.IsVisible      = true;
+        // 上屏的详情卡保持不动：编辑器只接管下屏（箱子网格那一半）
 
         await editor.LoadEmbeddedAsync(_boxIndex, _cursorSlot, _boxIndex == -1);
     }
@@ -3390,14 +3403,13 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
         }
 
         if (_editorHost is not null) _editorHost.IsVisible = false;
-        PhoneDetailSheet.IsVisible = true;         // 下屏还给详情卡
         _embeddedEditor = null;
         _editorOpen     = false;
 
         // 编辑器解绑了返回键处理器，这里把箱子页的重新挂上
         BackCoordinator.Bind(HandleBackAction);
 
-        // 下屏恢复成「当前选中那只」的详情
+        // 下屏箱子网格已恢复；上屏详情按当前光标那只刷新一次
         var pk = CursorPk;
         if (pk is not null && pk.Species > 0) _ = ShowPhoneDetailSheetAsync(pk);
     }

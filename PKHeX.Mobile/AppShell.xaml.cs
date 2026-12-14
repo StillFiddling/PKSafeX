@@ -34,12 +34,15 @@ public partial class AppShell : Shell
         {
             try
             {
-                // 1.4.0：首页 / 箱子页 / 银行页都自己按「上屏信息 + 下屏横屏页面」上下分区排版，
-                // 不再交给 DualSimHost 搬内容、挂 SecondScreenView。其余页（图鉴等）暂沿用旧挂载逻辑。
+                // 1.4.0：首页 / 箱子页 / 银行页都自己按「上屏详情 + 下屏横屏页面」上下分区排版，
+                // 不再交给 DualSimHost 搬内容、挂 SecondScreenView。
+                // 图鉴也排除：它按自身可用宽高判横竖屏并重排，被切成上下两块后高度不够判成竖屏、
+                // 重排又改尺寸，会无限来回翻转（test5 真机问题 3）。图鉴先按普通整页用。
                 if (CurrentPage is ContentPage page
                     && page is not MainPage
                     && page is not GamePage
-                    && page is not BankPage)
+                    && page is not BankPage
+                    && page is not DexPage)
                     DualSimHost.Attach(page);
                 else
                     DualSimHost.Detach();

@@ -74,8 +74,8 @@ public partial class BankPage : ContentPage
         _isLandscape = landscape;
         _layoutApplied = true;
 
-        // 1.4.0 双屏（新口径）：上屏 = 横屏整栏整页（换箱导航 + 银行网格 + 底栏徽章，功能全保留），
-        // 下屏 = 当前选中那只的详情（把横屏详情浮层常驻到下半屏）。
+        // 1.4.0 双屏（2026-12-14 定稿排法）：上屏 = 当前选中那只的详情（横屏详情常驻），
+        // 下屏 = 横屏整栏整页（换箱导航 + 银行网格 + 底栏徽章，功能全保留）。
         // 版式完全复用横屏那一套，不另写双屏操作逻辑。
         bool dual = AppFlags.DualScreenTest;
 
@@ -132,15 +132,18 @@ public partial class BankPage : ContentPage
 
         if (dual)
         {
-            // 上下两区：上屏整页 = RootGrid（行结构与横屏单栏一致），下屏 = 详情常驻
+            // 上下两区：上屏 = 详情常驻，下屏整页 = RootGrid（行结构与横屏单栏一致）
             ShellGrid.RowDefinitions.Clear();
             ShellGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
             ShellGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
-            Grid.SetRow(RootGrid, 0);
-            Grid.SetRow(DetailOverlay, 1);
+            Grid.SetRow(DetailOverlay, 0);
+            Grid.SetRowSpan(DetailOverlay, 1);
+            Grid.SetRow(RootGrid, 1);
+            Grid.SetRowSpan(RootGrid, 1);
             Grid.SetRowSpan(BankMenuOverlay, 2);      // 菜单仍盖整页
 
-            DetailOverlay.IsVisible        = true;
+            // 还没选中任何一只时不要摆一张空白卡（内容/行列都没填过，会叠成一团且滑不动）
+            DetailOverlay.IsVisible        = _detailVisible && _detailPk is not null;
             DetailOverlay.InputTransparent = false;
             DetailScrim.IsVisible          = false;
             DetailPanel.HorizontalOptions  = LayoutOptions.Fill;
@@ -314,6 +317,14 @@ public partial class BankPage : ContentPage
         // 直接按 A 就是往第一个空位放，不用自己找。满箱不动，交给 A 的占位提示。
         if (_session.PendingMove != null && !_session.PendingFromBank)
             MoveCursorToFirstEmpty();
+
+        // 双屏：上屏先把光标那一只填上（走正常 ShowDetailAsync 路径，内容/行列/尺寸都要建），
+        // 否则会停在一张空白卡上（test5 的叠加+滑不动就是这么来的）。
+        if (AppFlags.DualScreenTest)
+        {
+            var cur = _cursorSlot >= 0 && _cursorSlot < _currentSlots.Length ? _currentSlots[_cursorSlot] : null;
+            if (cur is not null && cur.Species > 0) await ShowDetailAsync(cur);
+        }
 
         // 布局定型后再开始绘制网格：等两帧布局 + 少量延时，
         // 避开首帧画布 546.6dp / 稳定后 518.9dp 的跳变。
