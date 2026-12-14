@@ -181,7 +181,7 @@
                 BackgroundColor="{DynamicResource ThCardBg}"
                 Stroke="{DynamicResource ThDivider}" StrokeThickness="1"
                 StrokeShape="RoundRectangle 0" Padding="12,14,12,12">
-            <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+            <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="10">
                 <VerticalStackLayout Grid.Row="0" Spacing="6">
                     <Label Text="自备礼物卡" FontFamily="NunitoBold" FontSize="10"
                            TextColor="{DynamicResource ThTextDim}" CharacterSpacing="1" />
@@ -209,6 +209,17 @@
                 </VerticalStackLayout>
 
                 <Border Grid.Row="2" StrokeShape="RoundRectangle 10" Padding="10,10"
+                        BackgroundColor="{DynamicResource ThHintBg}"
+                        Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1">
+                    <Border.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnSwitchSaveTapped" />
+                    </Border.GestureRecognizers>
+                    <Label Text="切换存档" FontFamily="NunitoBold" FontSize="11"
+                           HorizontalTextAlignment="Center" LineBreakMode="WordWrap"
+                           TextColor="{DynamicResource ThTextPrimary}" />
+                </Border>
+
+                <Border Grid.Row="3" StrokeShape="RoundRectangle 10" Padding="10,10"
                         BackgroundColor="{DynamicResource ThHintBg}"
                         Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1">
                     <Border.GestureRecognizers>

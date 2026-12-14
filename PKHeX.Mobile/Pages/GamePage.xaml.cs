@@ -539,6 +539,17 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
         _bottomFrame.Children.Remove(BottomGrid);
         if (_editorHost is not null) _bottomFrame.Children.Remove(_editorHost);
 
+        // 页级浮层归位回 RootGrid（整页覆盖）
+        foreach (var v in new View?[] { ActionMenuOverlay, _saveSwitcher })
+        {
+            if (v is null || v.Parent != _bottomFrame) continue;
+            _bottomFrame.Children.Remove(v);
+            Grid.SetRow(v, 0);    Grid.SetRowSpan(v, 2);
+            Grid.SetColumn(v, 0); Grid.SetColumnSpan(v, 2);
+            Services.DualScreenFrame.Unfit(v);
+            RootGrid.Children.Add(v);
+        }
+
         RootGrid.Children.Remove(_topFrame);
         RootGrid.Children.Remove(_bottomFrame);
         RootGrid.Children.Add(PhoneDetailSheet);
@@ -564,7 +575,7 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
 
         double w = RootGrid.Width  > 0 ? RootGrid.Width  : Width;
         double h = RootGrid.Height > 0 ? RootGrid.Height : Height;
-        var (sh, wTop, wBottom) = Services.DualScreenSim.Compute(w, h);
+        var (sh, wTop, wBottom) = Services.DualScreenSim.ComputeFor(this, w, h);
         if (sh <= 0) return;
 
         // 行：黑边 | 上屏 | 下屏 | 黑边
@@ -593,11 +604,52 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
                 (_editorHost.Parent as Layout)?.Remove(_editorHost);
                 _bottomFrame!.Children.Add(_editorHost);
             }
-            Services.DualScreenFrame.Fit(_bottomFrame!, _editorHost, wBottom, sh);
+            FitEditorToBottomFrame();
         }
 
         RootGrid.BackgroundColor = Colors.Black;   // 上下黑边与左右留白
         PhoneSheetPanel.Margin   = new Thickness(0);
+
+        AttachOverlaysToBottomFrame();
+    }
+
+    /// <summary>编辑器按 4:3 下屏重新量尺寸（814×611 布局后整体缩放）。</summary>
+    private void FitEditorToBottomFrame()
+    {
+        if (_editorHost is null || _bottomFrame is null) return;
+
+        var (sh, _, wBottom) = Services.DualScreenSim.ComputeFor(this, RootGrid.Width, RootGrid.Height);
+        if (sh <= 0) return;
+
+        Services.DualScreenFrame.Fit(_bottomFrame, _editorHost, wBottom, sh);
+    }
+
+    /// <summary>
+    /// 双屏：页级浮层（操作菜单、存档切换）跟着下屏走。
+    /// 它们原本挂在 RootGrid 上、RowSpan=2，双屏 RootGrid 是 4 行时只盖到「黑边+上屏」，
+    /// 所以会出现在上屏。搬进下屏框并同样等比缩放，保持手机那套悬浮框观感。
+    /// </summary>
+    private void AttachOverlaysToBottomFrame()
+    {
+        if (_bottomFrame is null) return;
+
+        var (sh, _, wBottom) = Services.DualScreenSim.ComputeFor(this, RootGrid.Width, RootGrid.Height);
+        if (sh <= 0) return;
+
+        foreach (var v in new View?[] { ActionMenuOverlay, _saveSwitcher })
+        {
+            if (v is null) continue;
+
+            if (v.Parent != _bottomFrame)
+            {
+                (v.Parent as Layout)?.Remove(v);
+                Grid.SetRow(v, 0);    Grid.SetRowSpan(v, 1);
+                Grid.SetColumn(v, 0); Grid.SetColumnSpan(v, 1);
+                _bottomFrame.Children.Add(v);
+            }
+
+            Services.DualScreenFrame.Fit(_bottomFrame, v, wBottom, sh);
+        }
     }
 
     /// <summary>
@@ -887,6 +939,7 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
         if (!_session.SaveWriteBusy && _session.PendingMove is null && !_moveMode)
         {
             EnsureSaveSwitcher();
+            if (AppFlags.DualScreenTest) AttachOverlaysToBottomFrame();   // 双屏：存档切换落下屏
             await _saveSwitcher!.ShowAsync();
         }
     }
@@ -2466,6 +2519,7 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
 
         ActionMenuOverlay.Opacity = 0;
         ActionMenuPanel.TranslationY = 48;
+        if (AppFlags.DualScreenTest) AttachOverlaysToBottomFrame();   // 双屏：菜单落下屏
         ActionMenuOverlay.IsVisible = true;
         UpdateMenuHighlight();
         _ = ActionMenuOverlay.FadeToAsync(1, 180, Easing.CubicOut);
@@ -3464,8 +3518,23 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
             Grid.SetRow(_editorHost, 1);
             Grid.SetRowSpan(_editorHost, 1);
             Grid.SetColumn(_editorHost, 0);
-            RootGrid.Children.Add(_editorHost);
+
+            if (AppFlags.DualScreenTest)
+            {
+                // 双屏：编辑器直接进下屏框（RootGrid 双屏时是 4 行，Row1 是上屏，
+                // 挂在 RootGrid 上会跑到上屏，而且不会跟着下屏缩放）
+                if (_bottomFrame is not null) _bottomFrame.Children.Add(_editorHost);
+                else RootGrid.Children.Add(_editorHost);
+            }
+            else
+            {
+                RootGrid.Children.Add(_editorHost);
+            }
         }
+
+        // 已经在下屏框里：按 4:3 下屏重新量一次（打开这一刻不会触发 ApplyDualSimFrame）
+        if (AppFlags.DualScreenTest && _bottomFrame is not null && _editorHost.Parent == _bottomFrame)
+            FitEditorToBottomFrame();
 
         if (!_editorOpen)
         {

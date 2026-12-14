@@ -189,51 +189,38 @@ public partial class DexPage : ContentPage
 
     // ── Lifecycle ──────────────────────────────────────────────────────────────
 
-    // ── 双屏模拟：整页缩进上屏 16:9，下屏留黑（1.4.0 比例测试） ──
-    private Grid? _topFrame, _bottomFrame;
-    private View? _dualOriginalContent;
+    // ── 双屏模拟：整页缩进上屏 16:9，下屏留空（1.4.0 比例测试） ──
+    private readonly DualScreenSinglePageHost _dualHost = new();
 
     /// <summary>
-    /// 双屏模拟：图鉴整页按「手机横屏逻辑尺寸 814×375」布局后整体等比缩进上屏 16:9，
-    /// 下屏 4:3 留黑。尺寸固定，所以图鉴不会再因为可用高矮变化反复判横竖屏。
+    /// 双屏模拟：图鉴整页按「手机横屏逻辑宽 814」布局后整体等比缩进上屏 16:9，下屏 4:3 空屏。
+    /// 尺寸由 Window 算（不用页面瞬时尺寸），并且每次尺寸变化都重算，避免停在转场中间值上。
     /// </summary>
-    private void ApplyDexDualFrame()
+    private void ApplyDexDualFrame(double width = 0, double height = 0)
     {
         if (!AppFlags.DualScreenTest) return;
 
-        double w = Width  > 0 ? Width  : 375;
-        double h = Height > 0 ? Height : 814;
-        var (sh, wTop, _) = Services.DualScreenSim.Compute(w, h);
-        if (sh <= 0) return;
+        _dualHost.Rail = SideRail;      // 右栏整块下沉到下屏
 
-        if (_topFrame is null)
+        // 上屏按横屏排（顶/底栏折进右栏、画布吃满），右栏已经在下屏了
+        if (_landscape != true) ApplyOrientationLayout(true);
+
+        _dualHost.Apply(this, width, height);
+
+        if (_saveSwitcher is not null) _dualHost.AttachOverlay(_saveSwitcher);
+    }
+
+    protected override void OnSizeAllocated(double width, double height)
+    {
+        base.OnSizeAllocated(width, height);
+        if (width <= 0 || height <= 0) return;
+
+        // 双屏：屏框尺寸固定，不再让页面继续按整屏尺寸翻横竖屏
+        if (AppFlags.DualScreenTest)
         {
-            _dualOriginalContent = Content;
-
-            var outer = new Grid { BackgroundColor = Colors.Black, RowSpacing = 2 };
-            for (int i = 0; i < 4; i++)
-                outer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
-            outer.RowDefinitions[1].Height = sh;
-            outer.RowDefinitions[2].Height = sh;
-
-            _topFrame    = Services.DualScreenFrame.CreateHost();
-            _bottomFrame = Services.DualScreenFrame.CreateHost();
-            Grid.SetRow(_topFrame, 1);
-            Grid.SetRow(_bottomFrame, 2);
-            outer.Children.Add(_topFrame);
-            outer.Children.Add(_bottomFrame);
-
-            Content = outer;
-            if (_dualOriginalContent is not null) _topFrame.Children.Add(_dualOriginalContent);
+            ApplyDexDualFrame(width, height);
+            return;
         }
-        else if (_topFrame.Parent is Grid outerGrid && outerGrid.RowDefinitions.Count == 4)
-        {
-            outerGrid.RowDefinitions[1].Height = sh;
-            outerGrid.RowDefinitions[2].Height = sh;
-        }
-
-        if (_dualOriginalContent is not null)
-            Services.DualScreenFrame.Fit(_topFrame!, _dualOriginalContent, wTop, sh);
     }
 
     protected override async void OnAppearing()
@@ -1693,6 +1680,7 @@ public partial class DexPage : ContentPage
         }
 
         EnsureSaveSwitcher();
+        if (AppFlags.DualScreenTest) _dualHost.AttachOverlay(_saveSwitcher!);   // 双屏：存档切换落下屏
         _ = _saveSwitcher!.ShowAsync();
     }
 

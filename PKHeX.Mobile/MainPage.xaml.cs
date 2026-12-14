@@ -717,7 +717,7 @@ public partial class MainPage : ContentPage
     {
         double w = RootGrid.Width  > 0 ? RootGrid.Width  : Width;
         double h = RootGrid.Height > 0 ? RootGrid.Height : Height;
-        var (sh, wTop, wBottom) = Services.DualScreenSim.Compute(w, h);
+        var (sh, wTop, wBottom) = Services.DualScreenSim.ComputeFor(this, w, h);
         if (sh <= 0) return;
 
         if (RootGrid.RowDefinitions.Count != 4)

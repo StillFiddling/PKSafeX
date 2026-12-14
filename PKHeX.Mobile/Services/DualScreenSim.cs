@@ -20,4 +20,31 @@ public static class DualScreenSim
         double h = Math.Min(viewH / 2.0, viewW / TopAspect);
         return (h, h * TopAspect, h * BottomAspect);
     }
+
+    /// <summary>
+    /// 按页面算尺寸。优先用 Window 的整窗尺寸：页面首次出现（OnAppearing）时
+    /// ContentPage.Width/Height 还是 0 或转场中间值（比如 406），拿它算会把屏框算小、
+    /// 之后尺寸不再变化就永远停在错误值。Window 尺寸是稳定的全屏 dp 尺寸。
+    /// </summary>
+    public static (double h, double wTop, double wBottom) ComputeFor(Page page,
+                                                                    double width = 0, double height = 0)
+    {
+        double w = width, h = height;
+
+        var win = page.Window;
+        if (win is not null && win.Width > 0 && win.Height > 0)
+        {
+            w = win.Width;
+            h = win.Height;
+        }
+        else if (w <= 0 || h <= 0)
+        {
+            w = page.Width;
+            h = page.Height;
+        }
+
+        if (w <= 0) w = 375;
+        if (h <= 0) h = 814;
+        return Compute(w, h);
+    }
 }

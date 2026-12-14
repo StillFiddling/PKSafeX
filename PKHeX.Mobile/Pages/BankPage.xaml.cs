@@ -212,6 +212,18 @@ public partial class BankPage : ContentPage
 
         _topFrame.Children.Remove(DetailOverlay);
         _bottomFrame.Children.Remove(RootGrid);
+
+        // 页级浮层归位回 ShellGrid（整页覆盖）
+        foreach (var v in new View?[] { BankMenuOverlay, _saveSwitcher })
+        {
+            if (v is null || v.Parent != _bottomFrame) continue;
+            _bottomFrame.Children.Remove(v);
+            Grid.SetRow(v, 0);    Grid.SetRowSpan(v, 4);
+            Grid.SetColumn(v, 0); Grid.SetColumnSpan(v, 2);
+            Services.DualScreenFrame.Unfit(v);
+            ShellGrid.Children.Add(v);
+        }
+
         ShellGrid.Children.Remove(_topFrame);
         ShellGrid.Children.Remove(_bottomFrame);
         ShellGrid.Children.Add(RootGrid);
@@ -233,9 +245,7 @@ public partial class BankPage : ContentPage
     {
         if (!AppFlags.DualScreenTest) return;
 
-        double w = ShellGrid.Width  > 0 ? ShellGrid.Width  : Width;
-        double h = ShellGrid.Height > 0 ? ShellGrid.Height : Height;
-        var (sh, wTop, wBottom) = Services.DualScreenSim.Compute(w, h);
+        var (sh, wTop, wBottom) = Services.DualScreenSim.ComputeFor(this, ShellGrid.Width, ShellGrid.Height);
         if (sh <= 0) return;
 
         if (ShellGrid.RowDefinitions.Count != 4)
@@ -255,9 +265,36 @@ public partial class BankPage : ContentPage
         Services.DualScreenFrame.Fit(_topFrame!,    DetailOverlay, wTop,    sh);
         Services.DualScreenFrame.Fit(_bottomFrame!, RootGrid,      wBottom, sh);
 
-        Grid.SetRowSpan(BankMenuOverlay, 4);
+        AttachBankOverlaysToBottomFrame();
         DetailPanel.Margin        = new Thickness(0);
         ShellGrid.BackgroundColor = Colors.Black;
+    }
+
+    /// <summary>
+    /// 双屏：管理菜单和存档切换跟着下屏走。它们原本盖整页（ShellGrid 上 RowSpan 2/4），
+    /// 双屏下会横跨甚至压在上屏，搬进下屏框后同样等比缩放，保持悬浮框观感。
+    /// </summary>
+    private void AttachBankOverlaysToBottomFrame()
+    {
+        if (_bottomFrame is null) return;
+
+        var (sh, _, wBottom) = Services.DualScreenSim.ComputeFor(this, ShellGrid.Width, ShellGrid.Height);
+        if (sh <= 0) return;
+
+        foreach (var v in new View?[] { BankMenuOverlay, _saveSwitcher })
+        {
+            if (v is null) continue;
+
+            if (v.Parent != _bottomFrame)
+            {
+                (v.Parent as Layout)?.Remove(v);
+                Grid.SetRow(v, 0);    Grid.SetRowSpan(v, 1);
+                Grid.SetColumn(v, 0); Grid.SetColumnSpan(v, 1);
+                _bottomFrame.Children.Add(v);
+            }
+
+            Services.DualScreenFrame.Fit(_bottomFrame, v, wBottom, sh);
+        }
     }
 
     protected override void OnSizeAllocated(double width, double height)
@@ -322,15 +359,17 @@ public partial class BankPage : ContentPage
         if (_saveSwitcher is null)
         {
             _saveSwitcher = new SaveSwitcherSheet(_session, OnSavePickedAsync, UiText.BankSwitchNote);
-            if (Content is Grid host)
-            {
-                Grid.SetRow(_saveSwitcher, 0);
-                Grid.SetColumn(_saveSwitcher, 0);
-                Grid.SetRowSpan(_saveSwitcher, 2);
-                Grid.SetColumnSpan(_saveSwitcher, 2);
-                host.Add(_saveSwitcher);
-            }
+            Grid.SetRow(_saveSwitcher, 0);
+            Grid.SetColumn(_saveSwitcher, 0);
+            Grid.SetRowSpan(_saveSwitcher, 2);
+            Grid.SetColumnSpan(_saveSwitcher, 2);
+
+            // 双屏时要落下屏，就不能先挂到整页 ShellGrid 上；直接挂下屏框
+            if (AppFlags.DualScreenTest && _bottomFrame is not null) _bottomFrame.Children.Add(_saveSwitcher);
+            else if (Content is Grid host) host.Add(_saveSwitcher);
         }
+
+        if (AppFlags.DualScreenTest) AttachBankOverlaysToBottomFrame();   // 双屏：存档切换落下屏
         await _saveSwitcher.ShowAsync();
     }
 
@@ -1654,6 +1693,7 @@ public partial class BankPage : ContentPage
 
         BankMenuOverlay.Opacity       = 0;
         BankMenuPanel.TranslationY    = 48;
+        if (AppFlags.DualScreenTest) AttachBankOverlaysToBottomFrame();   // 双屏：菜单落下屏
         BankMenuOverlay.IsVisible     = true;
         UpdateBankMenuHighlight();
         _ = BankMenuOverlay.FadeToAsync(1, 180, Easing.CubicOut);

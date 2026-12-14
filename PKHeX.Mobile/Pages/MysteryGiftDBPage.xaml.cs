@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Text;
 using PKHeX.Core;
+using PKHeX.Mobile.Controls;
+using PKHeX.Mobile.Models;
 using PKHeX.Mobile.Services;
 
 namespace PKHeX.Mobile.Pages;
@@ -114,8 +116,9 @@ public partial class MysteryGiftDBPage : ContentPage
     private int _orientToken;
     private int _topIndex;
 
-    // ── 双屏模拟：整页缩进上屏 16:9，下屏留黑（1.4.0 比例测试） ──
+    // ── 双屏模拟：整页缩进上屏 16:9，右栏下沉到下屏（1.4.0 比例测试） ──
     private readonly DualScreenSinglePageHost _dualHost = new();
+    private SaveSwitcherSheet? _saveSwitcher;
 
     private void ApplyGiftDualFrame(double width = 0, double height = 0)
     {
@@ -125,7 +128,59 @@ public partial class MysteryGiftDBPage : ContentPage
         _landscape = true;
         _orientToken++;
         ApplyOrientationLayout(true);
+
+        _dualHost.Rail = SideRail;      // 右栏（自备卡信息/导入/切换存档/我接收的礼物）整块下沉
         _dualHost.Apply(this, width, height);
+
+        if (_saveSwitcher is not null) _dualHost.AttachOverlay(_saveSwitcher);
+    }
+
+    // ── 下屏右栏的「切换存档」入口（1.4.0 双屏） ──
+    private void OnSwitchSaveTapped(object? sender, TappedEventArgs e) => _ = OpenSaveSwitcherAsync();
+
+    private async Task OpenSaveSwitcherAsync()
+    {
+        if (_session.SaveWriteBusy)
+        {
+            await DisplayAlertAsync("正在写入存档", "等这次写入完成再切换，避免写进错的存档。", "好");
+            return;
+        }
+
+        if (_saveSwitcher is null)
+            _saveSwitcher = new SaveSwitcherSheet(_session, OnSavePickedAsync, UiText.BoxSwitchNote);
+
+        if (AppFlags.DualScreenTest && _dualHost.BottomFrame is not null)
+        {
+            _dualHost.AttachOverlay(_saveSwitcher);
+        }
+        else if (Content is Grid host)
+        {
+            Grid.SetRow(_saveSwitcher, 0);
+            Grid.SetColumn(_saveSwitcher, 0);
+            Grid.SetRowSpan(_saveSwitcher, Math.Max(1, host.RowDefinitions.Count));
+            Grid.SetColumnSpan(_saveSwitcher, Math.Max(1, host.ColumnDefinitions.Count));
+            host.Add(_saveSwitcher);
+        }
+
+        await _saveSwitcher.ShowAsync();
+    }
+
+    /// <summary>选了别的存档：切过去后重建列表（卡片的世代/合法性跟存档走）。</summary>
+    private async Task OnSavePickedAsync(SaveEntry entry)
+    {
+        var err = await SaveSwitchService.SwitchAsync(_session, entry);
+        if (err is not null)
+        {
+            await DisplayAlertAsync("切换失败", err, "OK");
+            return;
+        }
+
+        UpdateSupportBanner();
+        UpdateLibraryBar();
+        _all = [];
+        BuildIndex();
+        ApplyFilter();
+        StartShinySpriteTopUps();
     }
 
     /// <summary>方向滞回阈值：长短边差不到 20% 就当「中间态」，保持原方向不动。</summary>

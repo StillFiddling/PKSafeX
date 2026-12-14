@@ -65,52 +65,186 @@ public sealed class DualScreenSinglePageHost
     private Grid? _top;
     private Grid? _bottom;
     private View? _content;
+    private Color? _oldPageBg;
 
+    private View? _rail;          // 原本的横屏右栏，双屏时搬到下屏
+    private Grid? _railParent;    // 右栏原父容器（RootGrid）
+    private int _railColumn;
+    private int _railRow;
+    private int _railRowSpan;
+    private int _railColumnSpan;
+    private double _railWidth;
+    private bool _railVisible;
+
+    public bool IsAttached => _outer is not null;
+    public Grid? BottomFrame => _bottom;
+    public double BottomWidth  { get; private set; }
+    public double BottomHeight { get; private set; }
+
+    /// <summary>页面的横屏右栏：双屏时整块搬到下屏，上屏右列收成 0。</summary>
+    public View? Rail { get; set; }
+
+    /// <summary>
+    /// 舞台 = 上下两块屏（固定高，居中），2dp 屏缝；页面背景涂黑，上下黑边直接由页面背景给出。
+    /// 刻意不用 Star 行：Star 需要外层被拉伸到整屏高，页面一换内容就容易被量成内容高度，
+    /// 表现就是屏框被压扁、露出页面浅色底。
+    /// </summary>
     public void Apply(ContentPage page, double width = 0, double height = 0)
     {
-        double w = width  > 0 ? width  : page.Width;
-        double h = height > 0 ? height : page.Height;
-        if (w <= 0) w = 375;
-        if (h <= 0) h = 814;
-
-        var (sh, wTop, _) = DualScreenSim.Compute(w, h);
+        var (sh, wTop, wBottom) = DualScreenSim.ComputeFor(page, width, height);
         if (sh <= 0) return;
 
-        if (_outer is null)
-        {
-            _content = page.Content;
+        if (_outer is null) Build(page);
+        if (_outer is null) return;
 
-            _outer = new Grid
-            {
-                BackgroundColor = Colors.Black,
-                RowSpacing      = 2,
-                ColumnSpacing   = 0,
-            };
-            for (int i = 0; i < 4; i++)
-                _outer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
+        BottomWidth  = wBottom;
+        BottomHeight = sh;
 
-            _top    = DualScreenFrame.CreateHost();
-            _bottom = DualScreenFrame.CreateHost();
-            Grid.SetRow(_top, 1);
-            Grid.SetRow(_bottom, 2);
-            _outer.Children.Add(_top);
-            _outer.Children.Add(_bottom);
+        _outer.RowDefinitions[0].Height = sh;
+        _outer.RowDefinitions[1].Height = sh;
+        _outer.HeightRequest = sh * 2 + 2;
 
-            page.Content = _outer;
+        _bottom!.WidthRequest  = wBottom;
+        _bottom.HeightRequest  = sh;
 
-            if (_content is not null)
-                _top.Children.Add(_content);
-        }
+        if (_content is not null)
+            DualScreenFrame.Fit(_top!, _content, wTop, sh);
 
-        Fit(wTop, sh);
+        // 页面自己可能又把右栏列宽改回来（如礼物页的横屏布局），这里每次都强制收成 0
+        if (_rail is not null && _railParent is not null
+            && _railParent.ColumnDefinitions.Count > _railColumn)
+            _railParent.ColumnDefinitions[_railColumn].Width = new GridLength(0);
     }
 
-    private void Fit(double wTop, double sh)
+    /// <summary>把页级浮层（存档切换等）挂进下屏，跟下屏一起缩放。</summary>
+    public void AttachOverlay(View overlay)
+    {
+        if (_bottom is null || BottomHeight <= 0) return;
+
+        if (overlay.Parent != _bottom)
+        {
+            (overlay.Parent as Layout)?.Remove(overlay);
+            Grid.SetRow(overlay, 0);    Grid.SetRowSpan(overlay, 1);
+            Grid.SetColumn(overlay, 0); Grid.SetColumnSpan(overlay, 1);
+            _bottom.Children.Add(overlay);
+        }
+
+        DualScreenFrame.Fit(_bottom, overlay, BottomWidth, BottomHeight);
+    }
+
+    private void Build(ContentPage page)
+    {
+        _content    = page.Content;
+        _oldPageBg  = page.BackgroundColor;
+
+        _outer = new Grid
+        {
+            BackgroundColor   = Colors.Black,
+            RowSpacing        = 2,
+            ColumnSpacing     = 0,
+            HeightRequest     = 0,
+            HorizontalOptions = LayoutOptions.Fill,
+            VerticalOptions   = LayoutOptions.Center,
+        };
+        _outer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
+        _outer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
+
+        _top    = DualScreenFrame.CreateHost();
+        _bottom = DualScreenFrame.CreateHost();
+
+        // 下屏底色：比纯黑略亮一点，先把 4:3 的边界露出来
+        _bottom.Children.Add(new BoxView
+        {
+            Color             = Color.FromArgb("#101014"),
+            HorizontalOptions = LayoutOptions.Fill,
+            VerticalOptions   = LayoutOptions.Fill,
+            InputTransparent  = true,
+        });
+
+        Grid.SetRow(_top, 0);
+        Grid.SetRow(_bottom, 1);
+        _outer.Children.Add(_top);
+        _outer.Children.Add(_bottom);
+
+        page.BackgroundColor = Colors.Black;
+        page.Content         = _outer;
+
+        if (_content is not null)
+            _top.Children.Add(_content);
+
+        MoveRailToBottom();
+    }
+
+    /// <summary>把横屏右栏整块搬到下屏：上屏右列收成 0，下屏铺满（按 4:3 的物理尺寸重排）。</summary>
+    private void MoveRailToBottom()
+    {
+        if (Rail is null || _bottom is null) return;
+
+        _rail         = Rail;
+        _railParent   = _rail.Parent as Grid;
+        _railColumn   = Grid.GetColumn(_rail);
+        _railRow      = Grid.GetRow(_rail);
+        _railRowSpan  = Grid.GetRowSpan(_rail);
+        _railColumnSpan = Grid.GetColumnSpan(_rail);
+        _railWidth    = _rail.WidthRequest;
+        _railVisible  = _rail.IsVisible;
+
+        _railParent?.Children.Remove(_rail);
+        if (_railParent is not null && _railParent.ColumnDefinitions.Count > _railColumn)
+            _railParent.ColumnDefinitions[_railColumn].Width = new GridLength(0);
+
+        Grid.SetRow(_rail, 0);    Grid.SetRowSpan(_rail, 1);
+        Grid.SetColumn(_rail, 0); Grid.SetColumnSpan(_rail, 1);
+
+        _rail.WidthRequest      = -1;                 // 铺满下屏宽度
+        _rail.HeightRequest     = -1;
+        _rail.HorizontalOptions = LayoutOptions.Fill;
+        _rail.VerticalOptions   = LayoutOptions.Fill;
+        _rail.IsVisible         = true;
+
+        _bottom.Children.Add(_rail);
+    }
+
+    private void RestoreRail()
+    {
+        if (_rail is null || _railParent is null) return;
+
+        (_rail.Parent as Layout)?.Remove(_rail);
+
+        _rail.WidthRequest      = _railWidth;
+        _rail.HeightRequest     = -1;
+        _rail.HorizontalOptions = LayoutOptions.Fill;
+        _rail.VerticalOptions   = LayoutOptions.Fill;
+        _rail.IsVisible         = _railVisible;
+
+        Grid.SetRow(_rail, _railRow);    Grid.SetRowSpan(_rail, _railRowSpan);
+        Grid.SetColumn(_rail, _railColumn); Grid.SetColumnSpan(_rail, _railColumnSpan);
+
+        _railParent.Children.Add(_rail);
+        if (_railParent.ColumnDefinitions.Count > _railColumn)
+            _railParent.ColumnDefinitions[_railColumn].Width = GridLength.Auto;
+
+        _rail = null;
+        _railParent = null;
+    }
+
+    /// <summary>退出双屏：页面内容搬回、右栏归位、页面底色还原。</summary>
+    public void Detach(ContentPage page)
     {
         if (_outer is null || _top is null || _content is null) return;
 
-        _outer.RowDefinitions[1].Height = sh;
-        _outer.RowDefinitions[2].Height = sh;
-        DualScreenFrame.Fit(_top, _content, wTop, sh);
+        RestoreRail();
+
+        _top.Children.Remove(_content);
+        DualScreenFrame.Unfit(_content);
+
+        page.Content         = _content;
+        page.BackgroundColor = _oldPageBg;
+
+        _outer = null;
+        _top = null;
+        _bottom = null;
+        _content = null;
+        _oldPageBg = null;
     }
 }
