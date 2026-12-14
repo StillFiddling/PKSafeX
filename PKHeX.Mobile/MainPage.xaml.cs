@@ -671,22 +671,97 @@ public partial class MainPage : ContentPage
     /// Landscape single-screen: two columns — hero left (*), save list right (*).
     /// Thor (dual): hero fills full screen (Row 0 = *), BottomPanel hidden.
     /// </summary>
+    // ──────────────────────────────────────────────
+    //  双屏模拟：上屏 16:9 / 下屏 4:3（1.4.0 比例测试）
+    // ──────────────────────────────────────────────
+
+    private Grid? _topFrame, _bottomFrame;
+
+    private void BuildMainDualFrames()
+    {
+        if (_topFrame is not null) return;
+
+        _topFrame    = Services.DualScreenFrame.CreateHost();
+        _bottomFrame = Services.DualScreenFrame.CreateHost();
+
+        RootGrid.Children.Remove(HeroPanel);
+        RootGrid.Children.Remove(BottomPanel);
+        _topFrame.Children.Add(HeroPanel);
+        _bottomFrame.Children.Add(BottomPanel);
+
+        Grid.SetRow(_topFrame, 1);
+        Grid.SetRow(_bottomFrame, 2);
+        RootGrid.Children.Add(_topFrame);
+        RootGrid.Children.Add(_bottomFrame);
+    }
+
+    private void TearDownMainDualFrames()
+    {
+        if (_topFrame is null || _bottomFrame is null) return;
+
+        _topFrame.Children.Remove(HeroPanel);
+        _bottomFrame.Children.Remove(BottomPanel);
+        RootGrid.Children.Remove(_topFrame);
+        RootGrid.Children.Remove(_bottomFrame);
+        RootGrid.Children.Add(HeroPanel);
+        RootGrid.Children.Add(BottomPanel);
+
+        Services.DualScreenFrame.Unfit(HeroPanel);
+        Services.DualScreenFrame.Unfit(BottomPanel);
+
+        _topFrame    = null;
+        _bottomFrame = null;
+    }
+
+    private void ApplyMainDualFrame()
+    {
+        double w = RootGrid.Width  > 0 ? RootGrid.Width  : Width;
+        double h = RootGrid.Height > 0 ? RootGrid.Height : Height;
+        var (sh, wTop, wBottom) = Services.DualScreenSim.Compute(w, h);
+        if (sh <= 0) return;
+
+        if (RootGrid.RowDefinitions.Count != 4)
+        {
+            RootGrid.RowDefinitions.Clear();
+            for (int i = 0; i < 4; i++)
+                RootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
+        }
+        RootGrid.RowSpacing                 = 2;
+        RootGrid.RowDefinitions[0].Height   = GridLength.Star;
+        RootGrid.RowDefinitions[1].Height   = sh;
+        RootGrid.RowDefinitions[2].Height   = sh;
+        RootGrid.RowDefinitions[3].Height   = GridLength.Star;
+        RootGrid.ColumnDefinitions[0].Width = GridLength.Star;
+        RootGrid.ColumnDefinitions[1].Width = new GridLength(0);
+
+        BuildMainDualFrames();
+
+        Services.DualScreenFrame.Fit(_topFrame!,    HeroPanel,   wTop,    sh);
+        Services.DualScreenFrame.Fit(_bottomFrame!, BottomPanel, wBottom, sh);
+
+        HeroPanel.MinimumHeightRequest  = 0;
+        BottomPanel.IsVisible           = true;
+        RootGrid.BackgroundColor        = Colors.Black;
+    }
+
     private void ApplyMainPageLayout(bool dual, bool landscape)
     {
         if (dual)
         {
-            // 双屏：内容按横屏那套排，但改成上下摆放 ——
-            // 上屏 = 横屏左栏 Hero；下屏 = 横屏右栏（存档卡片 + 五个功能键 + 徽章）。
-            // 只改行列归属，不搬控件、不复制控件，触屏用的就是竖屏/横屏同一套处理。
-            RootGrid.RowDefinitions[0].Height   = GridLength.Star;
-            RootGrid.RowDefinitions[1].Height   = GridLength.Star;
-            RootGrid.ColumnDefinitions[0].Width = GridLength.Star;
-            RootGrid.ColumnDefinitions[1].Width = new GridLength(0);
-            Grid.SetRow(BottomPanel, 1);
-            Grid.SetColumn(BottomPanel, 0);
-            BottomPanel.IsVisible = true;   // 应用内上下分区：下屏就是这块，必须显示
-            HeroPanel.MinimumHeightRequest = 0;
+            // 双屏：上屏 = Hero（16:9 框），下屏 = 存档面板（4:3 框）。
+            // 两块内容都按「手机横屏逻辑尺寸 814×375」布局后整体等比缩放进屏框，
+            // 所以文字、按键徽章、立绘同比例变小，不是单独调字号。
+            ApplyMainDualFrame();
             return;
+        }
+
+        TearDownMainDualFrames();
+
+        if (RootGrid.RowDefinitions.Count != 2)
+        {
+            RootGrid.RowDefinitions.Clear();
+            RootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            RootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
         }
 
         if (landscape)

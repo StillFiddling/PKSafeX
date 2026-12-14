@@ -137,10 +137,6 @@ public partial class BankPage : ContentPage
             ShellGrid.RowDefinitions.Clear();
             for (int i = 0; i < 4; i++)
                 ShellGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
-            Grid.SetRow(DetailOverlay, 1);
-            Grid.SetRowSpan(DetailOverlay, 1);
-            Grid.SetRow(RootGrid, 2);
-            Grid.SetRowSpan(RootGrid, 1);
             Grid.SetRowSpan(BankMenuOverlay, 4);      // 菜单仍盖整页
 
             // 还没选中任何一只时不要摆一张空白卡（内容/行列都没填过，会叠成一团且滑不动）
@@ -156,19 +152,12 @@ public partial class BankPage : ContentPage
         }
         else
         {
+            TearDownDualFrames();
             ShellGrid.RowDefinitions.Clear();
             ShellGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
             Grid.SetRow(RootGrid, 0);
             Grid.SetRow(DetailOverlay, 0);
             Grid.SetRowSpan(BankMenuOverlay, 1);
-            // 归位：双屏模拟给这两块设过固定尺寸/居中
-            foreach (var v in new View[] { RootGrid, DetailOverlay })
-            {
-                v.WidthRequest      = -1;
-                v.HeightRequest     = -1;
-                v.HorizontalOptions = LayoutOptions.Fill;
-                v.VerticalOptions   = LayoutOptions.Fill;
-            }
             ShellGrid.BackgroundColor     = null;   // XAML 未设背景（透明），双屏模拟时才涂黑
             DetailScrim.IsVisible         = true;
             DetailPanel.Margin            = default;
@@ -193,9 +182,52 @@ public partial class BankPage : ContentPage
         }
     }
 
+    private Grid? _topFrame, _bottomFrame;
+
+    /// <summary>双屏模拟：建两个屏框，把详情与银行整页搬进去（只搬一次，控件不复制）。</summary>
+    private void BuildDualFrames()
+    {
+        if (_topFrame is not null) return;
+
+        _topFrame    = Services.DualScreenFrame.CreateHost();
+        _bottomFrame = Services.DualScreenFrame.CreateHost();
+        _topFrame.ZIndex    = 40;
+        _bottomFrame.ZIndex = 40;
+
+        ShellGrid.Children.Remove(DetailOverlay);
+        ShellGrid.Children.Remove(RootGrid);
+        _topFrame.Children.Add(DetailOverlay);
+        _bottomFrame.Children.Add(RootGrid);
+
+        Grid.SetRow(_topFrame, 1);
+        Grid.SetRow(_bottomFrame, 2);
+        ShellGrid.Children.Add(_topFrame);
+        ShellGrid.Children.Add(_bottomFrame);
+    }
+
+    /// <summary>退出双屏模拟：内容搬回 ShellGrid，尺寸与缩放复位。</summary>
+    private void TearDownDualFrames()
+    {
+        if (_topFrame is null || _bottomFrame is null) return;
+
+        _topFrame.Children.Remove(DetailOverlay);
+        _bottomFrame.Children.Remove(RootGrid);
+        ShellGrid.Children.Remove(_topFrame);
+        ShellGrid.Children.Remove(_bottomFrame);
+        ShellGrid.Children.Add(RootGrid);
+        ShellGrid.Children.Add(DetailOverlay);
+
+        Services.DualScreenFrame.Unfit(DetailOverlay);
+        Services.DualScreenFrame.Unfit(RootGrid);
+
+        _topFrame    = null;
+        _bottomFrame = null;
+    }
+
     /// <summary>
-    /// 双屏模拟（比例测试）：上屏 16:9、下屏 4:3，两块等高，等比缩放后居中，其余区域纯黑。
-    /// 只改行列归属与尺寸，银行网格/详情还是原来同一套控件。
+    /// 双屏模拟（比例测试）：上屏 16:9、下屏 4:3，两块等高，其余区域纯黑。
+    /// 两块内容按「手机横屏逻辑尺寸 814×375」布局后整体等比缩放进屏框，
+    /// 所以文字、徽章、按键、立绘同比例变小。
     /// </summary>
     private void ApplyDualSimFrame()
     {
@@ -218,25 +250,14 @@ public partial class BankPage : ContentPage
         ShellGrid.RowDefinitions[2].Height = sh;
         ShellGrid.RowDefinitions[3].Height = GridLength.Star;
 
-        // 上屏 = 详情，16:9
-        Grid.SetRow(DetailOverlay, 1);
-        Grid.SetRowSpan(DetailOverlay, 1);
-        DetailOverlay.WidthRequest      = wTop;
-        DetailOverlay.HeightRequest     = sh;
-        DetailOverlay.HorizontalOptions = LayoutOptions.Center;
-        DetailOverlay.VerticalOptions   = LayoutOptions.Center;
+        BuildDualFrames();
 
-        // 下屏 = 银行整页，4:3
-        Grid.SetRow(RootGrid, 2);
-        Grid.SetRowSpan(RootGrid, 1);
-        RootGrid.WidthRequest      = wBottom;
-        RootGrid.HeightRequest     = sh;
-        RootGrid.HorizontalOptions = LayoutOptions.Center;
-        RootGrid.VerticalOptions   = LayoutOptions.Center;
+        Services.DualScreenFrame.Fit(_topFrame!,    DetailOverlay, wTop,    sh);
+        Services.DualScreenFrame.Fit(_bottomFrame!, RootGrid,      wBottom, sh);
 
         Grid.SetRowSpan(BankMenuOverlay, 4);
-        DetailPanel.Margin           = new Thickness(0);
-        ShellGrid.BackgroundColor    = Colors.Black;
+        DetailPanel.Margin        = new Thickness(0);
+        ShellGrid.BackgroundColor = Colors.Black;
     }
 
     protected override void OnSizeAllocated(double width, double height)

@@ -507,9 +507,56 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
             ApplyPhoneLayout(landscape);
     }
 
+    private Grid? _topFrame, _bottomFrame;
+
+    /// <summary>双屏模拟：建两个屏框，把两块内容搬进去（只搬一次，控件不复制、不重建）。</summary>
+    private void BuildDualFrames()
+    {
+        if (_topFrame is not null) return;
+
+        _topFrame    = Services.DualScreenFrame.CreateHost();
+        _bottomFrame = Services.DualScreenFrame.CreateHost();
+        _topFrame.ZIndex    = 40;
+        _bottomFrame.ZIndex = 40;
+
+        RootGrid.Children.Remove(PhoneDetailSheet);
+        RootGrid.Children.Remove(BottomGrid);
+        _topFrame.Children.Add(PhoneDetailSheet);
+        _bottomFrame.Children.Add(BottomGrid);
+
+        Grid.SetRow(_topFrame, 1);    Grid.SetColumn(_topFrame, 0);
+        Grid.SetRow(_bottomFrame, 2); Grid.SetColumn(_bottomFrame, 0);
+        RootGrid.Children.Add(_topFrame);
+        RootGrid.Children.Add(_bottomFrame);
+    }
+
+    /// <summary>退出双屏模拟：内容搬回 RootGrid，屏框丢弃，尺寸约束恢复。</summary>
+    private void TearDownDualFrames()
+    {
+        if (_topFrame is null || _bottomFrame is null) return;
+
+        _topFrame.Children.Remove(PhoneDetailSheet);
+        _bottomFrame.Children.Remove(BottomGrid);
+        if (_editorHost is not null) _bottomFrame.Children.Remove(_editorHost);
+
+        RootGrid.Children.Remove(_topFrame);
+        RootGrid.Children.Remove(_bottomFrame);
+        RootGrid.Children.Add(PhoneDetailSheet);
+        RootGrid.Children.Add(BottomGrid);
+        if (_editorHost is not null) RootGrid.Children.Add(_editorHost);
+
+        Services.DualScreenFrame.Unfit(PhoneDetailSheet);
+        Services.DualScreenFrame.Unfit(BottomGrid);
+        if (_editorHost is not null) Services.DualScreenFrame.Unfit(_editorHost);
+
+        _topFrame    = null;
+        _bottomFrame = null;
+    }
+
     /// <summary>
-    /// 双屏模拟（比例测试）：上屏 16:9、下屏 4:3，两块等高，等比缩放后居中，其余区域纯黑。
-    /// 控件还是原来那两个（详情 / 箱子整页），只改行列归属与尺寸，不复制、不搬父级。
+    /// 双屏模拟（比例测试）：上屏 16:9、下屏 4:3，两块等高，其余区域纯黑。
+    /// 两块内容按「手机横屏逻辑尺寸 814×375」布局后整体等比缩放进屏框，
+    /// 所以文字、徽章、按键、立绘是同比例变小，不是单独调字号。
     /// </summary>
     private void ApplyDualSimFrame()
     {
@@ -533,33 +580,20 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
         RootGrid.RowDefinitions[2].Height = sh;
         RootGrid.RowDefinitions[3].Height = GridLength.Star;
 
-        // 上屏 = 详情卡，16:9
-        Grid.SetRow(PhoneDetailSheet, 1);
-        Grid.SetRowSpan(PhoneDetailSheet, 1);
-        Grid.SetColumn(PhoneDetailSheet, 0);
-        Grid.SetColumnSpan(PhoneDetailSheet, 1);
-        PhoneDetailSheet.WidthRequest      = wTop;
-        PhoneDetailSheet.HeightRequest     = sh;
-        PhoneDetailSheet.HorizontalOptions = LayoutOptions.Center;
-        PhoneDetailSheet.VerticalOptions   = LayoutOptions.Center;
+        BuildDualFrames();
 
-        // 下屏 = 箱子网格 + 底栏，4:3
-        Grid.SetRow(BottomGrid, 2);
-        Grid.SetColumn(BottomGrid, 0);
-        Grid.SetColumnSpan(BottomGrid, 1);
-        BottomGrid.WidthRequest      = wBottom;
-        BottomGrid.HeightRequest     = sh;
-        BottomGrid.HorizontalOptions = LayoutOptions.Center;
-        BottomGrid.VerticalOptions   = LayoutOptions.Center;
+        Services.DualScreenFrame.Fit(_topFrame!,    PhoneDetailSheet, wTop,    sh);
+        Services.DualScreenFrame.Fit(_bottomFrame!, BottomGrid,      wBottom, sh);
 
         // 编辑器也占下屏：跟着同一块 4:3 屏走
         if (_editorHost is not null)
         {
-            Grid.SetRow(_editorHost, 2);
-            _editorHost.WidthRequest      = wBottom;
-            _editorHost.HeightRequest     = sh;
-            _editorHost.HorizontalOptions = LayoutOptions.Center;
-            _editorHost.VerticalOptions   = LayoutOptions.Center;
+            if (_editorHost.Parent != _bottomFrame)
+            {
+                (_editorHost.Parent as Layout)?.Remove(_editorHost);
+                _bottomFrame!.Children.Add(_editorHost);
+            }
+            Services.DualScreenFrame.Fit(_bottomFrame!, _editorHost, wBottom, sh);
         }
 
         RootGrid.BackgroundColor = Colors.Black;   // 上下黑边与左右留白
@@ -607,19 +641,15 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
         _rootGridBgDefault ??= RootGrid.BackgroundColor;
         if (_rootGridBgDefault is { } bgDefault) RootGrid.BackgroundColor = bgDefault;
 
-        // 双屏模拟会把行拆成 4 行、并给两块屏设固定尺寸居中；回普通布局前先全部归位
+        // 退出双屏模拟时，内容从屏框搬回、尺寸与缩放复位
+        if (!AppFlags.DualScreenTest) TearDownDualFrames();
+
+        // 双屏模拟会把行拆成 4 行；回普通布局前先归位
         if (RootGrid.RowDefinitions.Count != 2)
         {
             RootGrid.RowDefinitions.Clear();
             RootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
             RootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
-        }
-        foreach (var v in new View[] { BottomGrid, PhoneDetailSheet })
-        {
-            v.WidthRequest      = -1;
-            v.HeightRequest     = -1;
-            v.HorizontalOptions = LayoutOptions.Fill;
-            v.VerticalOptions   = LayoutOptions.Fill;
         }
         Grid.SetRow(PhoneDetailSheet, 0);
         Grid.SetRowSpan(PhoneDetailSheet, 2);

@@ -189,9 +189,57 @@ public partial class DexPage : ContentPage
 
     // ── Lifecycle ──────────────────────────────────────────────────────────────
 
+    // ── 双屏模拟：整页缩进上屏 16:9，下屏留黑（1.4.0 比例测试） ──
+    private Grid? _topFrame, _bottomFrame;
+    private View? _dualOriginalContent;
+
+    /// <summary>
+    /// 双屏模拟：图鉴整页按「手机横屏逻辑尺寸 814×375」布局后整体等比缩进上屏 16:9，
+    /// 下屏 4:3 留黑。尺寸固定，所以图鉴不会再因为可用高矮变化反复判横竖屏。
+    /// </summary>
+    private void ApplyDexDualFrame()
+    {
+        if (!AppFlags.DualScreenTest) return;
+
+        double w = Width  > 0 ? Width  : 375;
+        double h = Height > 0 ? Height : 814;
+        var (sh, wTop, _) = Services.DualScreenSim.Compute(w, h);
+        if (sh <= 0) return;
+
+        if (_topFrame is null)
+        {
+            _dualOriginalContent = Content;
+
+            var outer = new Grid { BackgroundColor = Colors.Black, RowSpacing = 2 };
+            for (int i = 0; i < 4; i++)
+                outer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
+            outer.RowDefinitions[1].Height = sh;
+            outer.RowDefinitions[2].Height = sh;
+
+            _topFrame    = Services.DualScreenFrame.CreateHost();
+            _bottomFrame = Services.DualScreenFrame.CreateHost();
+            Grid.SetRow(_topFrame, 1);
+            Grid.SetRow(_bottomFrame, 2);
+            outer.Children.Add(_topFrame);
+            outer.Children.Add(_bottomFrame);
+
+            Content = outer;
+            if (_dualOriginalContent is not null) _topFrame.Children.Add(_dualOriginalContent);
+        }
+        else if (_topFrame.Parent is Grid outerGrid && outerGrid.RowDefinitions.Count == 4)
+        {
+            outerGrid.RowDefinitions[1].Height = sh;
+            outerGrid.RowDefinitions[2].Height = sh;
+        }
+
+        if (_dualOriginalContent is not null)
+            Services.DualScreenFrame.Fit(_topFrame!, _dualOriginalContent, wTop, sh);
+    }
+
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        ApplyDexDualFrame();
 #if ANDROID
         GamepadRouter.KeyReceived -= OnGamepadKey;
         GamepadRouter.KeyReceived += OnGamepadKey;
