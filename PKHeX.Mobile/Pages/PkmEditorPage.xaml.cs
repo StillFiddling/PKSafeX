@@ -123,6 +123,19 @@ public partial class PkmEditorPage : ContentPage
     {
         base.OnAppearing();
 
+        SubscribeEditorInput();
+        _secondary.Show();
+
+        // 页面单例复用：进场先复位选择框的打开状态。
+        // 若上一次是「点开选择框后没选就返回」，IsOpen 会被 MAUI 一直留在 true 上，
+        // 处理器重建时 MapIsOpen 就会把选择框再弹一次。
+        ResetPickerDialogs();
+
+        await LoadCurrentSlotAsync();
+    }
+
+    private void SubscribeEditorInput()
+    {
 #if ANDROID
         // 先 - 再 +：编辑器是单例页面，复用进场时不能挂上第二份订阅
         GamepadRouter.KeyReceived -= OnGamepadKey;
@@ -131,14 +144,25 @@ public partial class PkmEditorPage : ContentPage
         GamepadRouter.HorizontalRepeatPermitted = false;
         BackCoordinator.Bind(HandleBackAction);
 #endif
+    }
 
-        _secondary.Show();
-
-        // 页面单例复用：进场先复位选择框的打开状态。
-        // 若上一次是「点开选择框后没选就返回」，IsOpen 会被 MAUI 一直留在 true 上，
-        // 处理器重建时 MapIsOpen 就会把选择框再弹一次。
+    private void UnsubscribeEditorInput()
+    {
+#if ANDROID
+        BackCoordinator.Unbind(HandleBackAction);
+        GamepadRouter.KeyReceived -= OnGamepadKey;
+        GamepadRouter.HorizontalRepeatPermitted = true;
+#endif
+        StopDpadRepeat();
         ResetPickerDialogs();
+    }
 
+    /// <summary>
+    /// 按当前 _boxIndex/_slotIndex/_isParty 把那只宝可梦载进来。
+    /// 整页进场（OnAppearing）与双屏嵌入下屏（LoadEmbeddedAsync）共用这一份。
+    /// </summary>
+    private async Task LoadCurrentSlotAsync()
+    {
         if (_session.ActiveSave is null) return;
 
         _pk = _isParty
@@ -171,12 +195,7 @@ public partial class PkmEditorPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
-#if ANDROID
-        BackCoordinator.Unbind(HandleBackAction);
-        GamepadRouter.KeyReceived -= OnGamepadKey;
-        GamepadRouter.HorizontalRepeatPermitted = true;
-#endif
-        StopDpadRepeat();
+        UnsubscribeEditorInput();
         // 离开时把 IsOpen 复位：MAUI 关闭选择框时不会重置它，
         // 留着 true 会让下次进入本页时处理器重建又把选择框弹出来。
         ResetPickerDialogs();
@@ -184,6 +203,47 @@ public partial class PkmEditorPage : ContentPage
         _isParty   = false;
         _boxIndex  = 0;
         _slotIndex = 0;
+    }
+
+    // ──────────────────────────────────────────────
+    //  双屏嵌入模式（1.4.0）：只占下屏，不再是整页路由
+    // ──────────────────────────────────────────────
+
+    /// <summary>当前是否以「嵌在下屏」的方式工作（不自管路由、返回走回调）。</summary>
+    public bool IsEmbedded { get; private set; }
+
+    /// <summary>嵌入模式下要关闭时通知宿主（箱子页）把下屏收回详情卡。</summary>
+    public event EventHandler? EmbeddedCloseRequested;
+
+    /// <summary>嵌入模式下写回存档成功后通知宿主刷新网格。</summary>
+    public event EventHandler? EmbeddedSaved;
+
+    /// <summary>由宿主调用：载入指定格并进入嵌入模式。</summary>
+    public async Task LoadEmbeddedAsync(int boxIndex, int slotIndex, bool party)
+    {
+        IsEmbedded = true;
+        _boxIndex  = boxIndex;
+        _slotIndex = slotIndex;
+        _isParty   = party;
+
+        SubscribeEditorInput();
+        ResetPickerDialogs();
+        await LoadCurrentSlotAsync();
+    }
+
+    /// <summary>由宿主调用：收起编辑器时做一次离场清理（不会走 OnDisappearing）。</summary>
+    public void EndEmbedded()
+    {
+        IsEmbedded = false;
+        UnsubscribeEditorInput();
+        _isParty   = false;
+        _boxIndex  = 0;
+        _slotIndex = 0;
+    }
+
+    private void CloseEmbedded()
+    {
+        EmbeddedCloseRequested?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
@@ -1206,6 +1266,7 @@ public partial class PkmEditorPage : ContentPage
     private async void OnSaveClicked(object? sender, EventArgs e)
     {
         if (!await SaveAsync(announce: true)) return;
+        if (IsEmbedded) { CloseEmbedded(); return; }   // 双屏：编辑器只占下屏，收回下屏即可
         await Shell.Current.GoToAsync("..");
     }
 
@@ -1225,7 +1286,12 @@ public partial class PkmEditorPage : ContentPage
     private bool HandleBackAction()
     {
         RefreshDirtyNow();
-        if (!_dirty) return false;
+        if (!_dirty)
+        {
+            // 双屏嵌入：没有未保存改动时，返回＝收起下屏编辑器，不 pop 页面
+            if (IsEmbedded) { CloseEmbedded(); return true; }
+            return false;
+        }
         _ = ConfirmLeaveAsync();
         return true;
     }
@@ -1422,6 +1488,7 @@ public partial class PkmEditorPage : ContentPage
             }
 
             RefreshAfterSave();
+            if (IsEmbedded) EmbeddedSaved?.Invoke(this, EventArgs.Empty);
             return true;
         }
         catch (Exception ex)
@@ -1470,6 +1537,7 @@ public partial class PkmEditorPage : ContentPage
                 return false;   // 保存失败就留在本页，避免改动悄悄丢掉
             _dirty = false;
         }
+        if (IsEmbedded) { CloseEmbedded(); return true; }   // 双屏：只收回下屏
         await Shell.Current.GoToAsync("..");
         return true;
     }

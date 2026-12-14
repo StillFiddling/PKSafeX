@@ -123,6 +123,11 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
     private bool _isLandscapePhone;
     private PKM? _phoneSheetPk;
     private bool _phoneSheetVisible;
+
+    // 双屏嵌入编辑器（1.4.0）：编辑器只占下屏，不再整页路由过去
+    private ContentView?   _editorHost;
+    private PkmEditorPage? _embeddedEditor;
+    private bool           _editorOpen;
     /// <summary>详情浮层显隐序号：每次 Show/Hide 自增，收尾动画校验序号避免清掉新卡片。</summary>
     private int PhoneSheetSeq;
     /// <summary>竖屏卡片高度上限（min(0.94 屏, 760)），由 ApplySheetSize 计算。</summary>
@@ -445,6 +450,9 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+
+        // 双屏：离开箱子页时把下屏编辑器收起，内容还给页面，避免下次进来挂空
+        CloseEmbeddedEditor();
         // 页面正在消失：这条路径不允许弹窗（用户可能根本看不到）。
         // 有未落盘整理时先把快照落进 journal 保命，再尽力静默写回；
         // 磁盘已被游戏更新就停手，交给回到箱子页时的三选一。
@@ -2642,6 +2650,7 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
         if (AppFlags.DualScreenTest)
         {
             // 双屏：详情常驻下半屏，不做遮罩/淡入，选中即换内容
+            if (_editorOpen) return;        // 下屏正被编辑器占用，别在底下偷偷换内容
             PhoneDetailSheet.InputTransparent = false;
             PhoneSheetPanel.Opacity = 1;
             PhoneSheetPanel.Scale   = 1;
@@ -3298,10 +3307,99 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
         if (_cursorSlot < 0 || _cursorSlot >= _currentBox.Length) return;
         if (_currentBox[_cursorSlot].Species == 0) return;
         if (!await CommitBoxDirtyAsync()) return;
+
+        // 双屏：编辑器只占下屏，不跳出箱子页
+        if (AppFlags.DualScreenTest)
+        {
+            await OpenEmbeddedEditorAsync();
+            return;
+        }
+
         if (_boxIndex == -1)
             await Shell.Current.GoToAsync($"{nameof(PkmEditorPage)}?party=1&slot={_cursorSlot}");
         else
             await Shell.Current.GoToAsync($"{nameof(PkmEditorPage)}?box={_boxIndex}&slot={_cursorSlot}");
+    }
+
+    // ──────────────────────────────────────────────
+    //  双屏：编辑器只占下屏（1.4.0）
+    // ──────────────────────────────────────────────
+
+    /// <summary>
+    /// 把编辑器页面整块内容搬进下半屏：控件不复制、不重建，用的还是编辑器自己那套
+    /// 触屏/手柄逻辑，只是不再整页弹出。收起时内容原样还给页面。
+    /// </summary>
+    private async Task OpenEmbeddedEditorAsync()
+    {
+        var services = Handler?.MauiContext?.Services;
+        var editor   = services?.GetService<PkmEditorPage>();
+        if (editor is null) return;
+
+        if (_editorHost is null)
+        {
+            _editorHost = new ContentView { IsVisible = false, ZIndex = 60 };
+            Grid.SetRow(_editorHost, 1);
+            Grid.SetRowSpan(_editorHost, 1);
+            Grid.SetColumn(_editorHost, 0);
+            RootGrid.Children.Add(_editorHost);
+        }
+
+        if (!_editorOpen)
+        {
+            var content = editor.Content;
+            editor.Content = new Grid();          // 先摘下，避免同一控件挂两个父级
+            _editorHost.Content = content;
+
+            editor.EmbeddedCloseRequested -= OnEmbeddedEditorClose;
+            editor.EmbeddedCloseRequested += OnEmbeddedEditorClose;
+            editor.EmbeddedSaved         -= OnEmbeddedEditorSaved;
+            editor.EmbeddedSaved         += OnEmbeddedEditorSaved;
+
+            _embeddedEditor = editor;
+            _editorOpen     = true;
+        }
+
+        _editorHost.IsVisible     = true;
+        PhoneDetailSheet.IsVisible = false;       // 下屏让给编辑器
+
+        await editor.LoadEmbeddedAsync(_boxIndex, _cursorSlot, _boxIndex == -1);
+    }
+
+    private void OnEmbeddedEditorClose(object? sender, EventArgs e) => CloseEmbeddedEditor();
+
+    private void OnEmbeddedEditorSaved(object? sender, EventArgs e)
+    {
+        // 写回成功：上屏网格按存档重画一次，别停着旧数据
+        LoadBox(_boxIndex);
+    }
+
+    private void CloseEmbeddedEditor()
+    {
+        if (!_editorOpen) return;
+
+        var editor  = _embeddedEditor;
+        var content = _editorHost?.Content;
+
+        if (_editorHost is not null) _editorHost.Content = null;
+        if (editor is not null)
+        {
+            editor.EmbeddedCloseRequested -= OnEmbeddedEditorClose;
+            editor.EmbeddedSaved         -= OnEmbeddedEditorSaved;
+            editor.EndEmbedded();
+            if (content is not null) editor.Content = content;   // 内容还给页面，下次还能用
+        }
+
+        if (_editorHost is not null) _editorHost.IsVisible = false;
+        PhoneDetailSheet.IsVisible = true;         // 下屏还给详情卡
+        _embeddedEditor = null;
+        _editorOpen     = false;
+
+        // 编辑器解绑了返回键处理器，这里把箱子页的重新挂上
+        BackCoordinator.Bind(HandleBackAction);
+
+        // 下屏恢复成「当前选中那只」的详情
+        var pk = CursorPk;
+        if (pk is not null && pk.Species > 0) _ = ShowPhoneDetailSheetAsync(pk);
     }
 
     private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
