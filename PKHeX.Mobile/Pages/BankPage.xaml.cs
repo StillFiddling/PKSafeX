@@ -133,14 +133,15 @@ public partial class BankPage : ContentPage
         if (dual)
         {
             // 上下两区：上屏 = 详情常驻，下屏整页 = RootGrid（行结构与横屏单栏一致）
+            // 比例（测试）：上屏 16:9、下屏 4:3，两块等高，其余留黑 —— 见 ApplyDualSimFrame。
             ShellGrid.RowDefinitions.Clear();
-            ShellGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
-            ShellGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
-            Grid.SetRow(DetailOverlay, 0);
+            for (int i = 0; i < 4; i++)
+                ShellGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
+            Grid.SetRow(DetailOverlay, 1);
             Grid.SetRowSpan(DetailOverlay, 1);
-            Grid.SetRow(RootGrid, 1);
+            Grid.SetRow(RootGrid, 2);
             Grid.SetRowSpan(RootGrid, 1);
-            Grid.SetRowSpan(BankMenuOverlay, 2);      // 菜单仍盖整页
+            Grid.SetRowSpan(BankMenuOverlay, 4);      // 菜单仍盖整页
 
             // 还没选中任何一只时不要摆一张空白卡（内容/行列都没填过，会叠成一团且滑不动）
             DetailOverlay.IsVisible        = _detailVisible && _detailPk is not null;
@@ -160,12 +161,23 @@ public partial class BankPage : ContentPage
             Grid.SetRow(RootGrid, 0);
             Grid.SetRow(DetailOverlay, 0);
             Grid.SetRowSpan(BankMenuOverlay, 1);
+            // 归位：双屏模拟给这两块设过固定尺寸/居中
+            foreach (var v in new View[] { RootGrid, DetailOverlay })
+            {
+                v.WidthRequest      = -1;
+                v.HeightRequest     = -1;
+                v.HorizontalOptions = LayoutOptions.Fill;
+                v.VerticalOptions   = LayoutOptions.Fill;
+            }
+            ShellGrid.BackgroundColor     = null;   // XAML 未设背景（透明），双屏模拟时才涂黑
             DetailScrim.IsVisible         = true;
             DetailPanel.Margin            = default;
             DetailPanel.HorizontalOptions = LayoutOptions.Center;
             DetailPanel.VerticalOptions   = LayoutOptions.Center;
             if (!_detailVisible) DetailOverlay.IsVisible = false;
         }
+
+        if (dual) ApplyDualSimFrame();
 
         // 横幅的可视状态依赖 _isLandscape（旧代码在 OnAppearing 里早于布局调用，横屏进场会闪一帧）
         UpdateModeBanner();
@@ -181,6 +193,52 @@ public partial class BankPage : ContentPage
         }
     }
 
+    /// <summary>
+    /// 双屏模拟（比例测试）：上屏 16:9、下屏 4:3，两块等高，等比缩放后居中，其余区域纯黑。
+    /// 只改行列归属与尺寸，银行网格/详情还是原来同一套控件。
+    /// </summary>
+    private void ApplyDualSimFrame()
+    {
+        if (!AppFlags.DualScreenTest) return;
+
+        double w = ShellGrid.Width  > 0 ? ShellGrid.Width  : Width;
+        double h = ShellGrid.Height > 0 ? ShellGrid.Height : Height;
+        var (sh, wTop, wBottom) = Services.DualScreenSim.Compute(w, h);
+        if (sh <= 0) return;
+
+        if (ShellGrid.RowDefinitions.Count != 4)
+        {
+            ShellGrid.RowDefinitions.Clear();
+            for (int i = 0; i < 4; i++)
+                ShellGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
+        }
+        ShellGrid.RowSpacing = 2;
+        ShellGrid.RowDefinitions[0].Height = GridLength.Star;
+        ShellGrid.RowDefinitions[1].Height = sh;
+        ShellGrid.RowDefinitions[2].Height = sh;
+        ShellGrid.RowDefinitions[3].Height = GridLength.Star;
+
+        // 上屏 = 详情，16:9
+        Grid.SetRow(DetailOverlay, 1);
+        Grid.SetRowSpan(DetailOverlay, 1);
+        DetailOverlay.WidthRequest      = wTop;
+        DetailOverlay.HeightRequest     = sh;
+        DetailOverlay.HorizontalOptions = LayoutOptions.Center;
+        DetailOverlay.VerticalOptions   = LayoutOptions.Center;
+
+        // 下屏 = 银行整页，4:3
+        Grid.SetRow(RootGrid, 2);
+        Grid.SetRowSpan(RootGrid, 1);
+        RootGrid.WidthRequest      = wBottom;
+        RootGrid.HeightRequest     = sh;
+        RootGrid.HorizontalOptions = LayoutOptions.Center;
+        RootGrid.VerticalOptions   = LayoutOptions.Center;
+
+        Grid.SetRowSpan(BankMenuOverlay, 4);
+        DetailPanel.Margin           = new Thickness(0);
+        ShellGrid.BackgroundColor    = Colors.Black;
+    }
+
     protected override void OnSizeAllocated(double width, double height)
     {
         base.OnSizeAllocated(width, height);
@@ -188,6 +246,7 @@ public partial class BankPage : ContentPage
         bool landscape = width > height;
         if (!_layoutApplied || landscape != _isLandscape)
             ApplyResponsiveLayout(landscape);
+        if (AppFlags.DualScreenTest) ApplyDualSimFrame();   // 视口变了按新尺寸重算上下两块屏
 
         // 版式变了画布尺寸也变，布局稳定后重画一次，避免网格停在旧位置
         BankCanvas.InvalidateSurface();

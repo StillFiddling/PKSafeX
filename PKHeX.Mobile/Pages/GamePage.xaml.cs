@@ -339,14 +339,11 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
             // 1.4.0 双屏（2026-12-14 定稿排法）：
             // 上屏 = 手机那套宝可梦详情常驻；下屏 = 横屏单栏整页（◀▶ 换箱 + 搜索 + 箱子网格 + 底栏徽章）。
             // 点开编辑器时编辑器占下屏，详情仍留上屏。
+            // 比例（测试）：上屏 16:9、下屏 4:3，两块等高，其余留黑 —— 见 ApplyDualSimFrame。
             ApplyPhoneLayout(true);
-            RootGrid.RowSpacing               = 2;
-            RootGrid.RowDefinitions[0].Height = GridLength.Star;
-            RootGrid.RowDefinitions[1].Height = GridLength.Star;
-            Grid.SetRow(BottomGrid, 1);
-            Grid.SetColumn(BottomGrid, 0);
             TopScreenPanel.IsVisible          = false;
             DockDetailToTop();
+            ApplyDualSimFrame();
         }
         else
         {
@@ -503,11 +500,70 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
     protected override void OnSizeAllocated(double width, double height)
     {
         base.OnSizeAllocated(width, height);
-        if (AppFlags.DualScreenTest) return;    // 双屏上下分区不随转屏重排
+        if (AppFlags.DualScreenTest) { ApplyDualSimFrame(); return; }   // 双屏：只重算上下两块屏的比例框
         if (!_isPhone || width <= 0 || height <= 0) return;
         bool landscape = width > height;
         if (landscape != _isLandscapePhone)
             ApplyPhoneLayout(landscape);
+    }
+
+    /// <summary>
+    /// 双屏模拟（比例测试）：上屏 16:9、下屏 4:3，两块等高，等比缩放后居中，其余区域纯黑。
+    /// 控件还是原来那两个（详情 / 箱子整页），只改行列归属与尺寸，不复制、不搬父级。
+    /// </summary>
+    private void ApplyDualSimFrame()
+    {
+        if (!AppFlags.DualScreenTest) return;
+
+        double w = RootGrid.Width  > 0 ? RootGrid.Width  : Width;
+        double h = RootGrid.Height > 0 ? RootGrid.Height : Height;
+        var (sh, wTop, wBottom) = Services.DualScreenSim.Compute(w, h);
+        if (sh <= 0) return;
+
+        // 行：黑边 | 上屏 | 下屏 | 黑边
+        if (RootGrid.RowDefinitions.Count != 4)
+        {
+            RootGrid.RowDefinitions.Clear();
+            for (int i = 0; i < 4; i++)
+                RootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
+        }
+        RootGrid.RowSpacing = 2;
+        RootGrid.RowDefinitions[0].Height = GridLength.Star;
+        RootGrid.RowDefinitions[1].Height = sh;
+        RootGrid.RowDefinitions[2].Height = sh;
+        RootGrid.RowDefinitions[3].Height = GridLength.Star;
+
+        // 上屏 = 详情卡，16:9
+        Grid.SetRow(PhoneDetailSheet, 1);
+        Grid.SetRowSpan(PhoneDetailSheet, 1);
+        Grid.SetColumn(PhoneDetailSheet, 0);
+        Grid.SetColumnSpan(PhoneDetailSheet, 1);
+        PhoneDetailSheet.WidthRequest      = wTop;
+        PhoneDetailSheet.HeightRequest     = sh;
+        PhoneDetailSheet.HorizontalOptions = LayoutOptions.Center;
+        PhoneDetailSheet.VerticalOptions   = LayoutOptions.Center;
+
+        // 下屏 = 箱子网格 + 底栏，4:3
+        Grid.SetRow(BottomGrid, 2);
+        Grid.SetColumn(BottomGrid, 0);
+        Grid.SetColumnSpan(BottomGrid, 1);
+        BottomGrid.WidthRequest      = wBottom;
+        BottomGrid.HeightRequest     = sh;
+        BottomGrid.HorizontalOptions = LayoutOptions.Center;
+        BottomGrid.VerticalOptions   = LayoutOptions.Center;
+
+        // 编辑器也占下屏：跟着同一块 4:3 屏走
+        if (_editorHost is not null)
+        {
+            Grid.SetRow(_editorHost, 2);
+            _editorHost.WidthRequest      = wBottom;
+            _editorHost.HeightRequest     = sh;
+            _editorHost.HorizontalOptions = LayoutOptions.Center;
+            _editorHost.VerticalOptions   = LayoutOptions.Center;
+        }
+
+        RootGrid.BackgroundColor = Colors.Black;   // 上下黑边与左右留白
+        PhoneSheetPanel.Margin   = new Thickness(0);
     }
 
     /// <summary>
@@ -541,9 +597,33 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
     /// Landscape: two-column split (TopScreenPanel left, box grid right) — mirrors Thor layout.
     /// Thor path is never touched by this method.
     /// </summary>
+    // 双屏模拟会把页面底色涂黑；回普通布局时还原（XAML 里是 DynamicResource ThPageBg）
+    private Color? _rootGridBgDefault;
+
     private void ApplyPhoneLayout(bool landscape)
     {
         _isLandscapePhone = landscape;
+
+        _rootGridBgDefault ??= RootGrid.BackgroundColor;
+        if (_rootGridBgDefault is { } bgDefault) RootGrid.BackgroundColor = bgDefault;
+
+        // 双屏模拟会把行拆成 4 行、并给两块屏设固定尺寸居中；回普通布局前先全部归位
+        if (RootGrid.RowDefinitions.Count != 2)
+        {
+            RootGrid.RowDefinitions.Clear();
+            RootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
+            RootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
+        }
+        foreach (var v in new View[] { BottomGrid, PhoneDetailSheet })
+        {
+            v.WidthRequest      = -1;
+            v.HeightRequest     = -1;
+            v.HorizontalOptions = LayoutOptions.Fill;
+            v.VerticalOptions   = LayoutOptions.Fill;
+        }
+        Grid.SetRow(PhoneDetailSheet, 0);
+        Grid.SetRowSpan(PhoneDetailSheet, 2);
+        Grid.SetColumnSpan(PhoneDetailSheet, 2);
 
         // 行/列间距只在横屏有意义：竖屏时 Row0 被压成 0 高、Column1 为 0 宽，
         // 但 2dp 间距照样从可用高度/宽度里扣，会让 BottomGrid 比银行页少 2dp，
