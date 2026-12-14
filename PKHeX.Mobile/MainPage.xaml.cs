@@ -11,7 +11,7 @@ using SkiaSharp.Views.Maui;
 
 namespace PKHeX.Mobile;
 
-public partial class MainPage : ContentPage, ISecondaryInputSink
+public partial class MainPage : ContentPage
 {
     private readonly ISecondaryDisplay _secondary;
     private readonly SessionState _session;
@@ -159,14 +159,6 @@ public partial class MainPage : ContentPage, ISecondaryInputSink
             // 首页初始化出错不允许直接闪退：记录下来并提示，界面仍可用
             CrashLog.Write("MainPage.OnAppearing", ex);
             await ShowCrashAlertAsync("首页初始化异常", ex.Message);
-        }
-
-        // 从银行页（副屏处于银行网格模式）回到首页时，把副屏切回存档主菜单，
-        // 否则副屏会一直停在银行网格上。没有存档卡片时交给后续扫描自己刷新。
-        if (_secondary.IsAvailable && _saveCards.Count > 0)
-        {
-            try { _secondary.ShowMainMenu(_saveCards.Cast<object>().ToList(), _cardCursor); }
-            catch (Exception ex) { CrashLog.Write("MainPage.SecondaryMenu", ex); }
         }
 
         TryStep("UpdateLinkFsToggle", UpdateLinkFsToggle);
@@ -602,7 +594,7 @@ public partial class MainPage : ContentPage, ISecondaryInputSink
         _lastLandscape = landscape;
         _lastDual      = dual;
 
-        if (!dual) ApplyMainPageLayout(dual, landscape);
+        ApplyMainPageLayout(dual, landscape);
         if (flipped || dualChanged) ScheduleSaveListRebind();
     }
 
@@ -683,10 +675,16 @@ public partial class MainPage : ContentPage, ISecondaryInputSink
     {
         if (dual)
         {
+            // 双屏：内容按横屏那套排，但改成上下摆放 ——
+            // 上屏 = 横屏左栏 Hero；下屏 = 横屏右栏（存档卡片 + 五个功能键 + 徽章）。
+            // 只改行列归属，不搬控件、不复制控件，触屏用的就是竖屏/横屏同一套处理。
             RootGrid.RowDefinitions[0].Height   = GridLength.Star;
-            RootGrid.RowDefinitions[1].Height   = new GridLength(0);
+            RootGrid.RowDefinitions[1].Height   = GridLength.Star;
             RootGrid.ColumnDefinitions[0].Width = GridLength.Star;
             RootGrid.ColumnDefinitions[1].Width = new GridLength(0);
+            Grid.SetRow(BottomPanel, 1);
+            Grid.SetColumn(BottomPanel, 0);
+            HeroPanel.MinimumHeightRequest = 0;
             return;
         }
 
@@ -827,7 +825,6 @@ public partial class MainPage : ContentPage, ISecondaryInputSink
         var tHero = Stopwatch.GetTimestamp();
         UpdateHeroPreview(animate: false);
         UpdateActionHighlight();
-        _secondary.ShowMainMenu(_saveCards.Cast<object>().ToList(), _cardCursor);
         DiagLog.Add($"[HOME] apply.hero {Stopwatch.GetElapsedTime(tHero).TotalMilliseconds:F1}ms");
 
         // 冷启动「先竖屏后横屏」时，铺数据发生在转屏之后：此时首项可能已被按 0 高度测过一次。
@@ -877,7 +874,6 @@ public partial class MainPage : ContentPage, ISecondaryInputSink
             _ = LoadPartyAsync(_saveCards[_lastHeroDisplayIndex].Entry,
                                _heroAnimCts?.Token ?? CancellationToken.None);
         UpdateActionHighlight();
-        _secondary.ShowMainMenu(_saveCards.Cast<object>().ToList(), _cardCursor);
     }
 
     // ── Hero preview ──────────────────────────────────────────────────────────
@@ -1622,22 +1618,6 @@ public partial class MainPage : ContentPage, ISecondaryInputSink
         }
     }
 
-    // 下屏触摸（1.4.0 方案 A）：下屏存档列表被轻点时打开对应存档，等价于点主屏卡片。
-    bool ISecondaryInputSink.OnSecondaryMenuTap(int index)
-    {
-        if ((uint)index >= (uint)_saveCards.Count) return false;
-        SetCardCursor(index);
-        _ = LoadSaveAsync(_saveCards[index].Entry);
-        return true;
-    }
-
-    // 下屏五个功能键：直接套用竖屏同一套动作（ActivateTile），不另写一份逻辑。
-    bool ISecondaryInputSink.OnSecondaryMenuTileTap(int tile)
-    {
-        ActivateTile(tile);
-        return true;
-    }
-
     private void OnHeroCardTapped(object? sender, TappedEventArgs e) => ActivatePrimaryButton();
     private void OnBoxesTapped(object? sender, EventArgs e) => ActivateTile(2);
     private void OnSettingsTapped(object? sender, EventArgs e) => _ = NavigateTo(nameof(SettingsPage));
@@ -1680,7 +1660,6 @@ public partial class MainPage : ContentPage, ISecondaryInputSink
             _actionTiles[i].Stroke          = focused ? focusStroke : normalStroke;
         }
 
-        _secondary.UpdateMainMenuState(_cardCursor, _focusSection, _actionCursor);
     }
 
     // ── Gamepad ──────────────────────────────────────────────────────────────

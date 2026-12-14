@@ -114,16 +114,7 @@ public sealed class ThorSecondaryDisplay : ISecondaryDisplay, IDisposable
     public void InvalidateBoxCanvas()
         => MainThread.BeginInvokeOnMainThread(() => _view.InvalidateBoxCanvas());
 
-    public void ShowMainMenu(IList<object> saves, int cursorIndex)
-    {
-        _restoreAction = () => _view.ShowMainMenu(saves, cursorIndex);
-        MainThread.BeginInvokeOnMainThread(() => _view.ShowMainMenu(saves, cursorIndex));
-    }
-
-    public void UpdateMainMenuState(int cursorIndex, int focusSection, int actionCursor)
-        => MainThread.BeginInvokeOnMainThread(() => _view.UpdateMainMenuState(cursorIndex, focusSection, actionCursor));
-
-    public void ShowBankGrid(PKM?[] slots, int cursorSlot, string boxName, int boxIndex, int boxCount)
+public void ShowBankGrid(PKM?[] slots, int cursorSlot, string boxName, int boxIndex, int boxCount)
     {
         _restoreAction = () => _view.ShowBankGrid(slots, cursorSlot, boxName, boxIndex, boxCount);
         MainThread.BeginInvokeOnMainThread(() => _view.ShowBankGrid(slots, cursorSlot, boxName, boxIndex, boxCount));

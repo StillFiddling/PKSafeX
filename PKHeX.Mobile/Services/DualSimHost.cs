@@ -35,8 +35,6 @@ public static class DualSimHost
         // 下屏触摸（1.4.0 方案 A）：视图只判定命中，动作交给当前页面。
         view.SlotTapped   += i => { try { Sink?.OnSecondarySlotTap(i); } catch (Exception ex) { DiagLog.Add($"[DUAL] slot tap FAIL: {ex.Message}"); } };
         view.SlotHold     += i => { try { Sink?.OnSecondarySlotHold(i); } catch (Exception ex) { DiagLog.Add($"[DUAL] slot hold FAIL: {ex.Message}"); } };
-        view.MenuRowTapped += i => { try { Sink?.OnSecondaryMenuTap(i); } catch (Exception ex) { DiagLog.Add($"[DUAL] menu tap FAIL: {ex.Message}"); } };
-        view.MenuTileTapped += t => { try { Sink?.OnSecondaryMenuTileTap(t); } catch (Exception ex) { DiagLog.Add($"[DUAL] tile tap FAIL: {ex.Message}"); } };
 
         return view;
     }

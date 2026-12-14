@@ -46,16 +46,7 @@ public sealed class SplitSecondaryDisplay : ISecondaryDisplay
 
     public void InvalidateBoxCanvas() => Post(() => DualSimHost.View.InvalidateBoxCanvas());
 
-    public void ShowMainMenu(IList<object> saves, int cursorIndex)
-    {
-        _restoreAction = () => DualSimHost.View.ShowMainMenu(saves, cursorIndex);
-        Post(() => DualSimHost.View.ShowMainMenu(saves, cursorIndex));
-    }
-
-    public void UpdateMainMenuState(int cursorIndex, int focusSection, int actionCursor)
-        => Post(() => DualSimHost.View.UpdateMainMenuState(cursorIndex, focusSection, actionCursor));
-
-    public void ShowBankGrid(PKM?[] slots, int cursorSlot, string boxName, int boxIndex, int boxCount)
+public void ShowBankGrid(PKM?[] slots, int cursorSlot, string boxName, int boxIndex, int boxCount)
     {
         _restoreAction = () => DualSimHost.View.ShowBankGrid(slots, cursorSlot, boxName, boxIndex, boxCount);
         Post(() => DualSimHost.View.ShowBankGrid(slots, cursorSlot, boxName, boxIndex, boxCount));

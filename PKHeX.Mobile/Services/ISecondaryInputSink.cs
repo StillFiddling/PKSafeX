@@ -14,9 +14,4 @@ public interface ISecondaryInputSink
     /// <summary>下屏箱子格子被长按（详情）。</summary>
     bool OnSecondarySlotHold(int index) => false;
 
-    /// <summary>下屏存档列表某一行被轻点。</summary>
-    bool OnSecondaryMenuTap(int index) => false;
-
-    /// <summary>下屏五个功能键被轻点（0=礼包 1=导出 2=箱子 3=银行 4=图鉴）。</summary>
-    bool OnSecondaryMenuTileTap(int tile) => false;
 }

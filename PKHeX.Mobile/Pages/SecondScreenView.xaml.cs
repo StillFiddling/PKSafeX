@@ -37,12 +37,7 @@ public partial class SecondScreenView : ContentView
     private SKRect[] _slotRects  = [];
     private int      _lastW, _lastH;
 
-    // Cached main-menu state for live theme repaints
-    private int  _lastFocusSection;
-    private int  _lastActionCursor;
-    private bool _mainMenuVisible;
-
-    // Bounce animation: box grid slot that just received the cursor
+// Bounce animation: box grid slot that just received the cursor
     private int  _bounceSlot    = -1;
     private long _bounceStartMs;
 
@@ -72,13 +67,7 @@ public partial class SecondScreenView : ContentView
     /// <summary>下屏箱子格子被长按（详情）。</summary>
     public event Action<int>? SlotHold;
 
-    /// <summary>下屏存档列表某一行被轻点（index = 行号）。</summary>
-    public event Action<int>? MenuRowTapped;
-
-    /// <summary>下屏五个功能键被轻点（0=礼包 1=导出 2=箱子 3=银行 4=图鉴，与 MainPage.ActivateTile 同编号）。</summary>
-    public event Action<int>? MenuTileTapped;
-
-    private void OnBoxCanvasTouch(object? sender, SkiaSharp.Views.Maui.SKTouchEventArgs e)
+private void OnBoxCanvasTouch(object? sender, SkiaSharp.Views.Maui.SKTouchEventArgs e)
     {
         switch (e.ActionType)
         {
@@ -147,30 +136,7 @@ public partial class SecondScreenView : ContentView
         return -1;
     }
 
-    /// <summary>
-    /// 存档列表点选：套用竖屏逻辑（选中即打开）。点完把选中清掉，
-    /// 否则同一行第二次点不会再触发 SelectionChanged。
-    /// </summary>
-    private void OnMenuSaveSelectionChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        var item = e.CurrentSelection.Count > 0 ? e.CurrentSelection[0] : null;
-        if (MenuSavesList.SelectedItem is not null) MenuSavesList.SelectedItem = null;
-        if (item is null) return;
-        if (MenuSavesList.ItemsSource is not IList<object> saves) return;
-
-        int idx = saves.IndexOf(item);
-        DiagLog.Add($"[DUAL] menu row idx={idx} item={item.GetType().Name}");
-        if (idx >= 0) MenuRowTapped?.Invoke(idx);
-    }
-
-    /// <summary>五个功能键：编号与竖屏 MainPage.ActivateTile 完全一致，动作也走同一套。</summary>
-    private void OnMenuTileTapped(object? sender, TappedEventArgs e)
-    {
-        if (e.Parameter is string s && int.TryParse(s, out var tile)) MenuTileTapped?.Invoke(tile);
-    }
-
-
-    public SecondScreenView()
+public SecondScreenView()
     {
         InitializeComponent();
         ThemeService.ThemeChanged += OnThemeChanged;
@@ -194,7 +160,6 @@ public partial class SecondScreenView : ContentView
 
                 BackgroundColor               = pageBg;
                 BoxGridPanel.BackgroundColor  = pageBg;
-                MainMenuPanel.BackgroundColor = pageBg;
                 BankGridPanel.BackgroundColor = pageBg;
                 WelcomePanel.BackgroundColor  = settingsBg;
                 ReelPanel.BackgroundColor     = settingsBg;
@@ -211,16 +176,9 @@ public partial class SecondScreenView : ContentView
                 ThemeCardLight.BackgroundColor = rowBg;
             }
 
-            // Force-rebind CollectionView cells so CardBackground re-renders on Android
-            var src = MenuSavesList.ItemsSource;
-            MenuSavesList.ItemsSource = null;
-            MenuSavesList.ItemsSource = src;
-
-            BoxCanvas.InvalidateSurface();
+BoxCanvas.InvalidateSurface();
             BankCanvas.InvalidateSurface();
-            if (_mainMenuVisible)
-                ApplyMainMenuHighlight(_lastFocusSection, _lastActionCursor);
-        });
+});
     }
 
     // ──────────────────────────────────────────────
@@ -249,9 +207,7 @@ public partial class SecondScreenView : ContentView
         // Switch to box grid panel, hiding whichever mode was active
         if (!BoxGridPanel.IsVisible)
         {
-            _mainMenuVisible         = false;
             BoxGridPanel.IsVisible   = true;
-            MainMenuPanel.IsVisible  = false;
             BankGridPanel.IsVisible  = false;
         }
 
@@ -305,9 +261,7 @@ public partial class SecondScreenView : ContentView
         _bankSlots      = slots;
         _bankCursorSlot = cursorSlot;
 
-        _mainMenuVisible         = false;
         BoxGridPanel.IsVisible   = false;
-        MainMenuPanel.IsVisible  = false;
         BankGridPanel.IsVisible  = true;
 
         BankGridNameLabel.Text  = boxName;
@@ -401,70 +355,7 @@ public partial class SecondScreenView : ContentView
         }
     }
 
-    // ──────────────────────────────────────────────
-    //  Main menu (save list + action bar)
-    // ──────────────────────────────────────────────
-
-    public void ShowMainMenu(IList<object> saves, int cursorIndex)
-    {
-        _mainMenuVisible         = true;
-        BoxGridPanel.IsVisible   = false;
-        BankGridPanel.IsVisible  = false;
-        MainMenuPanel.IsVisible  = true;
-
-        MenuSavesList.ItemsSource = saves;
-        MenuSaveCountLabel.Text   = $"{saves.Count} save{(saves.Count != 1 ? "s" : "")}";
-
-        if (saves.Count > 0 && cursorIndex >= 0 && cursorIndex < saves.Count)
-            MenuSavesList.ScrollTo(cursorIndex, -1, ScrollToPosition.MakeVisible, false);
-    }
-
-    public void UpdateMainMenuState(int cursorIndex, int focusSection, int actionCursor)
-    {
-        _lastFocusSection = focusSection;
-        _lastActionCursor = actionCursor;
-
-        if (MenuSavesList.ItemsSource is IList<object> saves &&
-            cursorIndex >= 0 && cursorIndex < saves.Count)
-            MenuSavesList.ScrollTo(cursorIndex, -1, ScrollToPosition.MakeVisible, false);
-
-        ApplyMainMenuHighlight(focusSection, actionCursor);
-    }
-
-    private void ApplyMainMenuHighlight(int focusSection, int actionCursor)
-    {
-        bool light       = Current == PkTheme.Light;
-        var focusBg      = Color.FromArgb(light ? "#EEF2FF" : "#182242");
-        var focusStroke  = Color.FromArgb("#3B8BFF");
-        var normalBg     = Color.FromArgb(light ? "#FFFFFF" : "#131B35");
-        var normalStroke = Color.FromArgb(light ? "#E0E4EC" : "#0DFFFFFF");
-
-        Border[] tiles = [Menu_Gifts, Menu_Export, Menu_Boxes, Menu_Bank, Menu_Dex];
-        for (int i = 0; i < tiles.Length; i++)
-        {
-            bool focused = focusSection == 1 && actionCursor == i;
-            tiles[i].BackgroundColor = focused ? focusBg : normalBg;
-            tiles[i].Stroke          = focused ? focusStroke : normalStroke;
-        }
-    }
-
-    /// <summary>副屏存档列表上方的小齿轮：双屏模式下打开设置页（主屏 Shell 上跳转）。</summary>
-    private void OnMenuSettingsTapped(object? sender, EventArgs e)
-    {
-        MainThread.BeginInvokeOnMainThread(async () =>
-        {
-            try
-            {
-                await Shell.Current.GoToAsync(nameof(SettingsPage));
-            }
-            catch (Exception ex)
-            {
-                Services.CrashLog.Write("SecondScreen.Settings", ex);
-            }
-        });
-    }
-
-    // ──────────────────────────────────────────────
+// ──────────────────────────────────────────────
     //  Box grid painting
     // ──────────────────────────────────────────────
     private void RecalcGridLayout(int w, int h)
@@ -682,10 +573,8 @@ public partial class SecondScreenView : ContentView
 
         BoxGridPanel.IsVisible  = false;
         BankGridPanel.IsVisible = false;
-        MainMenuPanel.IsVisible = false;
         WelcomePanel.IsVisible  = false;
         ReelPanel.IsVisible     = true;
-        _mainMenuVisible        = false;
 
         // Reset text to invisible
         ReelHeadlineLabel.Opacity = 0;
@@ -763,9 +652,7 @@ public partial class SecondScreenView : ContentView
 
         BoxGridPanel.IsVisible  = false;
         BankGridPanel.IsVisible = false;
-        MainMenuPanel.IsVisible = false;
         WelcomePanel.IsVisible  = true;
-        _mainMenuVisible        = false;
 
         ApplyWelcomeStep(step);
 
@@ -862,10 +749,8 @@ public partial class SecondScreenView : ContentView
 
         BoxGridPanel.IsVisible     = false;
         BankGridPanel.IsVisible    = false;
-        MainMenuPanel.IsVisible    = false;
         WelcomePanel.IsVisible     = false;
         BankManagePanel.IsVisible  = true;
-        _mainMenuVisible           = false;
 
         BankManageSubtitle.Text     = $"{boxName}  ·  {boxCount} box{(boxCount != 1 ? "es" : "")}";
         BankManageRemoveHint.Text   = boxCount <= 1
@@ -949,12 +834,10 @@ public partial class SecondScreenView : ContentView
     {
         BoxGridPanel.IsVisible    = false;
         BankGridPanel.IsVisible   = false;
-        MainMenuPanel.IsVisible   = false;
         WelcomePanel.IsVisible    = false;
         BankManagePanel.IsVisible = false;
         ReelPanel.IsVisible       = false;
         DexStatsPanel.IsVisible   = true;
-        _mainMenuVisible          = false;
 
         DexTotalLabel.Text = $"{totalCaught} / {totalSpecies} collected";
 

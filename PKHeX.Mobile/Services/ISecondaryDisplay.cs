@@ -26,13 +26,7 @@ public interface ISecondaryDisplay
     /// <summary>Trigger a repaint of the bottom screen grid (called by the cursor pulse timer).</summary>
     void InvalidateBoxCanvas();
 
-    /// <summary>Switch the bottom screen to main-menu mode and populate the save list.</summary>
-    void ShowMainMenu(IList<object> saves, int cursorIndex);
-
-    /// <summary>Update cursor/focus state on the main-menu bottom screen.</summary>
-    void UpdateMainMenuState(int cursorIndex, int focusSection, int actionCursor);
-
-    /// <summary>Switch the bottom screen to bank-grid mode (Mode 2 — view only).</summary>
+/// <summary>Switch the bottom screen to bank-grid mode (Mode 2 — view only).</summary>
     void ShowBankGrid(PKM?[] slots, int cursorSlot, string boxName, int boxIndex, int boxCount);
 
     /// <summary>Update only the cursor position on the bank grid (no slot reload).</summary>
