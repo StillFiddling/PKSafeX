@@ -458,6 +458,10 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
 
         // 双屏：离开箱子页时把下屏编辑器收起，内容还给页面，避免下次进来挂空
         CloseEmbeddedEditor();
+
+        // 双屏：离开时拆掉上下屏框，别把箱子页的双屏视图留在后台
+        // （Shell 会保活页面，残留的舞台会在上层页面没铺满时透出来）
+        if (AppFlags.DualScreenTest) TearDownDualFrames();
         // 页面正在消失：这条路径不允许弹窗（用户可能根本看不到）。
         // 有未落盘整理时先把快照落进 journal 保命，再尽力静默写回；
         // 磁盘已被游戏更新就停手，交给回到箱子页时的三选一。

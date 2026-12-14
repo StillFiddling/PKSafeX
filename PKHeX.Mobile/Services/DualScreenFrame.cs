@@ -42,6 +42,25 @@ public static class DualScreenFrame
         content.Scale   = frameW / designW;
     }
 
+    /// <summary>
+    /// 只把内容按「与屏框同比例」的设计尺寸等比缩进给定大小（不动宿主容器尺寸）。
+    /// 宿主用 AbsoluteLayout 绝对定位时用这个，不要再设宿主的 WidthRequest/HeightRequest。
+    /// </summary>
+    public static void FitContent(View content, double frameW, double frameH, double designW = DesignW)
+    {
+        if (frameW <= 0 || frameH <= 0 || designW <= 0) return;
+
+        double designH = designW * frameH / frameW;
+
+        content.WidthRequest      = designW;
+        content.HeightRequest     = designH;
+        content.HorizontalOptions = LayoutOptions.Center;
+        content.VerticalOptions   = LayoutOptions.Center;
+        content.AnchorX = 0.5;
+        content.AnchorY = 0.5;
+        content.Scale   = frameW / designW;
+    }
+
     /// <summary>恢复内容在普通布局下的尺寸约束（退出双屏模拟时调用）。</summary>
     public static void Unfit(View content)
     {
@@ -61,7 +80,7 @@ public static class DualScreenFrame
 /// </summary>
 public sealed class DualScreenSinglePageHost
 {
-    private Grid? _outer;
+    private AbsoluteLayout? _outer;
     private Grid? _top;
     private Grid? _bottom;
     private View? _content;
@@ -85,13 +104,26 @@ public sealed class DualScreenSinglePageHost
     public View? Rail { get; set; }
 
     /// <summary>
-    /// 舞台 = 上下两块屏（固定高，居中），2dp 屏缝；页面背景涂黑，上下黑边直接由页面背景给出。
-    /// 刻意不用 Star 行：Star 需要外层被拉伸到整屏高，页面一换内容就容易被量成内容高度，
-    /// 表现就是屏框被压扁、露出页面浅色底。
+    /// 舞台用 AbsoluteLayout 铺满整页，两块屏按绝对坐标摆。
+    /// 为什么要绝对定位：之前用固定高度居中的容器，页面会按这个容器的高度收缩，
+    /// 页面上方是礼物/图鉴、下面直接把后台还在视图树里的箱子页透出来（截图里那半页「箱子 1」）。
+    /// AbsoluteLayout 自身没有内容需求尺寸，页面一定铺满，下层页面不会再漏出来。
     /// </summary>
     public void Apply(ContentPage page, double width = 0, double height = 0)
     {
-        var (sh, wTop, wBottom) = DualScreenSim.ComputeFor(page, width, height);
+        double pw = width  > 0 ? width  : page.Width;
+        double ph = height > 0 ? height : page.Height;
+
+        var win = page.Window;
+        if (win is not null && win.Width > 0 && win.Height > 0)
+        {
+            pw = win.Width;
+            ph = win.Height;
+        }
+        if (pw <= 0) pw = 375;
+        if (ph <= 0) ph = 814;
+
+        var (sh, wTop, wBottom) = DualScreenSim.Compute(pw, ph);
         if (sh <= 0) return;
 
         if (_outer is null) Build(page);
@@ -100,15 +132,16 @@ public sealed class DualScreenSinglePageHost
         BottomWidth  = wBottom;
         BottomHeight = sh;
 
-        _outer.RowDefinitions[0].Height = sh;
-        _outer.RowDefinitions[1].Height = sh;
-        _outer.HeightRequest = sh * 2 + 2;
+        double stageH = sh * 2 + 2;                 // 两块屏 + 2dp 屏缝
+        double yTop   = Math.Max(0, (ph - stageH) / 2);
 
-        _bottom!.WidthRequest  = wBottom;
-        _bottom.HeightRequest  = sh;
+        AbsoluteLayout.SetLayoutBounds(_top!,
+            new Rect((pw - wTop) / 2, yTop, wTop, sh));
+        AbsoluteLayout.SetLayoutBounds(_bottom!,
+            new Rect((pw - wBottom) / 2, yTop + sh + 2, wBottom, sh));
 
         if (_content is not null)
-            DualScreenFrame.Fit(_top!, _content, wTop, sh);
+            DualScreenFrame.FitContent(_content, wTop, sh);
 
         // 页面自己可能又把右栏列宽改回来（如礼物页的横屏布局），这里每次都强制收成 0
         if (_rail is not null && _railParent is not null
@@ -129,7 +162,7 @@ public sealed class DualScreenSinglePageHost
             _bottom.Children.Add(overlay);
         }
 
-        DualScreenFrame.Fit(_bottom, overlay, BottomWidth, BottomHeight);
+        DualScreenFrame.FitContent(overlay, BottomWidth, BottomHeight);
     }
 
     private void Build(ContentPage page)
@@ -137,17 +170,12 @@ public sealed class DualScreenSinglePageHost
         _content    = page.Content;
         _oldPageBg  = page.BackgroundColor;
 
-        _outer = new Grid
+        _outer = new AbsoluteLayout
         {
             BackgroundColor   = Colors.Black,
-            RowSpacing        = 2,
-            ColumnSpacing     = 0,
-            HeightRequest     = 0,
             HorizontalOptions = LayoutOptions.Fill,
-            VerticalOptions   = LayoutOptions.Center,
+            VerticalOptions   = LayoutOptions.Fill,
         };
-        _outer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
-        _outer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
 
         _top    = DualScreenFrame.CreateHost();
         _bottom = DualScreenFrame.CreateHost();
@@ -161,8 +189,6 @@ public sealed class DualScreenSinglePageHost
             InputTransparent  = true,
         });
 
-        Grid.SetRow(_top, 0);
-        Grid.SetRow(_bottom, 1);
         _outer.Children.Add(_top);
         _outer.Children.Add(_bottom);
 

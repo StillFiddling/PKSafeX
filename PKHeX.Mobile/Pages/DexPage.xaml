@@ -91,9 +91,10 @@
                 IsVisible="False" WidthRequest="124"
                 BackgroundColor="{DynamicResource ThCardBg}"
                 StrokeShape="RoundRectangle 0" Stroke="Transparent" Padding="12,14,12,12">
-            <Grid RowDefinitions="Auto,Auto,*,Auto,Auto">
+            <Grid x:Name="RailGrid" RowDefinitions="Auto,Auto,*,Auto,Auto"
+                  ColumnDefinitions="*,0" ColumnSpacing="14">
 
-                <VerticalStackLayout Grid.Row="0" Spacing="1">
+                <VerticalStackLayout x:Name="RailTitleBlock" Grid.Row="0" Spacing="1">
                     <Label Text="图鉴" FontFamily="NunitoBold" FontSize="16"
                            TextColor="{DynamicResource ThTextPrimary}" />
                     <Label x:Name="RailCaughtLabel" FontFamily="Nunito" FontSize="10"
@@ -129,7 +130,7 @@
                     </Grid>
                 </Border>
 
-                <VerticalStackLayout Grid.Row="3" Spacing="4">
+                <VerticalStackLayout x:Name="RailSpeciesBlock" Grid.Row="3" Spacing="4">
                     <Label x:Name="RailSpeciesName" FontFamily="NunitoBold" FontSize="13"
                            TextColor="{DynamicResource ThTextPrimary}" />
                     <Label x:Name="RailSpeciesNum" FontFamily="Nunito" FontSize="10"
@@ -138,7 +139,7 @@
                 </VerticalStackLayout>
 
                 <!-- 横屏右栏底部手柄提示（同竖屏文案，窄栏自动换行） -->
-                <Label Grid.Row="4" Margin="0,8,0,0"
+                <Label x:Name="RailHintLabel" Grid.Row="4" Margin="0,8,0,0"
                        Text="↕◀▶ 移动   L/R 换世代   Select 存档   长按 Select 重扫   B 返回"
                        FontFamily="Nunito" FontSize="8.5" MaxLines="3"
                        TextColor="{DynamicResource ThTextHint}"

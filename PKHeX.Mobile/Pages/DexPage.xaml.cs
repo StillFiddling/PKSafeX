@@ -201,6 +201,7 @@ public partial class DexPage : ContentPage
         if (!AppFlags.DualScreenTest) return;
 
         _dualHost.Rail = SideRail;      // 右栏整块下沉到下屏
+        ApplyRailTwoColumn(true);       // 下屏：左上图鉴 / 左下存档切换 / 右侧图鉴信息
 
         // 上屏按横屏排（顶/底栏折进右栏、画布吃满），右栏已经在下屏了
         if (_landscape != true) ApplyOrientationLayout(true);
@@ -208,6 +209,37 @@ public partial class DexPage : ContentPage
         _dualHost.Apply(this, width, height);
 
         if (_saveSwitcher is not null) _dualHost.AttachOverlay(_saveSwitcher);
+    }
+
+    /// <summary>
+    /// 右栏两列排布（双屏下屏用）：
+    /// 左列 = 图鉴标题 + 存档切换；右列 = 选中的图鉴信息（名称/编号/属性）。
+    /// 关掉双屏时恢复原单列，不影响原来的横屏窄栏。
+    /// </summary>
+    private void ApplyRailTwoColumn(bool dual)
+    {
+        if (RailGrid.ColumnDefinitions.Count < 2) return;
+
+        RailGrid.ColumnDefinitions[1].Width = dual
+            ? new GridLength(2, GridUnitType.Star)
+            : new GridLength(0);
+
+        if (dual)
+        {
+            Grid.SetColumn(RailTitleBlock, 0);   Grid.SetRow(RailTitleBlock, 0);   Grid.SetRowSpan(RailTitleBlock, 1);
+            Grid.SetColumn(RailSaveChip,   0);   Grid.SetRow(RailSaveChip,   1);   Grid.SetRowSpan(RailSaveChip, 1);
+            Grid.SetColumn(RailSpeciesBlock, 1); Grid.SetRow(RailSpeciesBlock, 0); Grid.SetRowSpan(RailSpeciesBlock, 2);
+            Grid.SetColumn(RailHintLabel,  0);   Grid.SetColumnSpan(RailHintLabel, 2);
+            Grid.SetRow(RailHintLabel, 4);
+        }
+        else
+        {
+            Grid.SetColumn(RailTitleBlock, 0);   Grid.SetRow(RailTitleBlock, 0);   Grid.SetRowSpan(RailTitleBlock, 1);
+            Grid.SetColumn(RailSaveChip,   0);   Grid.SetRow(RailSaveChip,   1);   Grid.SetRowSpan(RailSaveChip, 1);
+            Grid.SetColumn(RailSpeciesBlock, 0); Grid.SetRow(RailSpeciesBlock, 3); Grid.SetRowSpan(RailSpeciesBlock, 1);
+            Grid.SetColumn(RailHintLabel,  0);   Grid.SetColumnSpan(RailHintLabel, 1);
+            Grid.SetRow(RailHintLabel, 4);
+        }
     }
 
     protected override void OnSizeAllocated(double width, double height)
