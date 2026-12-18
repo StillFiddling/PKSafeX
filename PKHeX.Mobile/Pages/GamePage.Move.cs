@@ -127,27 +127,55 @@ public partial class GamePage
             ? _strings.specieslist[pk.Species]
             : "?";
 
+    private string MoveNamesOf(IReadOnlyList<int> ids)
+        => string.Join("、", ids.Select(id =>
+            id > 0 && id < _strings.movelist.Length ? _strings.movelist[id] : $"招式 {id}"));
+
+    /// <summary>
+    /// 取出前的确认（1.3.3）：蛋要孵化后传入 / 第一世代不存在的招式要清除后传入。
+    /// 「确认」= 按提示处理并继续取出；「取消」= 中止，银行与存档都不动。
+    /// </summary>
+    private async Task<bool> ConfirmWithdrawConvertAsync(BankService.WithdrawConvertPlan plan, string who)
+    {
+        var parts = new List<string>();
+        if (plan.HatchedEgg)
+            parts.Add("这是一颗蛋：官方途径不能传送蛋，确认后会先孵化（昵称变为种类名）再作为普通宝可梦传入。");
+        if (plan.ClearedMoves.Count > 0)
+            parts.Add($"带有第一世代不存在的招式：{MoveNamesOf(plan.ClearedMoves)}。\n确认后会清除这些招式再传入。");
+
+        var msg = $"{who}\n\n" + string.Join("\n\n", parts) + "\n取消后：宝可梦原样留在银行，不做任何改动。";
+
+        var eggOnly   = plan.HatchedEgg && plan.ClearedMoves.Count == 0;
+        var movesOnly = !plan.HatchedEgg && plan.ClearedMoves.Count > 0;
+        var title  = eggOnly ? "这是一颗蛋" : movesOnly ? "有时光胶囊无法传回的招式" : "取出前需确认";
+        var accept = eggOnly ? "孵化后传入" : movesOnly ? "清除招式后传入" : "按提示处理并传入";
+
+        return await DisplayAlertAsync(title, msg, accept, "取消");
+    }
+
     private async Task ExecuteBankWithdrawAsync()
     {
         if (!await CommitBoxDirtyAsync()) return;
         var bank = BankService.Instance;
         var pk   = _movePk!;
 
-        // 1) 形态转换检查（不通过则中止，银行完全不动）
-        var target = pk;
-        if (pk.GetType() != _sav!.PKMType)
+        // 1) 转换判定（1.3.3：Gen1/2 时光胶囊 / Gen7+ VC 规则 / Gen1-2→Gen3-6 直接拦截；不通过则中止，银行完全不动）
+        var plan = BankService.PlanWithdrawConvert(pk, _sav!);
+        if (plan.Error is not null)
         {
-            var converted = EntityConverter.ConvertToType(pk, _sav.PKMType, out _);
-            if (converted is null)
-            {
-                await DisplayAlertAsync("无法取出",
-                    $"这只宝可梦（{pk.GetType().Name}）无法传送到当前游戏（{_sav.PKMType.Name}）。\n银行未做任何改动。",
-                    "OK");
-                CancelMoveMode();
-                return;
-            }
-            target = converted;
+            await DisplayAlertAsync("无法取出", plan.Error, "OK");
+            CancelMoveMode();
+            return;
         }
+        if (plan.NeedsConfirm &&
+            !await ConfirmWithdrawConvertAsync(plan, $"这只宝可梦（{MoveSpeciesName(pk)}）"))
+        {
+            // 取消：宝可梦仍在银行（内存与磁盘都没动）
+            CancelMoveMode();
+            LoadBox(_boxIndex);
+            return;
+        }
+        var target = plan.Target!;
 
         var dest     = _currentBox[_cursorSlot];
         var destName = _boxIndex == -1

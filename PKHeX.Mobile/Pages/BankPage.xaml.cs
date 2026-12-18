@@ -1040,6 +1040,10 @@ public partial class BankPage : ContentPage
             ? _strings.specieslist[pk.Species]
             : "?";
 
+    private string MoveNamesOf(IReadOnlyList<int> ids)
+        => string.Join("、", ids.Select(id =>
+            id > 0 && id < _strings.movelist.Length ? _strings.movelist[id] : $"招式 {id}"));
+
     /// <summary>
     /// 从箱子页带一只宝可梦来银行：确认前不动任何数据。
     /// 确认 → 先写银行并落盘，再清空箱子原格并写回存档；写回失败整笔回滚。
@@ -1630,24 +1634,34 @@ public partial class BankPage : ContentPage
             return;
         }
 
-        // 形态转换预检：任一只转不过来就整批中止，银行与存档都不动
+        // 形态转换预检（1.3.3）：任一只转不过来就整批中止，银行与存档都不动；
+        // 需要确认的（蛋要孵化 / Gen1 没有的招式要清掉）汇总成一次弹窗，取消则整批不动。
         var targets = new List<(int Slot, PKM Pk)>(moves.Count);
+        var confirmLines = new List<string>();
         foreach (var (slot, pk) in moves)
         {
-            var target = pk;
-            if (pk.GetType() != sav.PKMType)
+            var plan = BankService.PlanWithdrawConvert(pk, sav);
+            if (plan.Error is not null)
             {
-                var converted = EntityConverter.ConvertToType(pk, sav.PKMType, out _);
-                if (converted is null)
-                {
-                    await DisplayAlertAsync("无法整箱取出",
-                        $"第 {slot + 1} 格（{SpeciesNameOf(pk)}，{pk.GetType().Name}）无法传送到当前游戏（{sav.PKMType.Name}）。\n银行与存档均未改动。",
-                        "好");
-                    return;
-                }
-                target = converted;
+                await DisplayAlertAsync("无法整箱取出",
+                    $"第 {slot + 1} 格（{SpeciesNameOf(pk)}，{pk.GetType().Name}）\n\n{plan.Error}",
+                    "好");
+                return;
             }
-            targets.Add((slot, target));
+            if (plan.HatchedEgg)
+                confirmLines.Add($"第 {slot + 1} 格 {SpeciesNameOf(pk)}：是蛋，将先孵化（昵称变为种类名）再传入");
+            if (plan.ClearedMoves.Count > 0)
+                confirmLines.Add($"第 {slot + 1} 格 {SpeciesNameOf(pk)}：将清除第一世代不存在的招式 {MoveNamesOf(plan.ClearedMoves)} 后传入");
+            targets.Add((slot, plan.Target!));
+        }
+
+        if (confirmLines.Count > 0)
+        {
+            bool okConvert = await DisplayAlertAsync("整箱取出需确认",
+                string.Join("\n", confirmLines)
+              + "\n\n确认后：按上述方式处理后整箱取出。\n取消后：银行与存档都不做改动。",
+                "按提示处理并取出", "取消");
+            if (!okConvert) return;
         }
 
         string bankName = _boxIndex < _bank.Boxes.Count ? _bank.Boxes[_boxIndex].Name : $"银行 {_boxIndex + 1}";
