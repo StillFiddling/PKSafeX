@@ -1126,13 +1126,18 @@ public partial class BankPage : ContentPage
             // 不会把软件里的旧快照整份覆盖回去。
             if (sav is not null)
             {
+                // 1.3.3：写盘前回读校验——箱按「非空只数少一只」判定（不按槽位，Gen1/2 重打包会前移），
+                // 队伍按「队伍只数 == 被清格索引」判定。校验不过视为写盘失败，走下面的事务回滚。
+                var beforeOccupied = sourceBox >= 0 ? SaveSyncService.CountBoxOccupied(sav, sourceBox) : 0;
                 var result = await SaveSyncService.ApplyAndWriteAsync(_session, s =>
                 {
                     if (sourceBox == -2)
                         s.SetPartySlotAtIndex(s.BlankPKM, sourceSlot);
                     else if (sourceBox >= 0)
                         s.SetBoxSlotAtIndex(s.BlankPKM, sourceBox, sourceSlot);
-                });
+                }, s => sourceBox == -2
+                    ? s.PartyCount == sourceSlot
+                    : sourceBox < 0 || SaveSyncService.CountBoxOccupied(s, sourceBox) == beforeOccupied - 1);
 
                 if (result is SaveWriteResult.NoUri or SaveWriteResult.StaleUnreadable)
                     throw new InvalidOperationException(result == SaveWriteResult.NoUri
@@ -1678,11 +1683,13 @@ public partial class BankPage : ContentPage
         try
         {
             // 阶段 1：写回存档（整箱 30 格一次提交，与单只取出同一条 ApplyAndWriteAsync 路径）
+            // 1.3.3：写盘前回读校验——落盘字节重新解析后目标箱非空只数必须等于本次取出的只数
+            // （按只数不按槽位：Gen1/2 重打包会前移；超出该世代箱槽数的格子不可能写进去也不计入）。
             var result = await SaveSyncService.ApplyAndWriteAsync(_session, s =>
             {
                 foreach (var (slot, pk) in targets)
                     s.SetBoxSlotAtIndex(pk, targetBox, slot);
-            });
+            }, s => SaveSyncService.CountBoxOccupied(s, targetBox) == targets.Count(t => t.Slot < s.BoxSlotCount));
 
             if (result is SaveWriteResult.NoUri or SaveWriteResult.StaleUnreadable)
                 throw new InvalidOperationException(result == SaveWriteResult.NoUri

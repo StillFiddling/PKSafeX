@@ -81,10 +81,13 @@ public static class SaveSyncService
     /// 应用一处改动并安全写回。
     /// <paramref name="applyDelta"/> 会先在内存存档上执行一次（保证界面立即可见），
     /// 若检测到磁盘已被更新，同一个操作会再应用到磁盘最新副本上，然后写回文件。
+    /// <paramref name="verify"/>（1.3.3，可选）：写盘前把待写字节重新解析回来，核对本次改动是否真的写进了字节里；
+    /// 返回 false 视为写盘失败（抛错 → 走下面的事务回滚），不再把被序列化吞掉的改动当成功。
     /// </summary>
     public static async Task<SaveWriteResult> ApplyAndWriteAsync(
         SessionState session,
-        Action<SaveFile> applyDelta)
+        Action<SaveFile> applyDelta,
+        Func<SaveFile, bool>? verify = null)
     {
         var sav = session.ActiveSave;
         if (sav is null) return SaveWriteResult.NoUri;
@@ -118,6 +121,7 @@ public static class SaveSyncService
             if (!stale)
             {
                 var bytes = sav.Write().ToArray();
+                EnsureVerified(bytes, verify);
                 if (disk is not null)
                     await Task.Run(() => SaveBackupService.Backup(session.ActiveSaveFileUri, session.ActiveSaveFileName, disk));
                 await new FileService().WriteBackAsync(bytes, session.ActiveSaveFileUri);
@@ -137,6 +141,7 @@ public static class SaveSyncService
 
             applyDelta(latest);
             var merged = latest.Write().ToArray();
+            EnsureVerified(merged, verify);
             await Task.Run(() => SaveBackupService.Backup(session.ActiveSaveFileUri, session.ActiveSaveFileName, copy));
             await new FileService().WriteBackAsync(merged, session.ActiveSaveFileUri);
 
@@ -149,6 +154,36 @@ public static class SaveSyncService
             RestoreFromSnapshot(session, snapshot, baselineFingerprint);
             throw;
         }
+    }
+
+    /// <summary>
+    /// 写盘前回读校验（1.3.3）：把即将落盘的字节重新解析成存档，用调用方给的谓词确认「本次改动真的写进了字节」。
+    /// 解析失败或谓词为假都抛错，由 <see cref="ApplyAndWriteAsync"/> 的 catch 做事务回滚，调用方按写盘失败处理。
+    /// </summary>
+    private static void EnsureVerified(byte[] bytes, Func<SaveFile, bool>? verify)
+    {
+        if (verify is null)
+            return;
+        if (!SaveUtil.TryGetSaveFile(bytes.ToArray(), out var parsed) || parsed is null || !verify(parsed))
+            throw new InvalidOperationException("写盘校验未通过：本次改动没有真正写进存档文件（宝可梦仍在原处，银行未做改动）。");
+    }
+
+    /// <summary>
+    /// 统计某个箱子里非空宝可梦的只数（1.3.3 写盘校验用）。
+    /// 不依赖具体槽位：Gen1/2 重打包时非空项会前移，校验只数才可靠。
+    /// </summary>
+    public static int CountBoxOccupied(SaveFile sav, int box)
+    {
+        if (box < 0 || box >= sav.BoxCount)
+            return 0;
+        int n = 0;
+        int slots = sav.BoxSlotCount;
+        for (int i = 0; i < slots; i++)
+        {
+            if (sav.GetBoxSlotAtIndex(box, i).Species != 0)
+                n++;
+        }
+        return n;
     }
 
     /// <summary>

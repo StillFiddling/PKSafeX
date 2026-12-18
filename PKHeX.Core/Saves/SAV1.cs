@@ -135,6 +135,7 @@ public sealed class SAV1 : SaveFile, ILangDeviantSave, IEventFlagArray, IEventWo
         var boxSlotCount = BoxSlotCount;
         bool boxInitialized = BoxesInitialized;
         var current = CurrentBox;
+        var currentBeforeReset = current; // PKSafeX 1.3.3：记下重置前的当前箱号（下面清空守卫用）
         if (!boxInitialized)
         {
             // Check if any box has content in it.
@@ -161,7 +162,15 @@ public sealed class SAV1 : SaveFile, ILangDeviantSave, IEventFlagArray, IEventWo
             if (written) // Data is good; mirror it.
                 dest.CopyTo(currentBox);
             else // Data was already empty/uninitialized. Try again with the current box buffer.
-                PokeList1.MergeSingles(src, currentBox, StringLength, boxSlotCount, false, boxInitialized);
+            {
+                // PKSafeX 1.3.3：BoxesInitialized=false 的存档（玩家从没换过箱子，游戏语义下当前箱必为 0 号箱），
+                // 当前箱内容只保存在 CurrentBox 区。把箱里最后一只清掉后缓冲区变空，MergeSingles(..., isDestInitialized: false)
+                // 会判定「目标没初始化不用写」直接返回 false，CurrentBox 区的旧列表原样保留 → 重启后那只又回到箱子里。
+                // 只有「原本就是 0 号箱」（src 才是真实当前箱缓冲）且 CurrentBox 区还有非零字节时才允许覆盖写入空列表；
+                // 其它情况（BoxesInitialized=true，或外部工具造出的 flag=false 且 CurrentBox≠0）保持原行为。
+                bool forceClear = !boxInitialized && currentBeforeReset == 0 && currentBox.ContainsAnyExcept<byte>(0);
+                PokeList1.MergeSingles(src, currentBox, StringLength, boxSlotCount, false, boxInitialized || forceClear);
+            }
         }
 
         // Write Party

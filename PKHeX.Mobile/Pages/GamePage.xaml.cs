@@ -2389,11 +2389,13 @@ public partial class GamePage : ContentPage
             bankWritten = true;
 
             // 阶段 2：清空箱子这些格并写回存档（与单只存入同一条 ApplyAndWriteAsync 路径）
+            // 1.3.3：写盘前回读校验——落盘字节重新解析后该箱必须为空（不按槽位判定，Gen1/2 重打包会前移）。
+            var sourceBox = _boxIndex;
             var result = await SaveSyncService.ApplyAndWriteAsync(_session, s =>
             {
                 foreach (var (slot, _) in moves)
-                    s.SetBoxSlotAtIndex(s.BlankPKM, _boxIndex, slot);
-            });
+                    s.SetBoxSlotAtIndex(s.BlankPKM, sourceBox, slot);
+            }, s => SaveSyncService.CountBoxOccupied(s, sourceBox) == 0);
 
             if (result is SaveWriteResult.NoUri or SaveWriteResult.StaleUnreadable)
                 throw new InvalidOperationException(result == SaveWriteResult.NoUri
@@ -3590,6 +3592,10 @@ public partial class GamePage : ContentPage
 
         var fp = SaveSyncService.Fingerprint(disk);
         if (fp == _session.ActiveSaveFingerprint) return;
+        // 1.3.3：只有 Gen1/2 存档需要内容比对。它们把箱数据整块重打包（非空项前移、空槽清零），
+        // 游戏写出的原始文件字节与软件规范化后的字节不同，却是同一份存档；直接比原始字节必然误报。
+        // Gen3~9 槽位固定、原位写回，原始字节与内容指纹一致，保持原判定不变。
+        if (_sav.Generation is 1 or 2 && SaveSyncService.MatchesBaseline(disk, _session.ActiveSaveFingerprint)) return;
         if (_session.PromptedStaleFingerprint == fp) return;
         _session.PromptedStaleFingerprint = fp;
 

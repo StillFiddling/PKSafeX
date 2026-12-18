@@ -227,13 +227,20 @@ public partial class GamePage
         {
             // 2) 放入目标格，并安全写回：若磁盘存档比内存新（玩家在游戏里又存过），
             //    只把"放入这一格"合并到最新存档，绝不整份覆盖游戏进度。
+            // 1.3.3：写盘前回读校验——落盘字节重新解析后，目标格真的出现这只宝可梦才算成功。
+            // 箱子按「非空只数 + 1」判定（不按槽位：Gen1/2 重打包会前移），队伍直接查目标槽位。
+            var destBox   = _boxIndex;
+            var destSlot  = _cursorSlot;
+            var boxBefore = destBox >= 0 && _sav is not null ? SaveSyncService.CountBoxOccupied(_sav, destBox) : 0;
             var result = await SaveSyncService.ApplyAndWriteAsync(_session, s =>
             {
-                if (_boxIndex == -1)
-                    s.SetPartySlotAtIndex(target, _cursorSlot);
+                if (destBox == -1)
+                    s.SetPartySlotAtIndex(target, destSlot);
                 else
-                    s.SetBoxSlotAtIndex(target, _boxIndex, _cursorSlot);
-            });
+                    s.SetBoxSlotAtIndex(target, destBox, destSlot);
+            }, s => destBox == -1
+                ? s.PartyCount > destSlot && s.GetPartySlotAtIndex(destSlot).Species == target.Species
+                : SaveSyncService.CountBoxOccupied(s, destBox) == boxBefore + 1);
 
             if (result is SaveWriteResult.NoUri or SaveWriteResult.StaleUnreadable)
                 throw new InvalidOperationException(result == SaveWriteResult.NoUri
