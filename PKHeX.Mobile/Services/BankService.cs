@@ -287,6 +287,80 @@ public class BankService
         if (last.Slots.All(s => s != null))
             _boxes.Add(new BankBox { Name = $"Bank {_boxes.Count + 1}" });
     }
+
+    // ── 取出转换判定（1.3.3）──────────────────────────────────────
+    //
+    // Gen1/2 的规则：
+    //   · 传回 Gen1/2：同形态直接放；跨代一律按「时光胶囊」（PKHeX ConvertToType：PK1 ↔ PK2）。
+    //   · 传 Gen3～6：官方没有通道 → 直接拒绝。
+    //   · 传 Gen7 及以上：按官方 VC 传送规则（PKHeX ConvertToPK7 路线，字段会按规则重算）。
+    //   · 需要用户确认的：蛋（官方不能传蛋 → 确认后孵化再传）、被转换器清掉的招式（如 Gen2 招 → Gen1）。
+    //   · 其它 IsConvertibleToFormat == false 的跨代（含 PK4→SAV3 这类会让 PKHeX 转换器死循环的路径）也一律拒绝。
+
+    /// <summary>取出到当前存档前的转换判定结果。调用方负责把 Error / 确认文案弹给用户。</summary>
+    public sealed class WithdrawConvertPlan
+    {
+        /// <summary>可直接写入存档的目标形态；NeedsConfirm 时是「用户确认后使用」的结果。</summary>
+        public PKM? Target { get; init; }
+        /// <summary>非空 = 不允许取出，文案原样展示。</summary>
+        public string? Error { get; init; }
+        /// <summary>需确认：这是蛋，将孵化后传入（昵称变为种类名）。</summary>
+        public bool HatchedEgg { get; init; }
+        /// <summary>需确认：这些招式第一世代不存在，会被清除后再传入。</summary>
+        public IReadOnlyList<int> ClearedMoves { get; init; } = [];
+        public bool NeedsConfirm => HatchedEgg || ClearedMoves.Count > 0;
+    }
+
+    public static WithdrawConvertPlan PlanWithdrawConvert(PKM pk, SaveFile sav)
+    {
+        if (pk.GetType() == sav.PKMType)
+            return new WithdrawConvertPlan { Target = pk };
+
+        var gen = sav.Generation;
+
+        // 官方无路径：Gen1/2 只能经 VC 传送到 Gen7 及以上，进不了 Gen3～6
+        if (pk.Format <= 2 && gen is >= 3 and <= 6)
+            return new WithdrawConvertPlan
+            {
+                Error = "第一、第二世代的宝可梦没有官方途径传入第三～第六世代，无法取出。\n银行未做任何改动。",
+            };
+
+        // 非官方转移路径（倒代等）一律拒绝；也避免 PKHeX 转换器对 →PK3 死循环
+        if (!EntityConverter.IsConvertibleToFormat(pk, gen))
+            return new WithdrawConvertPlan
+            {
+                Error = $"这只宝可梦（{pk.GetType().Name}）不符合官方转移路径，无法传送到当前游戏（{sav.PKMType.Name}）。\n银行未做任何改动。",
+            };
+
+        PKM? converted;
+        try { converted = EntityConverter.ConvertToType(pk, sav.PKMType, out _); }
+        catch { converted = null; }
+        if (converted is null)
+            return new WithdrawConvertPlan
+            {
+                Error = $"这只宝可梦（{pk.GetType().Name}）无法传送到当前游戏（{sav.PKMType.Name}）。\n银行未做任何改动。",
+            };
+
+        // 转换前后招式对比：被转换器清掉的招式（PK2→PK1 时 Gen1 不存在的招式会被清并前移）
+        var before = MovesOf(pk);
+        var after  = MovesOf(converted);
+        var cleared = new List<int>();
+        foreach (var m in before)
+        {
+            if (m == 0 || cleared.Contains(m) || after.Contains(m))
+                continue;
+            cleared.Add(m);
+        }
+
+        return new WithdrawConvertPlan
+        {
+            Target       = converted,
+            HatchedEgg   = pk.IsEgg,
+            ClearedMoves = cleared,
+        };
+    }
+
+    private static int[] MovesOf(PKM pk) => [pk.Move1, pk.Move2, pk.Move3, pk.Move4];
 }
 
 // ── Data model ─────────────────────────────────────────────────────
@@ -310,7 +384,7 @@ public class BankSlot
 
     public static BankSlot FromPKM(PKM pk) => new()
     {
-        Data        = pk.Data.ToArray(),
+        Data        = StoredData(pk),
         TypeExt     = pk.GetType().Name.ToLower(),
         Species     = pk.Species,
         Level       = pk.CurrentLevel,
@@ -319,14 +393,61 @@ public class BankSlot
         DepositedAt = DateTime.UtcNow.ToString("o"),
     };
 
+    /// <summary>
+    /// 1.3.3 起：Gen1/2 存「单格列表格式」（PK1 → PokeList1.WrapSingle 59/69 字节，PK2 → PokeList2.WrapSingle 63/73 字节）。
+    /// 1.3.1 及之前直接存了内存实体 pk.Data（44/48 字节），它不是 PKHeX 认得的实体文件格式，
+    /// 读回时 FileUtil.TryGetPKM 永远失败 → 银行格显示为空、取不出（Gen1/2 专属缺陷）。
+    /// 其它世代保持原样。
+    /// </summary>
+    private static byte[] StoredData(PKM pk) => pk switch
+    {
+        PK1 p1 => PokeList1.WrapSingle(p1),
+        PK2 p2 => PokeList2.WrapSingle(p2),
+        _      => pk.Data.ToArray(),
+    };
+
     public PKM? ToPKM()
     {
         try
         {
-            FileUtil.TryGetPKM(Data.AsMemory(), out var pk, ("." + TypeExt).AsSpan());
-            return pk;
+            if (FileUtil.TryGetPKM(Data.AsMemory(), out var pk, ("." + TypeExt).AsSpan()) && pk is not null)
+                return pk;
         }
-        catch { return null; }
+        catch { /* fall through to legacy */ }
+
+        return LegacyFromData();
+    }
+
+    /// <summary>
+    /// 兼容 1.3.1 及之前存入的 Gen1/2 旧记录：Data 是 44/48 字节裸实体，里面没有昵称/初训家字节
+    /// （昵称当时另存进了 <see cref="Nickname"/>）。能还原种类/等级/招式/个体/EX​P 等，昵称用 Nickname 补，
+    /// 初训家（OT）当时就没存，补不回来。Japanese 标记也没存，只能按昵称是否含非 ASCII 推断。
+    /// </summary>
+    private PKM? LegacyFromData()
+    {
+        var jp = IsLikelyJapanese(Nickname);
+        if (TypeExt == "pk1" && Data.Length == 44)
+        {
+            var p = new PK1(Data.ToArray(), jp);
+            if (!string.IsNullOrEmpty(Nickname)) p.Nickname = Nickname;
+            return p;
+        }
+        if (TypeExt == "pk2" && Data.Length == 48)
+        {
+            var p = new PK2(Data.ToArray(), jp);
+            if (!string.IsNullOrEmpty(Nickname)) p.Nickname = Nickname;
+            return p;
+        }
+        return null;
+    }
+
+    private static bool IsLikelyJapanese(string nickname)
+    {
+        foreach (var c in nickname)
+        {
+            if (c > 0x7F) return true;
+        }
+        return false;
     }
 }
 

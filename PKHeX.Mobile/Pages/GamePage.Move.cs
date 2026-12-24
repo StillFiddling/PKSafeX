@@ -128,27 +128,55 @@ public partial class GamePage
             ? _strings.specieslist[pk.Species]
             : "?";
 
+    private string MoveNamesOf(IReadOnlyList<int> ids)
+        => string.Join("、", ids.Select(id =>
+            id > 0 && id < _strings.movelist.Length ? _strings.movelist[id] : $"招式 {id}"));
+
+    /// <summary>
+    /// 取出前的确认（1.3.3）：蛋要孵化后传入 / 第一世代不存在的招式要清除后传入。
+    /// 「确认」= 按提示处理并继续取出；「取消」= 中止，银行与存档都不动。
+    /// </summary>
+    private async Task<bool> ConfirmWithdrawConvertAsync(BankService.WithdrawConvertPlan plan, string who)
+    {
+        var parts = new List<string>();
+        if (plan.HatchedEgg)
+            parts.Add("这是一颗蛋：官方途径不能传送蛋，确认后会先孵化（昵称变为种类名）再作为普通宝可梦传入。");
+        if (plan.ClearedMoves.Count > 0)
+            parts.Add($"带有第一世代不存在的招式：{MoveNamesOf(plan.ClearedMoves)}。\n确认后会清除这些招式再传入。");
+
+        var msg = $"{who}\n\n" + string.Join("\n\n", parts) + "\n取消后：宝可梦原样留在银行，不做任何改动。";
+
+        var eggOnly   = plan.HatchedEgg && plan.ClearedMoves.Count == 0;
+        var movesOnly = !plan.HatchedEgg && plan.ClearedMoves.Count > 0;
+        var title  = eggOnly ? "这是一颗蛋" : movesOnly ? "有时光胶囊无法传回的招式" : "取出前需确认";
+        var accept = eggOnly ? "孵化后传入" : movesOnly ? "清除招式后传入" : "按提示处理并传入";
+
+        return await DisplayAlertAsync(title, msg, accept, "取消");
+    }
+
     private async Task ExecuteBankWithdrawAsync()
     {
         if (!await CommitBoxDirtyAsync()) return;
         var bank = BankService.Instance;
         var pk   = _movePk!;
 
-        // 1) 形态转换检查（不通过则中止，银行完全不动）
-        var target = pk;
-        if (pk.GetType() != _sav!.PKMType)
+        // 1) 转换判定（1.3.3：Gen1/2 时光胶囊 / Gen7+ VC 规则 / Gen1-2→Gen3-6 直接拦截；不通过则中止，银行完全不动）
+        var plan = BankService.PlanWithdrawConvert(pk, _sav!);
+        if (plan.Error is not null)
         {
-            var converted = EntityConverter.ConvertToType(pk, _sav.PKMType, out _);
-            if (converted is null)
-            {
-                await DisplayAlertAsync("无法取出",
-                    $"这只宝可梦（{pk.GetType().Name}）无法传送到当前游戏（{_sav.PKMType.Name}）。\n银行未做任何改动。",
-                    "OK");
-                CancelMoveMode();
-                return;
-            }
-            target = converted;
+            await DisplayAlertAsync("无法取出", plan.Error, "OK");
+            CancelMoveMode();
+            return;
         }
+        if (plan.NeedsConfirm &&
+            !await ConfirmWithdrawConvertAsync(plan, $"这只宝可梦（{MoveSpeciesName(pk)}）"))
+        {
+            // 取消：宝可梦仍在银行（内存与磁盘都没动）
+            CancelMoveMode();
+            LoadBox(_boxIndex);
+            return;
+        }
+        var target = plan.Target!;
 
         var dest     = _currentBox[_cursorSlot];
         var destName = _boxIndex == -1
@@ -200,13 +228,47 @@ public partial class GamePage
         {
             // 2) 放入目标格，并安全写回：若磁盘存档比内存新（玩家在游戏里又存过），
             //    只把"放入这一格"合并到最新存档，绝不整份覆盖游戏进度。
+            // 1.3.3：写盘前回读校验——落盘字节重新解析后，目标格真的出现这只宝可梦才算成功。
+            // 箱子按「非空只数 + 1」判定（不按槽位：Gen1/2 重打包会前移）；
+            // 队伍按落盘压缩后的真实落点判定（Gen3+ 落点就是目标槽位）。
+            var destBox   = _boxIndex;
+            var destSlot  = _cursorSlot;
+            var boxBefore = destBox >= 0 && _sav is not null ? SaveSyncService.CountBoxOccupied(_sav, destBox) : 0;
+            // Gen1/2 写盘后会压缩重排：箱子落点按当前快照先算（用于成功后光标跟随）；
+            // 队伍落点在写入回调里按实际存档布局计算（兼顾 stale merge），并同时用于校验和光标跟随。
+            int landedSlot = destSlot;
+            if (_sav is not null && _sav.Generation is 1 or 2 && destBox >= 0)
+            {
+                int before = 0;
+                for (int i = 0; i < destSlot && i < _sav.BoxSlotCount; i++)
+                {
+                    if (_sav.GetBoxSlotAtIndex(destBox, i).Species != 0) before++;
+                }
+                landedSlot = before;
+            }
             var result = await SaveSyncService.ApplyAndWriteAsync(_session, s =>
             {
-                if (_boxIndex == -1)
-                    s.SetPartySlotAtIndex(target, _cursorSlot);
+                if (destBox == -1)
+                {
+                    landedSlot = destSlot;
+                    if (s.Generation is 1 or 2)
+                    {
+                        int before = 0;
+                        for (int i = 0; i < destSlot && i < 6; i++)
+                        {
+                            if (s.GetPartySlotAtIndex(i).Species != 0) before++;
+                        }
+                        landedSlot = before;
+                    }
+                    s.SetPartySlotAtIndex(target, destSlot);
+                }
                 else
-                    s.SetBoxSlotAtIndex(target, _boxIndex, _cursorSlot);
-            });
+                {
+                    s.SetBoxSlotAtIndex(target, destBox, destSlot);
+                }
+            }, s => destBox == -1
+                ? s.PartyCount > landedSlot && s.GetPartySlotAtIndex(landedSlot).Species == target.Species
+                : SaveSyncService.CountBoxOccupied(s, destBox) == boxBefore + 1);
 
             if (result is SaveWriteResult.NoUri or SaveWriteResult.StaleUnreadable)
                 throw new InvalidOperationException(result == SaveWriteResult.NoUri
@@ -215,6 +277,8 @@ public partial class GamePage
 
             merged = result == SaveWriteResult.MergedIntoLatest;
             _sav = _session.ActiveSave ?? _sav;
+            if (_sav?.Generation is 1 or 2)
+                _cursorSlot = landedSlot;
 
             // 3) 存档已落盘，才处理银行来源槽
             var srcBox  = _session.PendingSourceBox;
