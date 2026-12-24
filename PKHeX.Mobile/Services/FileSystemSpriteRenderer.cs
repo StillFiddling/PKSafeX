@@ -65,7 +65,9 @@ public sealed class FileSystemSpriteRenderer : PKHeX.Drawing.Mobile.Sprites.ISpr
                 continue;
 
             // Skip bundled load if HOME already has this one (磁盘缓存即可，不联网)
-            if (HomeSpriteCacheService.TryGetFromDisk((ushort)pk.Species, pk.Form, pk.IsShiny) is not null)
+            // 未知图腾例外：HOME 图集里没有字母形态，预处理时必须把内置的 b_201-N 装进缓存，
+            // 否则箱子里 28 种形态会一起回落成同一张基础图。
+            if (pk.Species != 201 && HomeSpriteCacheService.TryGetFromDisk((ushort)pk.Species, pk.Form, pk.IsShiny) is not null)
                 continue;
 
             var key = BuildKey(pk);
@@ -87,6 +89,11 @@ public sealed class FileSystemSpriteRenderer : PKHeX.Drawing.Mobile.Sprites.ISpr
 
     public SKBitmap GetSprite(PKM pk)
     {
+        // 未知图腾：HOME 图集没有字母形态（HomeSpriteCacheService.GetHomeSlug 对 form!=0 一律回落 201），
+        // 若优先取 HOME，箱子里 28 种形态会长得一模一样。内置 2D 图有 b_201-N，优先用它才能按字母区分。
+        if (pk.Species is 201 && _cache.TryGetValue(BuildKey(pk), out var unown))
+            return unown;
+
         // Prefer high-quality HOME sprite for all forms
         var home = HomeSpriteCacheService.GetCached((ushort)pk.Species, pk.Form, pk.IsShiny);
         if (home is not null) return home;
@@ -106,6 +113,14 @@ public sealed class FileSystemSpriteRenderer : PKHeX.Drawing.Mobile.Sprites.ISpr
 
     public SKBitmap GetSprite(ushort species, byte form, byte gender, uint formArg, bool shiny, EntityContext context)
     {
+        // 图鉴/形态列表同样按形态出图：未知图腾的字母形态只在内置图里，先查内置。
+        if (species is 201)
+        {
+            var formKey = "b" + SpriteName.GetResourceStringSprite(species, form, gender, formArg, context, shiny);
+            if (_cache.TryGetValue(formKey, out var unown))
+                return unown;
+        }
+
         // 图鉴等只给物种信息的调用：内存 → 已有缩略（同步、不联网、不生成）
         var home = HomeSpriteCacheService.TryGetFast(species, form, shiny);
         if (home is not null) return home;
@@ -148,6 +163,20 @@ public sealed class FileSystemSpriteRenderer : PKHeX.Drawing.Mobile.Sprites.ISpr
             return bmp;
         }
 
+        // 内置 PokeSprite 资源里「物种_形态」用连字符（b_201-1.png、b_479-2.png），
+        // 而 SpriteName 生成的是下划线（b_201_1），形态图会全部落空。
+        // 精确名没命中时，再试一次「物种-形态」候选名（缓存仍按原键存放，调用方无需改动）。
+        var alt = ToHyphenFormName(name);
+        if (!string.Equals(alt, name, StringComparison.Ordinal))
+        {
+            bmp = await TryDecodeAsync($"sprites/{alt}.png");
+            if (bmp is not null)
+            {
+                _cache[name] = bmp;
+                return bmp;
+            }
+        }
+
         // Gen9（906 起）没有内置像素图标，回退到内置官绘缩略（68x56，与像素图同尺寸）。
         // 对齐上游 PKHeX 的设计：SpriteBuilder5668a 对 SV/ZA 本就用 Artwork，HasFallbackMethod = true。
         // 缓存仍以 b_ 键存放，所有读取点无需改动。
@@ -169,6 +198,20 @@ public sealed class FileSystemSpriteRenderer : PKHeX.Drawing.Mobile.Sprites.ISpr
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// 把 SpriteName 的「物种_形态」键换成内置资源里的「物种-形态」文件名。
+    /// 只动第一处形态分隔符，闪光 s、性别 f、Cosplay c 等后缀原样保留。
+    /// </summary>
+    private static string ToHyphenFormName(string name)
+    {
+        if (name.Length < 5 || name[0] != 'b' || name[1] != '_')
+            return name;
+        int second = name.IndexOf('_', 2);
+        if (second < 0)
+            return name;
+        return string.Concat(name.AsSpan(0, second), "-", name.AsSpan(second + 1));
     }
 
     private static async Task<SKBitmap?> TryDecodeAsync(string packagePath)

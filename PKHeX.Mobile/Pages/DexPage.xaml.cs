@@ -41,8 +41,23 @@ public partial class DexPage : ContentPage
             .Select(i => new PK9 { Species = (ushort)i, PID = 16 })
             .ToArray();
 
-    // Type data indexed [1..1025]
-    private static readonly (int t1, int t2)[] _typeData = BuildTypeData();
+    // Type data indexed [1..1025] — 按查看存档的世代取个人表：
+    // 初代/二代用各自的表（原始编号经 Bird/空槽转换），其余用 SV 表。
+    private (int t1, int t2)[]? _typeDataCache;
+    private byte _typeDataGen;
+    private (int t1, int t2)[] TypeData
+    {
+        get
+        {
+            byte gen = _viewSav?.Generation ?? 9;
+            if (_typeDataCache is null || _typeDataGen != gen)
+            {
+                _typeDataGen = gen;
+                _typeDataCache = BuildTypeData(gen);
+            }
+            return _typeDataCache;
+        }
+    }
 
     private static readonly string[] _typeNames =
     [
@@ -551,7 +566,7 @@ public partial class DexPage : ContentPage
             return;
         }
 
-        var (t1, _)   = _typeData[species];
+        var (t1, _)   = TypeData[species];
 
         SKColor typeColor = (state == DexState.Caught && t1 < _typeSkColors.Length)
             ? _typeSkColors[t1]
@@ -1504,7 +1519,7 @@ public partial class DexPage : ContentPage
         RailTypePills.Children.Clear();
         if (state >= DexState.Seen)
         {
-            var (t1, t2) = _typeData[species];
+            var (t1, t2) = TypeData[species];
             TypePills.Children.Add(MakeTypePill(t1));
             RailTypePills.Children.Add(MakeTypePill(t1));
             if (t2 != t1)
@@ -1613,7 +1628,7 @@ public partial class DexPage : ContentPage
         }
 
         string name = string.IsNullOrWhiteSpace(sav.OT) ? "未命名训练家" : sav.OT;
-        string meta = $"{sav.Version} · {sav.TID16}/{sav.SID16} · {sav.BoxCount}箱";
+        string meta = $"{sav.Version} · {Services.SaveDirectoryService.FormatTrainerId(sav)} · {sav.BoxCount}箱";
         SaveChipName.Text = name;
         RailSaveChipName.Text = name;
         SaveChipMeta.Text = meta;
@@ -1682,15 +1697,30 @@ public partial class DexPage : ContentPage
     }
     // ── Type data ──────────────────────────────────────────────────────────────
 
-    private static (int t1, int t2)[] BuildTypeData()
+    private static (int t1, int t2)[] BuildTypeData(byte gen)
     {
+        IPersonalTable table = gen switch
+        {
+            1 => PersonalTable.Y,   // 红/绿/蓝/皮卡丘
+            2 => PersonalTable.C,   // 金/银/水晶
+            _ => PersonalTable.SV,
+        };
         var result = new (int, int)[TotalSpecies + 1]; // [0] unused
         for (ushort i = 1; i <= TotalSpecies; i++)
         {
             try
             {
-                var info = PersonalTable.SV.GetFormEntry(i, 0);
-                result[i] = (info.Type1, info.Type2);
+                if (i > table.MaxSpeciesID)
+                {
+                    // 初代/二代表没有后续世代物种，回退 SV 表（不做 G12 编号转换）
+                    var sv = PersonalTable.SV.GetFormEntry(i, 0);
+                    result[i] = (sv.Type1, sv.Type2);
+                    continue;
+                }
+                var info = table.GetFormEntry(i, 0);
+                int t1 = gen <= 2 ? GameLang.GetTypeIndex(gen, info.Type1) : info.Type1;
+                int t2 = gen <= 2 ? GameLang.GetTypeIndex(gen, info.Type2) : info.Type2;
+                result[i] = (t1, t2);
             }
             catch
             {

@@ -225,15 +225,14 @@ public partial class BankPage
     {
         var speciesName = pk.Species < _strings.specieslist.Length
             ? _strings.specieslist[pk.Species] : pk.Species.ToString();
-        var natureName = (int)pk.Nature < _strings.natures.Length
-            ? _strings.natures[(int)pk.Nature] : "";
+        var natureName = GameLang.GetNatureName(pk, _strings.natures);
 
         DetailSpecies.Text         = (pk.IsShiny ? "✦ " : "") + speciesName;
         DetailLevelNature.Text     = $"Lv.{pk.CurrentLevel}  ·  {natureName}";
 
         EnsureDetailBadges();
-        int t1 = pk.PersonalInfo.Type1;
-        int t2 = pk.PersonalInfo.Type2;
+        int t1 = GameLang.GetTypeIndex(pk, pk.PersonalInfo.Type1);
+        int t2 = GameLang.GetTypeIndex(pk, pk.PersonalInfo.Type2);
         ApplyDetailBadge(_detailBadges![0], t1, visible: true);
         ApplyDetailBadge(_detailBadges![1], t2, visible: t2 != t1);
 
@@ -243,7 +242,9 @@ public partial class BankPage
         var rows  = new[] { DetailMoveRow0,  DetailMoveRow1,  DetailMoveRow2,  DetailMoveRow3 };
         int[] moves = [pk.Move1, pk.Move2, pk.Move3, pk.Move4];
         int[] movePps = [pk.Move1_PP, pk.Move2_PP, pk.Move3_PP, pk.Move4_PP];
-        var ctx = _session.ActiveSave?.Context ?? EntityContext.Gen9;
+        // 银行里混存各世代宝可梦：招式属性必须按这只宝可梦自身的世代取表，
+        // 不能用当前存档的 Context（初代 Gust/Bite 等属性与后续世代不同）。
+        var ctx = pk.Context;
         for (int i = 0; i < 4; i++)
         {
             if (moves[i] == 0) { rows[i].IsVisible = false; continue; }
@@ -273,10 +274,9 @@ public partial class BankPage
         }
 
         // 详情
-        DetailInfoAbility.Text = pk.Ability < _strings.abilitylist.Length
+        DetailInfoAbility.Text = pk.Ability >= 0 && pk.Ability < _strings.abilitylist.Length
             ? _strings.abilitylist[pk.Ability] : "—";
-        DetailInfoItem.Text = pk.HeldItem > 0 && pk.HeldItem < _strings.itemlist.Length
-            ? _strings.itemlist[pk.HeldItem] : "无";
+        DetailInfoItem.Text = GameLang.GetItemName(pk);
         DetailInfoGender.Text = pk.Gender switch { 0 => "♂ 雄性", 1 => "♀ 雌性", _ => "无性别" };
         DetailInfoBall.Text = pk.Ball < _strings.balllist.Length
             ? _strings.balllist[pk.Ball] : "—";
@@ -306,7 +306,7 @@ public partial class BankPage
     {
         badge.IsVisible = visible;
         if (!visible) return;
-        var typeName = typeId < _strings.types.Length ? _strings.types[typeId] : "???";
+        var typeName = (uint)typeId < (uint)_strings.types.Length ? _strings.types[typeId] : "???";
         badge.BackgroundColor = Theme.TypeColors.Map.TryGetValue(typeName, out var c)
             ? Color.FromUint((uint)((c.Alpha << 24) | (c.Red << 16) | (c.Green << 8) | c.Blue))
             : Color.FromArgb("#A8A878");

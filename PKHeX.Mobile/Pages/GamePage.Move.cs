@@ -228,18 +228,45 @@ public partial class GamePage
             // 2) 放入目标格，并安全写回：若磁盘存档比内存新（玩家在游戏里又存过），
             //    只把"放入这一格"合并到最新存档，绝不整份覆盖游戏进度。
             // 1.3.3：写盘前回读校验——落盘字节重新解析后，目标格真的出现这只宝可梦才算成功。
-            // 箱子按「非空只数 + 1」判定（不按槽位：Gen1/2 重打包会前移），队伍直接查目标槽位。
+            // 箱子按「非空只数 + 1」判定（不按槽位：Gen1/2 重打包会前移）；
+            // 队伍按落盘压缩后的真实落点判定（Gen3+ 落点就是目标槽位）。
             var destBox   = _boxIndex;
             var destSlot  = _cursorSlot;
             var boxBefore = destBox >= 0 && _sav is not null ? SaveSyncService.CountBoxOccupied(_sav, destBox) : 0;
+            // Gen1/2 写盘后会压缩重排：箱子落点按当前快照先算（用于成功后光标跟随）；
+            // 队伍落点在写入回调里按实际存档布局计算（兼顾 stale merge），并同时用于校验和光标跟随。
+            int landedSlot = destSlot;
+            if (_sav is not null && _sav.Generation is 1 or 2 && destBox >= 0)
+            {
+                int before = 0;
+                for (int i = 0; i < destSlot && i < _sav.BoxSlotCount; i++)
+                {
+                    if (_sav.GetBoxSlotAtIndex(destBox, i).Species != 0) before++;
+                }
+                landedSlot = before;
+            }
             var result = await SaveSyncService.ApplyAndWriteAsync(_session, s =>
             {
                 if (destBox == -1)
+                {
+                    landedSlot = destSlot;
+                    if (s.Generation is 1 or 2)
+                    {
+                        int before = 0;
+                        for (int i = 0; i < destSlot && i < 6; i++)
+                        {
+                            if (s.GetPartySlotAtIndex(i).Species != 0) before++;
+                        }
+                        landedSlot = before;
+                    }
                     s.SetPartySlotAtIndex(target, destSlot);
+                }
                 else
+                {
                     s.SetBoxSlotAtIndex(target, destBox, destSlot);
+                }
             }, s => destBox == -1
-                ? s.PartyCount > destSlot && s.GetPartySlotAtIndex(destSlot).Species == target.Species
+                ? s.PartyCount > landedSlot && s.GetPartySlotAtIndex(landedSlot).Species == target.Species
                 : SaveSyncService.CountBoxOccupied(s, destBox) == boxBefore + 1);
 
             if (result is SaveWriteResult.NoUri or SaveWriteResult.StaleUnreadable)
@@ -249,6 +276,8 @@ public partial class GamePage
 
             merged = result == SaveWriteResult.MergedIntoLatest;
             _sav = _session.ActiveSave ?? _sav;
+            if (_sav?.Generation is 1 or 2)
+                _cursorSlot = landedSlot;
 
             // 3) 存档已落盘，才处理银行来源槽
             var srcBox  = _session.PendingSourceBox;

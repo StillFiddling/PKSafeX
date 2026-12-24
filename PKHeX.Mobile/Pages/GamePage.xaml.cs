@@ -249,6 +249,10 @@ public partial class GamePage : ContentPage
         bool freshSave = _sav != sav;
         _sav = sav;
 
+        // Gen1/2：从其它页面回来时，把可能残留的空洞布局对齐到压缩后的磁盘布局（不影响未保存的箱内整理）。
+        if (!_boxDirty && !_moveMode && sav.Generation is 1 or 2)
+            SaveSyncService.RefreshGen12Layout(sav);
+
         // 切后台留下的整理快照优先处理：它本身就是一份「待写回的存档」，
         // 处理期间不再另跑进页面 stale 提示，避免同一件事弹两次窗。
         bool journalPending = PendingSaveJournal.TryReadMeta(out var journalMeta)
@@ -1713,8 +1717,8 @@ public partial class GamePage : ContentPage
 
     private void UpdateTypeBadges(PKM pk)
     {
-        int type1 = pk.PersonalInfo.Type1;
-        int type2 = pk.PersonalInfo.Type2;
+        int type1 = GameLang.GetTypeIndex(pk, pk.PersonalInfo.Type1);
+        int type2 = GameLang.GetTypeIndex(pk, pk.PersonalInfo.Type2);
         bool dual = type2 != type1;
 
         ApplyTypeBadge(_typeBadges[0], type1, visible: true);
@@ -1726,7 +1730,7 @@ public partial class GamePage : ContentPage
         badge.IsVisible = visible;
         if (!visible) return;
 
-        var typeName = typeId < _strings.types.Length ? _strings.types[typeId] : "???";
+        var typeName = (uint)typeId < (uint)_strings.types.Length ? _strings.types[typeId] : "???";
         badge.BackgroundColor = Theme.TypeColors.Map.TryGetValue(typeName, out var c)
             ? Color.FromUint((uint)((c.Alpha << 24) | (c.Red << 16) | (c.Green << 8) | c.Blue))
             : Color.FromArgb("#A8A878");
@@ -1762,8 +1766,8 @@ public partial class GamePage : ContentPage
             moveNames[i].Text = moveName;
             movePPs[i].Text = $"PP {pps[i]}";
 
-            // Move type dot color
-            var ctx = _sav?.Context ?? EntityContext.Gen9;
+            // Move type dot color — 按宝可梦自身世代取表（初代 Gust/Bite 等属性与后续世代不同）
+            var ctx = pk.Context;
             var moveType = MoveInfo.GetType((ushort)moves[i], ctx);
             var moveTypeName = moveType < _strings.types.Length
                 ? _strings.types[moveType] : "Normal";
@@ -2502,8 +2506,7 @@ public partial class GamePage : ContentPage
 
         var speciesName = pk.Species < _strings.specieslist.Length
             ? _strings.specieslist[pk.Species] : pk.Species.ToString();
-        var natureName = (int)pk.Nature < _strings.natures.Length
-            ? _strings.natures[(int)pk.Nature] : "";
+        var natureName = GameLang.GetNatureName(pk, _strings.natures);
 
         // Name plate
         DetailSpeciesName.Text = speciesName + (pk.IsShiny ? "  ✦" : "");
@@ -2518,8 +2521,7 @@ public partial class GamePage : ContentPage
         // Info panel fields
         DetailAbility.Text = pk.Ability >= 0 && pk.Ability < _strings.abilitylist.Length
             ? _strings.abilitylist[pk.Ability] : "—";
-        DetailItem.Text = pk.HeldItem > 0 && pk.HeldItem < _strings.itemlist.Length
-            ? _strings.itemlist[pk.HeldItem] : "None";
+        DetailItem.Text = pk.HeldItem > 0 ? GameLang.GetItemName(pk) : "无";
         DetailGender.Text = pk.Gender switch { 0 => "♂ Male", 1 => "♀ Female", _ => "—" };
         DetailBall.Text = pk.Ball > 0 && pk.Ball < _strings.balllist.Length
             ? _strings.balllist[pk.Ball] : "—";
@@ -2643,16 +2645,15 @@ public partial class GamePage : ContentPage
     {
         var speciesName = pk.Species < _strings.specieslist.Length
             ? _strings.specieslist[pk.Species] : pk.Species.ToString();
-        var natureName = (int)pk.Nature < _strings.natures.Length
-            ? _strings.natures[(int)pk.Nature] : "";
+        var natureName = GameLang.GetNatureName(pk, _strings.natures);
 
         PhoneSheetSpecies.Text    = speciesName + (pk.IsShiny ? "  ✦" : "");
         PhoneSheetLevelNature.Text = $"Lv.{pk.CurrentLevel}  ·  {natureName}";
 
         // Type badges — update pooled views in-place
         {
-            int t1 = pk.PersonalInfo.Type1;
-            int t2 = pk.PersonalInfo.Type2;
+            int t1 = GameLang.GetTypeIndex(pk, pk.PersonalInfo.Type1);
+            int t2 = GameLang.GetTypeIndex(pk, pk.PersonalInfo.Type2);
             bool dual = t2 != t1;
             ApplyTypeBadge(_phoneTypeBadges[0], t1, visible: true);
             ApplyTypeBadge(_phoneTypeBadges[1], t2, visible: dual);
@@ -2665,7 +2666,7 @@ public partial class GamePage : ContentPage
         var phoneRows  = new[] { PhoneMoveRow0, PhoneMoveRow1, PhoneMoveRow2, PhoneMoveRow3 };
         int[] moves = [pk.Move1, pk.Move2, pk.Move3, pk.Move4];
         int[] pps   = [pk.Move1_PP, pk.Move2_PP, pk.Move3_PP, pk.Move4_PP];
-        var ctx = _sav?.Context ?? EntityContext.Gen9;
+        var ctx = pk.Context;   // 招式属性按宝可梦自身世代取表
         for (int i = 0; i < 4; i++)
         {
             if (moves[i] == 0) { phoneRows[i].IsVisible = false; continue; }
@@ -2696,10 +2697,9 @@ public partial class GamePage : ContentPage
         }
 
         // 详情视图
-        PhoneInfoAbility.Text = pk.Ability < _strings.abilitylist.Length
+        PhoneInfoAbility.Text = pk.Ability >= 0 && pk.Ability < _strings.abilitylist.Length
             ? _strings.abilitylist[pk.Ability] : "—";
-        PhoneInfoItem.Text = pk.HeldItem > 0 && pk.HeldItem < _strings.itemlist.Length
-            ? _strings.itemlist[pk.HeldItem] : "无";
+        PhoneInfoItem.Text = GameLang.GetItemName(pk);
         PhoneInfoGender.Text = pk.Gender switch { 0 => "♂ 雄性", 1 => "♀ 雌性", _ => "无性别" };
         PhoneInfoBall.Text = pk.Ball < _strings.balllist.Length
             ? _strings.balllist[pk.Ball] : "—";
@@ -3483,7 +3483,9 @@ public partial class GamePage : ContentPage
             await Task.Run(() => SaveBackupService.Backup(
                 _session.ActiveSaveFileUri, _session.ActiveSaveFileName, disk));
 
-        await new FileService().WriteBackAsync(_sav.Write().ToArray(), _session.ActiveSaveFileUri);
+        var bytes = _sav.Write().ToArray();
+        await new FileService().WriteBackAsync(bytes, _session.ActiveSaveFileUri);
+        SaveSyncService.RefreshGen12Layout(_sav);
         _session.ActiveSaveFingerprint = SaveSyncService.ContentFingerprint(_sav);
         return true;
     }

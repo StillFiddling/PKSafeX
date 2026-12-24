@@ -125,6 +125,7 @@ public static class SaveSyncService
                 if (disk is not null)
                     await Task.Run(() => SaveBackupService.Backup(session.ActiveSaveFileUri, session.ActiveSaveFileName, disk));
                 await new FileService().WriteBackAsync(bytes, session.ActiveSaveFileUri);
+                RefreshGen12Layout(sav);
                 session.ActiveSaveFingerprint = ContentFingerprint(sav);
                 return SaveWriteResult.Written;
             }
@@ -139,12 +140,14 @@ public static class SaveSyncService
                 return SaveWriteResult.StaleUnreadable;
             }
 
+            ApplyLanguageDetection(latest, session.ActiveSaveFileName);
             applyDelta(latest);
             var merged = latest.Write().ToArray();
             EnsureVerified(merged, verify);
             await Task.Run(() => SaveBackupService.Backup(session.ActiveSaveFileUri, session.ActiveSaveFileName, copy));
             await new FileService().WriteBackAsync(merged, session.ActiveSaveFileUri);
 
+            RefreshGen12Layout(latest);
             session.ActiveSave           = latest;
             session.ActiveSaveFingerprint = ContentFingerprint(latest);
             return SaveWriteResult.MergedIntoLatest;
@@ -166,6 +169,85 @@ public static class SaveSyncService
             return;
         if (!SaveUtil.TryGetSaveFile(bytes.ToArray(), out var parsed) || parsed is null || !verify(parsed))
             throw new InvalidOperationException("写盘校验未通过：本次改动没有真正写进存档文件（宝可梦仍在原处，银行未做改动）。");
+    }
+
+    /// <summary>
+    /// Gen1/2 写盘后把内存槽位重新对齐到压缩后的磁盘布局（PKSafeX 1.3.3）。
+    /// 只重载箱子/队伍/寄养缓存，不改存档字节；Gen3+ 不做任何处理。
+    /// </summary>
+    public static void RefreshGen12Layout(SaveFile sav)
+    {
+        switch (sav)
+        {
+            case SAV1 s1: s1.ReloadFromData(); break;
+            case SAV2 s2: s2.ReloadFromData(); break;
+        }
+    }
+
+    /// <summary>
+    /// 补做存档语言识别：应用解析存档时只传了字节没有传文件名，
+    /// Gen1/2 国际版 SAV1/SAV2.Language 会一直停在 0。这里补上文件名并按核心规则修正语言。
+    /// </summary>
+    public static void ApplyLanguageDetection(SaveFile sav, string? fileName)
+    {
+        if (sav.Generation > 3)
+            return;
+        if (!string.IsNullOrWhiteSpace(fileName))
+            sav.Metadata.SetExtraInfo(fileName);
+        SaveLanguage.TryRevise(sav);
+    }
+
+    /// <summary>Gen1/2 单只实体内容键（含 Data 与昵称/初训家原始字节），用于校验清格前后内容。</summary>
+    public static string EntityKey(PKM pk)
+        => pk.Species == 0
+            ? string.Empty
+            : $"{pk.Species}|{(pk.IsEgg ? 1 : 0)}|{Convert.ToHexString(pk.Data)}|{Convert.ToHexString(pk.NicknameTrash)}|{Convert.ToHexString(pk.OriginalTrainerTrash)}";
+
+    /// <summary>按槽位顺序返回箱内每格内容键，空槽为空串。</summary>
+    public static string[] GetBoxSlotKeys(SaveFile sav, int box)
+    {
+        if (box < 0 || box >= sav.BoxCount)
+            return [];
+        int slots = sav.BoxSlotCount;
+        var keys = new string[slots];
+        for (int i = 0; i < slots; i++)
+            keys[i] = EntityKey(sav.GetBoxSlotAtIndex(box, i));
+        return keys;
+    }
+
+    /// <summary>按槽位顺序返回队伍每格内容键，空槽为空串。</summary>
+    public static string[] GetPartySlotKeys(SaveFile sav)
+    {
+        const int maxParty = 6;
+        var keys = new string[maxParty];
+        for (int i = 0; i < maxParty; i++)
+            keys[i] = EntityKey(sav.GetPartySlotAtIndex(i));
+        return keys;
+    }
+
+    /// <summary>把每格键里非空项按顺序提取为列表（Gen1/2 写盘后会压缩前移）。</summary>
+    public static List<string> CompactKeys(string[] slotKeys)
+    {
+        var list = new List<string>(slotKeys.Length);
+        foreach (var key in slotKeys)
+        {
+            if (key.Length > 0)
+                list.Add(key);
+        }
+        return list;
+    }
+
+    /// <summary>两个内容列表是否完全相同（顺序敏感）。</summary>
+    public static bool KeysEqual(List<string> a, List<string> b)
+    {
+        if (a.Count != b.Count)
+            return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (!string.Equals(a[i], b[i], StringComparison.Ordinal))
+                return false;
+        }
+        return true;
     }
 
     /// <summary>
@@ -197,7 +279,10 @@ public static class SaveSyncService
         {
             var copy = snapshot.ToArray();
             if (SaveUtil.TryGetSaveFile(copy, out var restored) && restored is not null)
+            {
+                ApplyLanguageDetection(restored, session.ActiveSaveFileName);
                 session.ActiveSave = restored;
+            }
         }
         catch { /* 解析失败就保持原对象，仅复位指纹 */ }
 
@@ -233,6 +318,7 @@ public static class SaveSyncService
         if (!SaveUtil.TryGetSaveFile(copy, out var latest) || latest is null)
             return false;
 
+        ApplyLanguageDetection(latest, session.ActiveSaveFileName);
         session.ActiveSave            = latest;
         session.ActiveSaveFingerprint = ContentFingerprint(latest);
         return true;

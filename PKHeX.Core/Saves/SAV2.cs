@@ -70,7 +70,20 @@ public sealed class SAV2 : SaveFile, ILangDeviantSave, IEventFlagArray, IEventWo
         Initialize();
     }
 
-    private void Initialize()
+    private void Initialize() => LoadBuffers();
+
+    /// <summary>
+    /// 按当前 Data 重新解包内存中的箱子/队伍/寄养缓冲区（PKSafeX 1.3.3）：
+    /// Gen1/2 写盘时会把箱子压缩重排，写成功后调用本方法可让内存槽位立即与磁盘一致。
+    /// 只读 Data、不修改存档字节或标记。
+    /// </summary>
+    public void ReloadFromData()
+    {
+        Reserved.Span.Clear();
+        LoadBuffers();
+    }
+
+    private void LoadBuffers()
     {
         Box = Data.Length;
         Party = GetPartyOffset(0);
@@ -244,6 +257,30 @@ public sealed class SAV2 : SaveFile, ILangDeviantSave, IEventFlagArray, IEventWo
 
     public override int SIZE_STORED => Japanese ? PokeCrypto.SIZE_2JLIST : PokeCrypto.SIZE_2ULIST;
     public override int SIZE_PARTY => SIZE_STORED;
+
+    protected override void WriteSlotStored(PKM pk, Span<byte> data)
+    {
+        // PKSafeX 1.3.3：清空槽必须整格清零，避免 BlankPKM 的 0x50 残留字段被写进压缩列表尾部空槽。
+        if (pk.Species == 0)
+        {
+            data[..SIZE_STORED].Clear();   // SetBoxSlot 传入的是「从该槽到缓冲末尾」的长切片，只能清本槽
+            return;
+        }
+        base.WriteSlotStored(pk, data);
+    }
+
+    protected override void WriteSlotParty(PKM pk, Span<byte> data)
+    {
+        // PKSafeX 1.3.3：SetPartySlotAtIndex 走 WriteSlotParty，且空槽前会先 ResetPartyStats；
+        // 清格必须无条件整格清零，避免残留字段被 MergeSingles 抄进队伍列表尾部空槽。
+        if (pk.Species == 0)
+        {
+            data[..SIZE_STORED].Clear();
+            return;
+        }
+        base.WriteSlotParty(pk, data);
+    }
+
     public override PK2 BlankPKM => new(jp: Japanese);
     public override Type PKMType => typeof(PK2);
 

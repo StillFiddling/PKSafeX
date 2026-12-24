@@ -22,6 +22,12 @@ public record SaveEntry(
 public class SaveDirectoryService
 {
     /// <summary>
+    /// 训练家 ID 文案。初/二代结构里没有里 ID（SAV2.SID16 恒 0），
+    /// 统一拼成「12345/0」会被当成真的有里 ID，所以 SID 为 0 时只显示表 ID。
+    /// </summary>
+    public static string FormatTrainerId(PKHeX.Core.SaveFile sav)
+        => sav.SID16 > 0 ? $"{sav.TID16}/{sav.SID16}" : sav.TID16.ToString();
+    /// <summary>
     /// SAV4HGSS.Version always returns HGSS. Scan all party + all boxes and use
     /// a majority vote to determine whether the save is HeartGold or SoulSilver.
     /// A first-match probe is unreliable when traded Pokémon from the other version
@@ -422,7 +428,7 @@ public class SaveDirectoryService
                         Version: ResolveVersion(sav),
                         Generation: sav.Generation,
                         TrainerName: sav.OT,
-                        TrainerID: $"{sav.TID16}/{sav.SID16}",
+                        TrainerID: FormatTrainerId(sav),
                         PlayTime: sav.PlayTimeString,
                         BoxCount: sav.BoxCount,
                         SlotCount: sav.SlotCount,
@@ -485,7 +491,7 @@ public class SaveDirectoryService
                     Version: ResolveVersion(sav2),
                     Generation: sav2.Generation,
                     TrainerName: sav2.OT,
-                    TrainerID: $"{sav2.TID16}/{sav2.SID16}",
+                    TrainerID: FormatTrainerId(sav2),
                     PlayTime: sav2.PlayTimeString,
                     BoxCount: sav2.BoxCount,
                     SlotCount: sav2.SlotCount,
@@ -514,7 +520,7 @@ public class SaveDirectoryService
                     Version: ResolveVersion(sav),
                     Generation: sav.Generation,
                     TrainerName: sav.OT,
-                    TrainerID: $"{sav.TID16}/{sav.SID16}",
+                    TrainerID: FormatTrainerId(sav),
                     PlayTime: sav.PlayTimeString,
                     BoxCount: sav.BoxCount,
                     SlotCount: sav.SlotCount,
@@ -552,7 +558,7 @@ public class SaveDirectoryService
                     Version: ResolveVersion(sav),
                     Generation: sav.Generation,
                     TrainerName: sav.OT,
-                    TrainerID: $"{sav.TID16}/{sav.SID16}",
+                    TrainerID: FormatTrainerId(sav),
                     PlayTime: sav.PlayTimeString,
                     BoxCount: sav.BoxCount,
                     SlotCount: sav.SlotCount,
@@ -690,7 +696,7 @@ public class SaveDirectoryService
                                     Version: ResolveVersion(sav),
                                     Generation: sav.Generation,
                                     TrainerName: sav.OT,
-                                    TrainerID: $"{sav.TID16}/{sav.SID16}",
+                                    TrainerID: FormatTrainerId(sav),
                                     PlayTime: sav.PlayTimeString,
                                     BoxCount: sav.BoxCount,
                                     SlotCount: sav.SlotCount,
@@ -776,7 +782,7 @@ public class SaveDirectoryService
                             Version: ResolveVersion(sav),
                             Generation: sav.Generation,
                             TrainerName: sav.OT,
-                            TrainerID: $"{sav.TID16}/{sav.SID16}",
+                            TrainerID: FormatTrainerId(sav),
                             PlayTime: sav.PlayTimeString,
                             BoxCount: sav.BoxCount,
                             SlotCount: sav.SlotCount,
@@ -824,7 +830,7 @@ public class SaveDirectoryService
                         Version: ResolveVersion(sav),
                         Generation: sav.Generation,
                         TrainerName: sav.OT,
-                        TrainerID: $"{sav.TID16}/{sav.SID16}",
+                        TrainerID: FormatTrainerId(sav),
                         PlayTime: sav.PlayTimeString,
                         BoxCount: sav.BoxCount,
                         SlotCount: sav.SlotCount,
@@ -906,7 +912,7 @@ public class SaveDirectoryService
                         Version: ResolveVersion(sav),
                         Generation: sav.Generation,
                         TrainerName: sav.OT,
-                        TrainerID: $"{sav.TID16}/{sav.SID16}",
+                        TrainerID: FormatTrainerId(sav),
                         PlayTime: sav.PlayTimeString,
                         BoxCount: sav.BoxCount,
                         SlotCount: sav.SlotCount,

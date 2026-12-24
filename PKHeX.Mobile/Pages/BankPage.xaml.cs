@@ -1126,18 +1126,54 @@ public partial class BankPage : ContentPage
             // 不会把软件里的旧快照整份覆盖回去。
             if (sav is not null)
             {
-                // 1.3.3：写盘前回读校验——箱按「非空只数少一只」判定（不按槽位，Gen1/2 重打包会前移），
-                // 队伍按「队伍只数 == 被清格索引」判定。校验不过视为写盘失败，走下面的事务回滚。
+                // 1.3.3：写盘前回读校验。
+                // Gen1/2 按「清掉的正好是待存这只，其余宝可梦顺序/内容完全不变」校验，不能再只比数量，
+                // 否则压缩槽位错位时会复制待存那只并误删后面的宝可梦。
+                // Gen3+ 槽位固定，保持原有判定。
                 var beforeOccupied = sourceBox >= 0 ? SaveSyncService.CountBoxOccupied(sav, sourceBox) : 0;
+                Func<SaveFile, bool> verify;
+                if (sav.Generation is 1 or 2 && sourceBox >= 0)
+                {
+                    var beforeSlots = SaveSyncService.GetBoxSlotKeys(sav, sourceBox);
+                    var expected = new List<string>();
+                    string sourceKey = sourceSlot >= 0 && sourceSlot < beforeSlots.Length ? beforeSlots[sourceSlot] : "";
+                    bool sourceOk = sourceKey.Length > 0 && sourceKey == SaveSyncService.EntityKey(pk);
+                    for (int i = 0; i < beforeSlots.Length; i++)
+                    {
+                        if (i != sourceSlot && beforeSlots[i].Length > 0)
+                            expected.Add(beforeSlots[i]);
+                    }
+                    verify = s => sourceOk && SaveSyncService.KeysEqual(
+                        SaveSyncService.CompactKeys(SaveSyncService.GetBoxSlotKeys(s, sourceBox)), expected);
+                }
+                else if (sav.Generation is 1 or 2 && sourceBox == -2)
+                {
+                    var beforeSlots = SaveSyncService.GetPartySlotKeys(sav);
+                    var expected = new List<string>();
+                    string sourceKey = sourceSlot >= 0 && sourceSlot < beforeSlots.Length ? beforeSlots[sourceSlot] : "";
+                    bool sourceOk = sourceKey.Length > 0 && sourceKey == SaveSyncService.EntityKey(pk);
+                    for (int i = 0; i < beforeSlots.Length; i++)
+                    {
+                        if (i != sourceSlot && beforeSlots[i].Length > 0)
+                            expected.Add(beforeSlots[i]);
+                    }
+                    verify = s => sourceOk && SaveSyncService.KeysEqual(
+                        SaveSyncService.CompactKeys(SaveSyncService.GetPartySlotKeys(s)), expected);
+                }
+                else
+                {
+                    verify = s => sourceBox == -2
+                        ? s.PartyCount == sourceSlot
+                        : sourceBox < 0 || SaveSyncService.CountBoxOccupied(s, sourceBox) == beforeOccupied - 1;
+                }
+
                 var result = await SaveSyncService.ApplyAndWriteAsync(_session, s =>
                 {
                     if (sourceBox == -2)
                         s.SetPartySlotAtIndex(s.BlankPKM, sourceSlot);
                     else if (sourceBox >= 0)
                         s.SetBoxSlotAtIndex(s.BlankPKM, sourceBox, sourceSlot);
-                }, s => sourceBox == -2
-                    ? s.PartyCount == sourceSlot
-                    : sourceBox < 0 || SaveSyncService.CountBoxOccupied(s, sourceBox) == beforeOccupied - 1);
+                }, verify);
 
                 if (result is SaveWriteResult.NoUri or SaveWriteResult.StaleUnreadable)
                     throw new InvalidOperationException(result == SaveWriteResult.NoUri
@@ -1606,6 +1642,8 @@ public partial class BankPage : ContentPage
     /// <summary>
     /// 把当前显示的银行箱整箱搬回游戏存档：槽位按同一序号对齐，只搬非空格。
     /// 用户 2026-12-07 定稿：银行箱可以稀疏；目标游戏箱必须整箱为空（没有空箱就拒绝，绝不覆盖）。
+    /// 用户 2026-12-21 补充：GEN1/2 整箱取出最多 20 只且只能对应前 20 格；目标游戏箱必须整页
+    /// （该世代全部实际槽位，而非银行固定 30 格）全部为空才能取出。
     /// 两阶段：先写回存档 → 成功后才清空银行这批格子。
     /// </summary>
     private async Task WithdrawWholeBoxAsync()
@@ -1630,11 +1668,32 @@ public partial class BankPage : ContentPage
             return;
         }
 
+        bool isGen12 = sav.Generation is 1 or 2;
+        int slotLimit = GetWholeBoxWithdrawSlotLimit(sav);
+        if (moves.Count > slotLimit)
+        {
+            string limitMessage = isGen12
+                ? $"GEN1/2 整箱取出最多 {slotLimit} 只，当前银行箱有 {moves.Count} 只，无法整箱取出。\n请先单只取出或整理银行箱后再试。"
+                : $"当前银行箱有 {moves.Count} 只，超出目标箱子的槽位上限（{slotLimit} 格），无法整箱取出。\n请先单只取出或整理银行箱后再试。";
+            await DisplayAlertAsync("整箱取出", limitMessage + "\n（银行未做任何改动）", "好");
+            return;
+        }
+
+        var outOfRange = moves.FirstOrDefault(m => m.Slot >= slotLimit);
+        if (outOfRange.Pk is not null)
+        {
+            string rangeMessage = isGen12
+                ? $"银行箱第 {outOfRange.Slot + 1} 格超出 GEN1/2 整箱取出范围：只支持前 {slotLimit} 格（最多 {slotLimit} 只）按序号对应取出。\n请先调整该宝可梦到前 {slotLimit} 格，或改为单只取出。"
+                : $"银行箱第 {outOfRange.Slot + 1} 格超出当前存档箱子的槽位范围（{slotLimit} 格），无法整箱取出。\n请先调整该宝可梦的位置，或改为单只取出。";
+            await DisplayAlertAsync("整箱取出", rangeMessage + "\n（银行未做任何改动）", "好");
+            return;
+        }
+
         int targetBox = FindFirstEmptyGameBox(sav);
         if (targetBox < 0)
         {
             await DisplayAlertAsync("整箱取出",
-                "当前存档没有整箱为空的箱子。整箱取出只能放进空箱，请先清空一个箱子再试。\n（银行未做任何改动）",
+                "当前存档没有整页全部为空的箱子。整箱取出只能放进整页空箱，请先清空一整页箱子再试。\n（银行未做任何改动）",
                 "好");
             return;
         }
@@ -1682,14 +1741,17 @@ public partial class BankPage : ContentPage
         bool saveWritten = false;
         try
         {
-            // 阶段 1：写回存档（整箱 30 格一次提交，与单只取出同一条 ApplyAndWriteAsync 路径）
+            // 阶段 1：写回存档（按槽位一次提交，与单只取出同一条 ApplyAndWriteAsync 路径）
             // 1.3.3：写盘前回读校验——落盘字节重新解析后目标箱非空只数必须等于本次取出的只数
-            // （按只数不按槽位：Gen1/2 重打包会前移；超出该世代箱槽数的格子不可能写进去也不计入）。
+            // （按只数不按槽位：Gen1/2 重打包会前移；目标箱写入前已按实际槽位确认整页为空）。
             var result = await SaveSyncService.ApplyAndWriteAsync(_session, s =>
             {
+                if (!IsGameBoxCompletelyEmpty(s, targetBox))
+                    throw new InvalidOperationException(
+                        $"箱子 {targetBox + 1} 已不是整页空箱，已中止整箱取出（银行与存档均未改动）。");
                 foreach (var (slot, pk) in targets)
                     s.SetBoxSlotAtIndex(pk, targetBox, slot);
-            }, s => SaveSyncService.CountBoxOccupied(s, targetBox) == targets.Count(t => t.Slot < s.BoxSlotCount));
+            }, s => SaveSyncService.CountBoxOccupied(s, targetBox) == targets.Count);
 
             if (result is SaveWriteResult.NoUri or SaveWriteResult.StaleUnreadable)
                 throw new InvalidOperationException(result == SaveWriteResult.NoUri
@@ -1732,18 +1794,34 @@ public partial class BankPage : ContentPage
         }
     }
 
-    /// <summary>当前存档里第一个整箱为空的箱子；没有则 -1。</summary>
+    /// <summary>整箱取出的槽位上限：GEN1/2 固定最多 20 只（前 20 格），其他世代不超过箱子实际容量。</summary>
+    private static int GetWholeBoxWithdrawSlotLimit(SaveFile sav)
+    {
+        int capacity = Math.Min(sav.BoxSlotCount, BankService.SlotsPerBox);
+        return sav.Generation is 1 or 2 ? Math.Min(20, capacity) : capacity;
+    }
+
+    /// <summary>目标箱子的整页实际槽位是否全部为空（按 sav.BoxSlotCount，不按银行固定 30 格）。</summary>
+    private static bool IsGameBoxCompletelyEmpty(SaveFile sav, int box)
+    {
+        if (box < 0 || box >= sav.BoxCount)
+            return false;
+        for (int s = 0; s < sav.BoxSlotCount; s++)
+        {
+            var pk = sav.GetBoxSlotAtIndex(box, s);
+            if (pk is not null && pk.Species != 0)
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>当前存档里第一个整页为空的箱子；没有则 -1。</summary>
     private static int FindFirstEmptyGameBox(SaveFile sav)
     {
         for (int b = 0; b < sav.BoxCount; b++)
         {
-            bool empty = true;
-            for (int s = 0; s < BankService.SlotsPerBox; s++)
-            {
-                var pk = sav.GetBoxSlotAtIndex(b, s);
-                if (pk is not null && pk.Species != 0) { empty = false; break; }
-            }
-            if (empty) return b;
+            if (IsGameBoxCompletelyEmpty(sav, b))
+                return b;
         }
         return -1;
     }

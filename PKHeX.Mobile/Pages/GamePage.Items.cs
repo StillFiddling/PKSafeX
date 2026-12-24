@@ -181,7 +181,7 @@ public partial class GamePage
 
         var pouch  = _bag.Pouches[pouchIndex];
         bool isKey = pouch.Type == InventoryType.KeyItems;
-        var names  = _strings.itemlist;
+        var names  = _sav is null ? _strings.itemlist : _strings.GetItemStrings(_sav.Context, _sav.Version);
 
         // Always build from the full legal item list so unowned items are visible.
         // - Gen 9 (fixed-slot): every legal ID already has a pre-populated slot in Items[];
@@ -198,7 +198,7 @@ public partial class GamePage
             .Where(id => id > 0)
             .Select(id =>
             {
-                string nm  = id < names.Length ? names[id] : $"#{id}";
+                string nm  = (uint)id < (uint)names.Length && !string.IsNullOrWhiteSpace(names[id]) ? names[id] : $"#{id}";
                 int    max = _bag.GetMaxCount(pouch.Type, id);
                 return existingByIndex.TryGetValue(id, out var slot)
                     ? new ItemRow(nm, slot, pouch.Type, max, isKey)
