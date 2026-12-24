@@ -56,6 +56,7 @@ public static class SaveSwitchService
         session.PendingSourceBox  = -1;
         session.PendingSourceSlot = -1;
         session.PendingFromBank   = false;
+        session.LastDetailPk      = null;   // 换了存档，双屏上屏别再显示上一个存档的宝可梦
 
         session.ActiveSave            = sav;
         session.ActiveSaveFileName    = target.FileName;

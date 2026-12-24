@@ -31,10 +31,8 @@ public partial class SettingsPage : ContentPage
     private int _focusRow = 0;
     private Border[] _rows = [];
 
-    // 双屏测试入口（1.4.0）：版本号连点 5 次。连点期间不弹窗，否则弹窗会吞掉后续点击，
-    // 所以单次点击先等 350ms 确认没有后续，再显示版本信息。
-    private int  _versionTapCount;
-    private long _versionTapTick;
+    // ── 双屏（1.4.0）：真双屏时下屏只显示版本号 + 按键提示并标注二级页当前位置。
+    //    应用内模拟上下屏已移除，单屏（竖/横）走整页 ScrollView ──
 
     private readonly SessionState _session;
     private readonly SaveDirectoryService _dirService = new();
@@ -118,8 +116,6 @@ public partial class SettingsPage : ContentPage
             var name = AppInfo.Current.VersionString;
             var vc   = AppInfo.Current.BuildString;
             var text = string.IsNullOrWhiteSpace(vc) ? $"版本 {name}" : $"版本 {name} · vc{vc}";
-            // 双屏测试模式开着时直接标出来，免得测完忘了自己还开着
-            if (AppFlags.DualScreenTest) text += " · 双屏测试";
             VersionLabel.Text = text;
         }
         catch
@@ -130,22 +126,6 @@ public partial class SettingsPage : ContentPage
 
     private async void OnVersionTapped(object? sender, TappedEventArgs e)
     {
-        // 连点 5 次进「双屏测试模式」，单次点击照旧看版本信息
-        long now = Environment.TickCount64;
-        if (now - _versionTapTick > 1200) _versionTapCount = 0;
-        _versionTapTick = now;
-        int count = ++_versionTapCount;
-
-        if (count >= 5)
-        {
-            _versionTapCount = 0;
-            await ShowDualScreenTestDialogAsync();
-            return;
-        }
-
-        await Task.Delay(350);
-        if (_versionTapCount != count) return;   // 后面还有连点，交给最后一下处理
-
         try
         {
             var name  = AppInfo.Current.VersionString;
@@ -164,23 +144,27 @@ public partial class SettingsPage : ContentPage
     }
 
     /// <summary>
-    /// 双屏测试模式开关（1.4.0）：只有「设置页版本号连点 5 次」可达，不放可见设置项。
-    /// 切换只写 Preferences，MauiProgram 启动时读一次，所以必须重启 App 才生效。
+    /// 真双屏下屏默认层（1.4.0）：版本号 + 按键提示，推到副屏窗口里画。
+    /// 上屏设置列表一行不动；B 与设置页自己的返回出口一致。
     /// </summary>
-    private async Task ShowDualScreenTestDialogAsync()
+    private void PushBottomSettingsDefault(string? current = null)
     {
-        bool on = AppFlags.DualScreenTest;
-        string body = on
-            ? "当前：已开启，副屏通道已放出（ThorSecondaryDisplay）。\n\n关闭后重启 App 恢复单屏。"
-            : "开启后重启 App 生效：启动时注册 ThorSecondaryDisplay，配合「开发者选项 → 模拟辅助显示设备」或真 Thor 验证副屏。\n\n没有副屏的设备打开也照样走单屏。";
-        bool go = await DisplayAlertAsync("双屏测试模式", body, on ? "关闭" : "开启", "取消");
-        if (!go) return;
+        if (!Services.BottomScreen.IsRealDual) return;
 
-        Preferences.Default.Set(AppFlags.KeyDualScreenTest, !on);
-        DiagLog.Add($"[DUAL] test mode = {!on}");
-        await DisplayAlertAsync("双屏测试模式",
-            !on ? "已开启，重启 App 生效。" : "已关闭，重启 App 恢复单屏。", "好");
+        var items = new List<string> { VersionLabel.Text ?? "" };
+        if (!string.IsNullOrWhiteSpace(current)) items.Add("当前：" + current);
+        items.Add("↕ 上下移动   ◀▶ 切换   A 开关   B 返回");
+
+        Services.BottomScreenState.ToSettings(new BottomMenuModel
+        {
+            Title  = "设置",
+            Items  = items.ToArray(),
+            Cursor = -1,
+            OnPick = _ => { },
+            OnBack = () => _ = Shell.Current.GoToAsync(".."),
+        });
     }
+
 
     protected override void OnDisappearing()
     {
@@ -220,7 +204,14 @@ public partial class SettingsPage : ContentPage
 
     private async Task OpenSpriteSourcePage(string kind)
     {
-        try { await Shell.Current.GoToAsync($"{nameof(SpriteSourcePage)}?kind={kind}"); }
+        try
+        {
+            // 单屏（竖/横）：二级页整页跳转
+            // 真双屏：跨窗口搬不了视图，二级页仍在上屏整页打开，下屏标出当前在哪
+            PushBottomSettingsDefault(kind == "home" ? "HOME 立绘" : "动态立绘");
+
+            await Shell.Current.GoToAsync($"{nameof(SpriteSourcePage)}?kind={kind}");
+        }
         catch (Exception ex) { CrashLog.Write("SettingsPage.OnSpritesTapped", ex); }
     }
 
@@ -261,6 +252,8 @@ public partial class SettingsPage : ContentPage
 
     private void HandleGamepadKey(Android.Views.Keycode keyCode)
     {
+        // 二级菜单在下屏托管时会自己处理按键；托管已移除，这里不再拦截
+
         switch (keyCode)
         {
             case Android.Views.Keycode.ButtonB:
@@ -691,6 +684,9 @@ public partial class SettingsPage : ContentPage
     {
         try
         {
+            // 真双屏：跨窗口搬不了视图，二级页在上屏整页打开，下屏标出当前在哪
+            PushBottomSettingsDefault("存档文件夹");
+
             await Shell.Current.GoToAsync(nameof(FolderManagerPage));
         }
         catch (Exception ex)

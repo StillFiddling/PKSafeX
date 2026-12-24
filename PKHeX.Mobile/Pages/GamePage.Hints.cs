@@ -21,11 +21,7 @@ public partial class GamePage
     /// </summary>
     private void BuildPortraitHints()
     {
-        HintChips.Fill(HintBadges,
-            new HintSpec("A", HintPalette.AccentConfirm, UiText.HintGrabPlace, () => OnHintKeyPressed("A")),
-            new HintSpec("Y", HintPalette.AccentCry,     UiText.HintCry,       () => OnHintKeyPressed("Y")),
-            new HintSpec("B", HintPalette.AccentCancel,  UiText.HintBack,      () => OnHintKeyPressed("B")),
-            new HintSpec(UiText.KeyStartChar, HintPalette.AccentSave, UiText.HintEdit, OpenActionMenu));
+        HintChips.Fill(HintBadges, PageHintSpecs());
     }
 
     // 右上角「银行 ▸」：箱子 → 银行
@@ -79,7 +75,6 @@ public partial class GamePage
         _session.PendingSourceBox  = _boxIndex == -1 ? -2 : _boxIndex;
         _session.PendingSourceSlot = _cursorSlot;
         _session.BankSlideDir      = -1;
-        _session.BankFromGame      = true;   // 银行页据此知道自己是从箱子页来的
 
         if (!await CommitBoxDirtyAsync()) return;
         await Shell.Current.GoToAsync(nameof(BankPage), false);
@@ -92,6 +87,14 @@ public partial class GamePage
         var pk = _phoneSheetPk;
         if (pk is null || pk.Species == 0) return;
         Haptic();
+
+        // 双屏 1.4：放生二次确认改在下屏用自绘浮层（遮罩 + 面板 + ThActionMenu* 主题 + 自定义列表行），
+        // 不再弹原生 DisplayAlert；两步语义与单屏完全一致（继续 → 再次确认）。
+        if (Services.BottomScreen.IsRealDual)
+        {
+            await ReleaseWithDualSheetAsync(pk);
+            return;
+        }
 
         var name  = MoveSpeciesName(pk);
         var place = _boxIndex == -1
@@ -111,6 +114,64 @@ public partial class GamePage
         await HidePhoneDetailSheetAsync();
         DeselectSlot();
 
+        await ApplyReleaseWriteAsync(pk);
+    }
+
+    private async Task ReleaseWithDualSheetAsync(PKM pk)
+    {
+        var prev = BottomScreenState.Payload as BottomDetailModel;
+        if (prev is not null) _dualDetailCursor = prev.Cursor;
+
+        var name  = MoveSpeciesName(pk);
+        var place = _boxIndex == -1
+            ? $"队伍第 {_cursorSlot + 1} 位"
+            : $"箱子 {_boxIndex + 1} 第 {_cursorSlot + 1} 格";
+
+        bool first = await ConfirmDualAsync("放生确认",
+            $"{name} Lv.{pk.CurrentLevel}（{place}）即将放生。\n放生会清空这一格，并立刻写入存档文件。",
+            "继续");
+        if (!first)
+        {
+            PushBottomDetail(pk);
+            return;
+        }
+
+        bool second = await ConfirmDualAsync("再次确认",
+            $"{name} 放生后无法恢复，确定放生吗？\n若只是清掉神秘礼物导入的非法宝可梦，建议先备份存档。",
+            "确认放生");
+        if (!second)
+        {
+            PushBottomDetail(pk);
+            return;
+        }
+
+        await HidePhoneDetailSheetAsync();
+        DeselectSlot();
+        await ApplyReleaseWriteAsync(pk);
+    }
+
+    /// <summary>下屏自绘确认浮层：返回 true = 点了确认行，false = 取消 / B / 点遮罩。</summary>
+    private Task<bool> ConfirmDualAsync(string title, string note, string confirmText)
+    {
+        var tcs = new TaskCompletionSource<bool>();
+        BottomScreenState.ToSheet(new BottomSheetModel
+        {
+            Title = title,
+            Note  = note,
+            Rows  =
+            [
+                new BottomSheetRow { Text = confirmText, Tag = "A" },
+                new BottomSheetRow { Text = "取消",       Tag = "B" },
+            ],
+            Cursor = 0,
+            OnPick = i => { if (!tcs.Task.IsCompleted) tcs.TrySetResult(i == 0); },
+            OnDismiss = () => { if (!tcs.Task.IsCompleted) tcs.TrySetResult(false); },
+        });
+        return tcs.Task;
+    }
+
+    private async Task ApplyReleaseWriteAsync(PKM pk)
+    {
         var box  = _boxIndex == -1 ? -2 : _boxIndex;
         var slot = _cursorSlot;
 

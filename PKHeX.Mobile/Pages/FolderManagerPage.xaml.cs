@@ -24,6 +24,27 @@ public partial class FolderManagerPage : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        ActivateCore();
+    }
+
+    // ── 双屏托管（2026-12-15）：设置页把本页内容挂到下屏时，用同一套初始化，
+    //    但不进导航栈；B / 返回调 _hostedClose 把下屏那层摘掉。单屏走原路径不受影响。──
+    private Action? _hostedClose;
+
+    public void AttachHosted(Action onClose)
+    {
+        _hostedClose = onClose;
+        ActivateCore();
+    }
+
+    public void DetachHosted()
+    {
+        DeactivateCore();
+        _hostedClose = null;
+    }
+
+    private void ActivateCore()
+    {
 #if ANDROID
         // 先 - 再 +：页面被复用/重复进入时不会挂上第二份订阅
         GamepadRouter.KeyReceived -= OnGamepadKey;
@@ -31,6 +52,13 @@ public partial class FolderManagerPage : ContentPage
 #endif
         UpdatePermissionBanner();
         RefreshList();
+    }
+
+    private void DeactivateCore()
+    {
+#if ANDROID
+        GamepadRouter.KeyReceived -= OnGamepadKey;
+#endif
     }
 
     /// <summary>没授权时显示提示条；刚授权回来则自动重扫一次。</summary>
@@ -58,9 +86,7 @@ public partial class FolderManagerPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
-#if ANDROID
-        GamepadRouter.KeyReceived -= OnGamepadKey;
-#endif
+        DeactivateCore();
     }
 
     private void RefreshList()
@@ -230,6 +256,7 @@ public partial class FolderManagerPage : ContentPage
         switch (keyCode)
         {
             case Android.Views.Keycode.ButtonB:
+                if (_hostedClose is not null) { _hostedClose(); break; }   // 托管在下屏：只摘掉下屏那层
                 _ = Shell.Current.GoToAsync("..");
                 break;
             case Android.Views.Keycode.DpadUp:

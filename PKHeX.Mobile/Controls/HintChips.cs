@@ -19,7 +19,8 @@ public static class HintChips
     /// 构建一枚按键徽章。<paramref name="onTap"/> 为空时徽章只作提示、不可点；
     /// 新的徽章一定要传动作，别再出现「看着像按钮点了没反应」。
     /// </summary>
-    public static Border Create(string key, Color keyColor, string caption, Action? onTap = null)
+    public static Border Create(string key, Color keyColor, string caption, Action? onTap = null,
+                                Action? onPress = null, Action? onRelease = null)
     {
         var keyChip = new Border
         {
@@ -67,6 +68,34 @@ public static class HintChips
             });
         }
 
+        // 需要长按语义的键（A）用按下/抬起两段：徽章真的"按住"就是手柄按住。
+        // 兜底：某些设备/版本指针事件不派发，这时只靠"按住"会让徽章变哑；
+        // 所以额外留一条 tap 通道 —— 只要这次触摸已经走过按下/抬起，就丢掉这次 tap，绝不双触发。
+        bool pressSeen = false;
+        if (onPress is not null || onRelease is not null)
+        {
+            var press = new PointerGestureRecognizer();
+            if (onPress is not null)
+                press.PointerPressed += (_, _) => { pressSeen = true; onPress(); };
+            if (onRelease is not null)
+                press.PointerReleased += (_, _) => onRelease();
+            chip.GestureRecognizers.Add(press);
+
+            var fallback = onTap ?? onPress;
+            if (fallback is not null)
+            {
+                chip.GestureRecognizers.Add(new TapGestureRecognizer
+                {
+                    Command = new Command(() =>
+                    {
+                        if (pressSeen) { pressSeen = false; return; }   // 已经按过按下/抬起，别再来一遍
+                        fallback();
+                        onRelease?.Invoke();
+                    }),
+                });
+            }
+        }
+
         return chip;
     }
 
@@ -75,7 +104,7 @@ public static class HintChips
     {
         host.Children.Clear();
         foreach (var s in specs)
-            host.Children.Add(Create(s.Key, s.Accent, s.Caption, s.OnTap));
+            host.Children.Add(Create(s.Key, s.Accent, s.Caption, s.OnTap, s.OnPress, s.OnRelease));
     }
 
     private static Color Res(string key, Color fallback)
@@ -93,12 +122,18 @@ public readonly struct HintSpec
     public readonly Color   Accent;
     public readonly string  Caption;
     public readonly Action? OnTap;
+    /// <summary>需要长按语义的键（A）用这一段：按住＝手柄按住，抬起＝手柄松开。</summary>
+    public readonly Action? OnPress;
+    public readonly Action? OnRelease;
 
-    public HintSpec(string key, Color accent, string caption, Action? onTap = null)
+    public HintSpec(string key, Color accent, string caption, Action? onTap = null,
+                    Action? onPress = null, Action? onRelease = null)
     {
-        Key     = key;
-        Accent  = accent;
-        Caption = caption;
-        OnTap   = onTap;
+        Key       = key;
+        Accent    = accent;
+        Caption   = caption;
+        OnTap     = onTap;
+        OnPress   = onPress;
+        OnRelease = onRelease;
     }
 }

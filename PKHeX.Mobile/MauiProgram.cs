@@ -47,17 +47,9 @@ public static class MauiProgram
         builder.Services.AddTransient<Pages.BoxPage>();
 
 #if ANDROID
-        // 双屏（2026-12-07 搁置；2026-12-12 起有测试入口）：
-        // 默认仍固定用空实现。设置页版本号连点 5 次打开「双屏测试模式」后重启：
-        //  - 1.4.0 起测试模式走「应用内双区模拟」（SplitSecondaryDisplay），
-        //    把本屏切成上/下两块，下块承载原来的副屏内容，不依赖系统副屏；
-        //  - DualScreenEnabled 仍保留真机 Thor 通道（ThorSecondaryDisplay，自己探测副屏）。
-        if (AppFlags.DualScreenTest)
-            builder.Services.AddSingleton<ISecondaryDisplay, SplitSecondaryDisplay>();
-        else if (AppFlags.DualScreenEnabled)
-            builder.Services.AddSingleton<ISecondaryDisplay, Platforms.Android.ThorSecondaryDisplay>();
-        else
-            builder.Services.AddSingleton<ISecondaryDisplay, SingleScreenFallback>();
+        // 1.4.0：旧的副屏通道（真机 Thor Presentation / 应用内双区模拟 SplitSecondaryDisplay）
+        // 已全部移除，双屏改由各页面自己排版。这里固定注册空实现，只保留接口供页面查 IsAvailable。
+        builder.Services.AddSingleton<ISecondaryDisplay, SingleScreenFallback>();
 #else
         builder.Services.AddSingleton<ISecondaryDisplay, SingleScreenFallback>();
 #endif

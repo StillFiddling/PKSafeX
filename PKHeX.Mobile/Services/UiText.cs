@@ -35,14 +35,17 @@ public static class UiText
     public const string KeySelectChar  = "Select";
     public const string HintSearch     = "搜索";
     public const string HintSettings   = "设置";
+    public const string HintSwitchSave = "切换存档";
 
     // ── 存档切换浮层 ──
     public const string BoxSwitchNote  = "切换后箱子页会载入所选存档，未保存的改动会先写回原存档。";
     public const string BankSwitchNote = "银行里的宝可梦是全局共用的，切换存档不会改变银行内容。";
     public const string DexSwitchNote  = "只切换图鉴查看的存档，不改动首页当前存档。";
+    public const string GiftSwitchNote = "切换需要导入礼物的存档。";
 
     // ── 箱子页 ──
     public const string SearchSpecies   = "搜索物种…";
+    public const string SearchGift      = "搜索卡片标题或宝可梦";
     public const string SearchItems     = "搜索道具…";
     public const string BoxHintSubtitle = "右摇杆 / L1 R1 换箱  |  R2 进银行";
 

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:controls="clr-namespace:PKHeX.Mobile.Controls"
              x:Class="PKHeX.Mobile.Pages.MysteryGiftDBPage"
              Shell.NavBarIsVisible="False"
              BackgroundColor="{DynamicResource ThPageBg}">
@@ -17,7 +18,7 @@
                    FontFamily="NunitoBold" FontSize="11"
                    TextColor="{DynamicResource ThTextDim}" CharacterSpacing="1.5"
                    VerticalOptions="Center" />
-            <Label Grid.Column="1"
+                <Label Grid.Column="1"
                    Text="↕ 上下  A 接收  X 导入  Y 我的礼物  B 返回"
                    FontFamily="Nunito" FontSize="9"
                    TextColor="{DynamicResource ThTextHint}"
@@ -31,9 +32,6 @@
                 <Label x:Name="LibraryCountLabel" FontFamily="Nunito" FontSize="11"
                        TextColor="{DynamicResource ThTextSecondary}" MaxLines="1"
                        LineBreakMode="TailTruncation" Text="自备礼物卡：0 张" />
-                <Label x:Name="LibraryPathLabel" FontFamily="Nunito" FontSize="9"
-                       TextColor="{DynamicResource ThTextDim}" MaxLines="1"
-                       LineBreakMode="HeadTruncation" />
             </VerticalStackLayout>
 
             <Border x:Name="ImportButton" Grid.Column="1" StrokeShape="RoundRectangle 8" Padding="12,6"
@@ -63,7 +61,7 @@
         </Border>
 
         <!-- Filter bar -->
-        <Border Grid.Row="2"
+        <Border x:Name="FilterBar" Grid.Row="2"
                 BackgroundColor="{DynamicResource ThCardBg}"
                 Stroke="{DynamicResource ThDivider}" StrokeThickness="1"
                 StrokeShape="RoundRectangle 12"
@@ -75,7 +73,7 @@
                        BackgroundColor="Transparent"
                        TextColor="{DynamicResource ThTextPrimary}"
                        TextChanged="OnFilterChanged" />
-                <Label Grid.Column="1"
+                <Label x:Name="CompatLabel" Grid.Column="1"
                        Text="可兼容" FontFamily="Nunito" FontSize="12"
                        TextColor="{DynamicResource ThTextSecondary}"
                        VerticalOptions="Center" />
@@ -162,83 +160,98 @@
             </CollectionView.EmptyView>
         </CollectionView>
 
-        <!-- 底部：我接收的礼物（横屏时藏起来，入口搬到右栏） -->
-        <Border x:Name="ReceivedEntry" Grid.Row="5" Margin="14,6,14,10" Padding="14,10"
-                StrokeShape="RoundRectangle 10"
-                BackgroundColor="{DynamicResource ThHintBg}"
-                Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1">
-            <Border.GestureRecognizers>
-                <TapGestureRecognizer Tapped="OnReceivedTapped" />
-            </Border.GestureRecognizers>
-            <Label Text="我接收的礼物" FontFamily="NunitoBold" FontSize="12"
-                   HorizontalOptions="Center"
-                   TextColor="{DynamicResource ThTextPrimary}" />
-        </Border>
+        <!-- 底部一行：左侧存档切换（与图鉴同款 chip），右侧我接收的礼物（横屏时两个都藏，入口搬到右栏） -->
+        <Grid x:Name="BottomBar" Grid.Row="5" ColumnDefinitions="*,*" ColumnSpacing="10"
+              Margin="14,6,14,10">
+            <controls:SaveChipView x:Name="BottomSaveChip" Grid.Column="0" />
 
-        <!-- ── 横屏右栏：自备礼物卡信息（含导入）+ 我接收的礼物 ── -->
+            <Border x:Name="ReceivedEntry" Grid.Column="1" Padding="14,10"
+                    StrokeShape="RoundRectangle 10"
+                    BackgroundColor="{DynamicResource ThHintBg}"
+                    Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1">
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnReceivedTapped" />
+                </Border.GestureRecognizers>
+                <Label Text="我接收的礼物" FontFamily="NunitoBold" FontSize="12"
+                       HorizontalOptions="Center" VerticalOptions="Center"
+                       TextColor="{DynamicResource ThTextPrimary}" />
+            </Border>
+        </Grid>
+
+        <!-- ── 横屏右栏：自备礼物卡信息（含导入）+ 我接收的礼物 ──
+             这里的排布是「横屏单屏」那一套；双屏时由 ApplyGiftRailLayout(true) 用代码改成双屏排布，
+             退出双屏再改回来。XAML 里不写任何双屏专属尺寸。 -->
         <Border x:Name="SideRail" Grid.Column="1" Grid.RowSpan="6"
                 IsVisible="False" WidthRequest="150"
                 BackgroundColor="{DynamicResource ThCardBg}"
                 Stroke="{DynamicResource ThDivider}" StrokeThickness="1"
                 StrokeShape="RoundRectangle 0" Padding="12,14,12,12">
-            <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="10">
-                <VerticalStackLayout Grid.Row="0" Spacing="6">
-                    <Label Text="自备礼物卡" FontFamily="NunitoBold" FontSize="10"
+            <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+                <Grid x:Name="RailHeadGrid" Grid.Row="0" RowSpacing="6"
+                      RowDefinitions="Auto,Auto,Auto,Auto,Auto"
+                      ColumnDefinitions="Auto,Auto,*,Auto">
+
+                    <Label Grid.Row="0" Grid.Column="0" x:Name="RailTitleLabel" Text="自备礼物卡"
+                           FontFamily="NunitoBold" FontSize="10" VerticalOptions="Center"
                            TextColor="{DynamicResource ThTextDim}" CharacterSpacing="1" />
-                    <Label x:Name="RailCountLabel" FontFamily="Nunito" FontSize="11"
+
+                    <Label Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="4" x:Name="RailCountLabel"
+                           FontFamily="Nunito" FontSize="11" VerticalOptions="Center"
                            TextColor="{DynamicResource ThTextSecondary}" Text="0 张" />
-                    <Label x:Name="RailPathLabel" FontFamily="Nunito" FontSize="8"
-                           TextColor="{DynamicResource ThTextDim}"
-                           LineBreakMode="MiddleTruncation" MaxLines="2" />
-                    <Border StrokeShape="RoundRectangle 8" Padding="10,8"
+
+
+                    <Border Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="4" x:Name="RailImportBtn"
+                            StrokeShape="RoundRectangle 8" Padding="10,8"
                             BackgroundColor="{DynamicResource ThHintBg}"
                             Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1">
                         <Border.GestureRecognizers>
                             <TapGestureRecognizer Tapped="OnImportTapped" />
                         </Border.GestureRecognizers>
-                        <Label Text="导入礼物卡" FontFamily="NunitoBold" FontSize="11"
+                        <Label x:Name="RailImportLabel" Text="导入礼物卡" FontFamily="NunitoBold" FontSize="11"
                                HorizontalTextAlignment="Center"
                                TextColor="{DynamicResource ThTextPrimary}" />
                     </Border>
 
-                    <!-- 横屏手柄提示：竖屏那条在 HeaderBar 里，横屏时 HeaderBar 隐藏，故右栏补一份 -->
-                    <Label Text="↕ 上下  A 接收  X 导入  Y 我的礼物  B 返回"
+                    <!-- 横屏单屏的手柄提示：竖屏那条在 HeaderBar 里，横屏时 HeaderBar 隐藏，故右栏补一份 -->
+                    <Label Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="4" x:Name="RailHint"
+                           Text="↕ 上下  A 接收  X 导入  Y 我的礼物  B 返回"
                            FontFamily="Nunito" FontSize="8.5" MaxLines="3"
                            TextColor="{DynamicResource ThTextHint}"
                            LineBreakMode="WordWrap" Margin="0,4,0,0" />
-                </VerticalStackLayout>
+                </Grid>
 
-                <Border Grid.Row="2" StrokeShape="RoundRectangle 10" Padding="10,10"
-                        BackgroundColor="{DynamicResource ThHintBg}"
-                        Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1">
-                    <Border.GestureRecognizers>
-                        <TapGestureRecognizer Tapped="OnSwitchSaveTapped" />
-                    </Border.GestureRecognizers>
-                    <Label Text="切换存档" FontFamily="NunitoBold" FontSize="11"
-                           HorizontalTextAlignment="Center" LineBreakMode="WordWrap"
-                           TextColor="{DynamicResource ThTextPrimary}" />
-                </Border>
+                <!-- 横屏单屏：上下两行 —— 上「切换存档」chip，下面紧贴「我接收的礼物」。
+                     双屏时由 ApplyGiftRailLayout(true) 用代码改成同一行两列，竖屏时右栏整体隐藏、不参与排版。 -->
+                <Grid x:Name="RailActionGrid" Grid.Row="2" RowDefinitions="Auto,Auto" RowSpacing="6">
+                    <controls:SaveChipView x:Name="RailSaveChip" Grid.Row="0" Grid.Column="0"
+                                           VerticalOptions="Center" />
 
-                <Border Grid.Row="3" StrokeShape="RoundRectangle 10" Padding="10,10"
-                        BackgroundColor="{DynamicResource ThHintBg}"
-                        Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1">
-                    <Border.GestureRecognizers>
-                        <TapGestureRecognizer Tapped="OnReceivedTapped" />
-                    </Border.GestureRecognizers>
-                    <Label Text="我接收的礼物" FontFamily="NunitoBold" FontSize="11"
-                           HorizontalTextAlignment="Center" LineBreakMode="WordWrap"
-                           TextColor="{DynamicResource ThTextPrimary}" />
-                </Border>
+                    <Border x:Name="RailReceivedBtn" Grid.Row="1" Grid.Column="0"
+                            StrokeShape="RoundRectangle 8" Padding="8,6"
+                            BackgroundColor="{DynamicResource ThHintBg}"
+                            Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1"
+                            HeightRequest="34" VerticalOptions="Center">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnReceivedTapped" />
+                        </Border.GestureRecognizers>
+                        <Label x:Name="RailReceivedLabel" Text="我接收的礼物" FontFamily="NunitoBold" FontSize="9.5"
+                               HorizontalTextAlignment="Center" VerticalTextAlignment="Center"
+                               LineBreakMode="WordWrap"
+                               TextColor="{DynamicResource ThTextPrimary}" />
+                    </Border>
+                </Grid>
             </Grid>
         </Border>
 
         <!-- 礼物槽列表浮层：根 Grid 共 6 行，必须整张盖住，否则最后一行（底部入口）还能点穿 -->
+        <!-- 悬浮面板：四周不压灰底（透明但仍整片接收点击，点空白即关闭） -->
         <Grid x:Name="ReceivedOverlay" Grid.RowSpan="6" Grid.ColumnSpan="2" IsVisible="False"
-              BackgroundColor="#B3000000">
+              BackgroundColor="Transparent">
             <Grid.GestureRecognizers>
                 <TapGestureRecognizer Tapped="OnReceivedBackdropTapped" />
             </Grid.GestureRecognizers>
-            <Border VerticalOptions="End" StrokeShape="RoundRectangle 16,16,0,0"
+            <Border x:Name="ReceivedPanel" HorizontalOptions="Center" VerticalOptions="Center"
+                    MaximumWidthRequest="420" Margin="24" StrokeShape="RoundRectangle 16"
                     BackgroundColor="{DynamicResource ThCardBg}"
                     Stroke="{DynamicResource ThDivider}" StrokeThickness="1"
                     Padding="16,14">
@@ -260,13 +273,81 @@
                         </Border>
                     </Grid>
 
-                    <ScrollView MaximumHeightRequest="420">
+                    <ScrollView x:Name="ReceivedScroll" MaximumHeightRequest="420">
                         <VerticalStackLayout x:Name="ReceivedList" Spacing="6" />
                     </ScrollView>
 
                     <Label x:Name="ReceivedHint" FontFamily="Nunito" FontSize="10"
                            TextColor="{DynamicResource ThTextDim}" />
                 </VerticalStackLayout>
+            </Border>
+        </Grid>
+        <!-- 礼物卡详情：样式同宝可梦详情卡（scrim + 圆角 20 面板 + 头部标题 + 正文 + 底部按钮）
+             双屏时整块挂进下屏，不再用系统弹窗（系统弹窗会浮到上屏） -->
+        <Grid x:Name="GiftDetailOverlay" Grid.RowSpan="6" Grid.ColumnSpan="2" IsVisible="False"
+              BackgroundColor="Transparent">
+            <BoxView x:Name="GiftDetailScrim" BackgroundColor="#B3000000">
+                <BoxView.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnGiftDetailBackdropTapped" />
+                </BoxView.GestureRecognizers>
+            </BoxView>
+
+            <Border x:Name="GiftDetailPanel"
+                    HorizontalOptions="Center" VerticalOptions="Center"
+                    MaximumWidthRequest="360" MaximumHeightRequest="460"
+                    StrokeShape="RoundRectangle 20"
+                    BackgroundColor="{DynamicResource ThActionMenuPanel}"
+                    Stroke="{DynamicResource ThActionMenuStroke}" StrokeThickness="1"
+                    Padding="16,14,16,14">
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnGiftDetailPanelTapped" />
+                </Border.GestureRecognizers>
+
+                <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <Label x:Name="GiftDetailTitle" FontFamily="NunitoExtraBold" FontSize="16"
+                               TextColor="{DynamicResource ThTextPrimary}"
+                               VerticalOptions="Center" MaxLines="2" LineBreakMode="TailTruncation" />
+                        <Border Grid.Column="1" StrokeShape="RoundRectangle 6" Padding="7,3"
+                                VerticalOptions="Start"
+                                BackgroundColor="{DynamicResource ThHintBg}"
+                                Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1">
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnGiftDetailCancelTapped" />
+                            </Border.GestureRecognizers>
+                            <Label Text="✕" FontFamily="NunitoBold" FontSize="11"
+                                   TextColor="{DynamicResource ThTextSecondary}" />
+                        </Border>
+                    </Grid>
+
+                    <ScrollView Grid.Row="1">
+                        <Label x:Name="GiftDetailBody" FontFamily="Nunito" FontSize="11.5"
+                               LineHeight="1.45"
+                               TextColor="{DynamicResource ThTextSecondary}"
+                               LineBreakMode="WordWrap" />
+                    </ScrollView>
+
+                    <HorizontalStackLayout Grid.Row="2" Spacing="8" HorizontalOptions="End">
+                        <Border x:Name="GiftDetailCancelBtn" StrokeShape="RoundRectangle 10" Padding="14,7"
+                                BackgroundColor="{DynamicResource ThHintBg}"
+                                Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1">
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnGiftDetailCancelTapped" />
+                            </Border.GestureRecognizers>
+                            <Label Text="取消" FontFamily="NunitoBold" FontSize="11"
+                                   TextColor="{DynamicResource ThTextSecondary}" />
+                        </Border>
+                        <Border x:Name="GiftDetailOkBtn" StrokeShape="RoundRectangle 10" Padding="14,7"
+                                BackgroundColor="{DynamicResource ThHintBg}"
+                                Stroke="{DynamicResource ThHintStroke}" StrokeThickness="1">
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnGiftDetailOkTapped" />
+                            </Border.GestureRecognizers>
+                            <Label x:Name="GiftDetailOkLabel" Text="接收礼物" FontFamily="NunitoBold" FontSize="11"
+                                   TextColor="#60C0FF" />
+                        </Border>
+                    </HorizontalStackLayout>
+                </Grid>
             </Border>
         </Grid>
 

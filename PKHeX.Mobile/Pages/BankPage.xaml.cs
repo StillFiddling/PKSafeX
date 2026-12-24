@@ -55,6 +55,125 @@ public partial class BankPage : ContentPage
     private bool _menuOpen;
     private int  _menuCursor;   // 与 BankPage.xaml 的 BankMenuItem_* 顺序一致：0 整箱取出 / 1 重命名 / 2 新建 / 3 删除 / 4 移除当前格
 
+    // ── 双屏 1.4：银行页整行搜索（下屏控件区）─────────────────────────
+    private bool   _bankSearchMode;
+    private string _bankSearchText = "";
+    private readonly List<(int Box, int Slot, PKM Pk)> _bankHits = new();
+    private PKM?[] _bankHitSlots = new PKM?[BankService.SlotsPerBox];
+    private bool   _dualBankDetailLayout;
+
+    private PKM?[] BankVisibleSlots => _bankSearchMode ? _bankHitSlots : _currentSlots;
+
+    internal void BottomSearchChanged(string text)
+    {
+        if (_bankSearchText == text) return;
+        _bankSearchText = text ?? "";
+        ApplyBankSearch(_bankSearchText);
+    }
+
+    internal void BottomClearSearch()
+    {
+        if (_bankSearchText.Length == 0) return;
+        _bankSearchText = "";
+        ApplyBankSearch("");
+    }
+
+    private void ApplyBankSearch(string query)
+    {
+        var q = (query ?? "").Trim();
+        _bankSearchMode = q.Length > 0;
+        _bankHits.Clear();
+        _bankHitSlots = new PKM?[BankService.SlotsPerBox];
+
+        if (_bankSearchMode)
+        {
+            // 口径对齐箱子页 UpdateSearchAsync：遍历各箱格子、按物种名匹配（不区分大小写）
+            for (int b = 0; b < _bank.Boxes.Count && _bankHits.Count < BankService.SlotsPerBox; b++)
+            {
+                var data = _bank.GetBoxData(b);
+                for (int s = 0; s < data.Length && _bankHits.Count < BankService.SlotsPerBox; s++)
+                {
+                    var pk = data[s];
+                    if (pk is null || pk.Species == 0) continue;
+                    var name = pk.Species < _strings.specieslist.Length
+                        ? _strings.specieslist[pk.Species] : pk.Species.ToString();
+                    if (name.Contains(q, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _bankHits.Add((b, s, pk));
+                        _bankHitSlots[_bankHits.Count - 1] = pk;
+                    }
+                }
+            }
+        }
+
+        _cursorSlot   = 0;
+        _selectedSlot = -1;
+        BankCanvas.InvalidateSurface();
+        UpdateHoverLabel();
+        PushBottomBank(newSlots: false, refreshInfo: true);
+    }
+
+    private void ClearBankSearchSilent()
+    {
+        if (!_bankSearchMode && _bankSearchText.Length == 0) return;
+        _bankSearchMode = false;
+        _bankSearchText = "";
+        _bankHits.Clear();
+        _bankHitSlots = new PKM?[BankService.SlotsPerBox];
+    }
+
+    private async Task NavigateToBankHitAsync(int index)
+    {
+        if ((uint)index >= (uint)_bankHits.Count) return;
+        var hit = _bankHits[index];
+        _bankSearchMode = false;
+        _bankSearchText = "";
+        _bankHits.Clear();
+        _bankHitSlots = new PKM?[BankService.SlotsPerBox];
+        _boxIndex = hit.Box;
+        if (_boxIndex >= 0 && _boxIndex < _bank.Boxes.Count)
+        {
+            _currentSlots = _bank.GetBoxData(_boxIndex);
+            BankNameLabel.Text = LocalizeBankName(_boxIndex < _bank.Boxes.Count ? _bank.Boxes[_boxIndex].Name : $"银行 {_boxIndex + 1}");
+        }
+        _cursorSlot   = hit.Slot;
+        _selectedSlot = -1;
+        BankCanvas.InvalidateSurface();
+        UpdateHoverLabel();
+        UpdateDualBankInfo();
+        PushBottomBank(newSlots: true);
+        await ShowDetailAsync(hit.Pk);
+    }
+
+    /// <summary>双屏 1.4 上屏左侧 3 行信息条（编号 / 名字 / 等级）。</summary>
+    private void UpdateDualBankInfo()
+    {
+        if (DualInfoCol is null) return;
+        var slots = BankVisibleSlots;
+        PKM? pk = !_bankSearchMode && _cursorSlot >= 0 && _cursorSlot < slots.Length ? slots[_cursorSlot] : null;
+        if (_bankSearchMode)
+        {
+            DualInfoNum.Text   = "";
+            DualInfoName.Text  = $"搜索结果 {_bankHits.Count}";
+            DualInfoLevel.Text = "";
+            return;
+        }
+        if (pk?.Species > 0)
+        {
+            var name = pk.Species < _strings.specieslist.Length
+                ? _strings.specieslist[pk.Species] : pk.Species.ToString();
+            DualInfoNum.Text   = $"#{pk.Species:000}";
+            DualInfoName.Text  = name;
+            DualInfoLevel.Text = $"Lv.{pk.CurrentLevel}";
+        }
+        else
+        {
+            DualInfoNum.Text   = "";
+            DualInfoName.Text  = "空位";
+            DualInfoLevel.Text = "";
+        }
+    }
+
     public BankPage(ISecondaryDisplay secondary, SessionState session)
     {
         _secondary = secondary;
@@ -63,6 +182,10 @@ public partial class BankPage : ContentPage
 
         // 详情卡手指滑动后同步滚动目标值（否则再按方向键会从旧位置跳）
         DetailSheetScroll.Scrolled += OnDetailSheetScrolled;
+
+        // 竖屏底部的存档胶囊：统一控件，点击弹同一个存档切换浮层
+        BankSaveChip.Tapped += (_, _) => _ = OpenSaveSwitcherAsync();
+        LsSaveChip.Tapped   += (_, _) => _ = OpenSaveSwitcherAsync();
     }
 
     /// <summary>
@@ -74,10 +197,10 @@ public partial class BankPage : ContentPage
         _isLandscape = landscape;
         _layoutApplied = true;
 
-        // 1.4.0 双屏（2026-12-14 定稿排法）：上屏 = 当前选中那只的详情（横屏详情常驻），
-        // 下屏 = 横屏整栏整页（换箱导航 + 银行网格 + 底栏徽章，功能全保留）。
+        // 真双屏（有副屏）：上屏 = 当前选中那只的详情（横屏详情常驻），
+        // 下屏 = 副屏窗口里那整页（换箱导航 + 银行网格 + 底栏徽章，功能全保留）。
         // 版式完全复用横屏那一套，不另写双屏操作逻辑。
-        bool dual = AppFlags.DualScreenTest;
+        bool dual = Services.BottomScreen.IsRealDual;
 
         if (landscape || dual)
         {
@@ -91,7 +214,7 @@ public partial class BankPage : ContentPage
             // 挂在 Row4 + ZIndex，不参与行测量；Row3 此时只剩隐藏的占位 → Auto 高度归 0，画布变高）。
             // test11 问题6/S1：靠左，与 ◀ 箭头左沿对齐（12dp，同箱子页搜索栏口径）；
             // HeightRequest 放开为自动高度，避免固定 24dp 把两行文字裁掉（S2）。
-            Grid.SetRow(ModeBanner, 4);
+            Grid.SetRow(ModeBanner, 2);
             ModeBanner.ZIndex            = 12;
             ModeBanner.InputTransparent  = true;               // 不吃画布点击
             ModeBanner.HorizontalOptions = LayoutOptions.Start;
@@ -111,7 +234,7 @@ public partial class BankPage : ContentPage
             NavRow.Padding         = new Thickness(16, 12, 16, 8);
 
             // 竖屏还原：回到 Row3 行内、叠在 44dp 占位里（与原设计一致）
-            Grid.SetRow(ModeBanner, 3);
+            Grid.SetRow(ModeBanner, 1);
             ModeBanner.ZIndex            = 0;
             ModeBanner.InputTransparent  = false;
             ModeBanner.HorizontalOptions = LayoutOptions.Fill;
@@ -120,53 +243,65 @@ public partial class BankPage : ContentPage
             ModeBanner.Margin            = new Thickness(12, 0, 12, 6);
         }
 
-        // 行划分：先回到默认（竖屏各行按内容、画布占满剩余），双屏再切成上下两半
+        // 行划分：5 行（换箱导航 / 空白占位 / 画布 / 存档胶囊 / 徽章行）
         RootGrid.RowDefinitions[0].Height = GridLength.Auto;
         RootGrid.RowDefinitions[1].Height = GridLength.Auto;
-        RootGrid.RowDefinitions[2].Height = GridLength.Auto;
+        RootGrid.RowDefinitions[2].Height = GridLength.Star;
         RootGrid.RowDefinitions[3].Height = GridLength.Auto;
-        RootGrid.RowDefinitions[4].Height = GridLength.Star;
-        RootGrid.RowDefinitions[5].Height = GridLength.Auto;
-        Grid.SetRow(BankInfoBar, 5);
+        RootGrid.RowDefinitions[4].Height = GridLength.Auto;
+        Grid.SetRow(BankInfoBar, 4);
         BankInfoBar.VerticalOptions = LayoutOptions.Fill;
 
         if (dual)
         {
-            // 上下两区：上屏 = 详情常驻，下屏整页 = RootGrid（行结构与横屏单栏一致）
-            // 比例（测试）：上屏 16:9、下屏 4:3，两块等高，其余留黑 —— 见 ApplyDualSimFrame。
+            // 双屏 1.4：上屏 = 银行 6×5 格子（BankCanvas）+ 左侧 3 行信息条；
+            // 下屏（副屏窗口控件区）承接 换箱 / 整行搜索 / 存档入口 / 箱子入口 / 底部徽章。
+            // 详情不再常驻，长按 / 下屏长按按需打开（上屏左右 1/2 分栏 + 下屏动作区）。
             ShellGrid.RowDefinitions.Clear();
-            for (int i = 0; i < 4; i++)
-                ShellGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
-            Grid.SetRowSpan(BankMenuOverlay, 4);      // 菜单仍盖整页
+            ShellGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
 
-            // 还没选中任何一只时不要摆一张空白卡（内容/行列都没填过，会叠成一团且滑不动）
-            DetailOverlay.IsVisible        = _detailVisible && _detailPk is not null;
-            DetailOverlay.InputTransparent = false;
+            Grid.SetRow(BankMenuOverlay, 0);
+            Grid.SetRowSpan(BankMenuOverlay, 1);
+
+            RootGrid.IsVisible = true;
+            Grid.SetRow(RootGrid, 0);
+
+            NavRow.IsVisible       = false;
+            LsBottomBar.IsVisible  = false;  // 底栏（存档胶囊/徽章/箱子入口）归下屏控件区，上屏不重复显示
+            ModeBanner.Opacity     = 0;      // 文本仍由 UpdateModeBanner 维护（下屏 Banner 用），上屏不显示
+            DualInfoCol.IsVisible  = false;
+
+            DetailOverlay.IsVisible        = false;
+            DetailOverlay.InputTransparent = true;
+            DualDetailTapCatcher.IsVisible = false;
             DetailScrim.IsVisible          = false;
-            DetailPanel.HorizontalOptions  = LayoutOptions.Fill;
-            DetailPanel.VerticalOptions    = LayoutOptions.Fill;
-            DetailPanel.Margin             = new Thickness(6, 4, 6, 6);
-            DetailPanel.Opacity            = 1;
-            DetailPanel.Scale              = 1;
-            DetailPanel.TranslationY       = 0;
+            DetailScrim.Opacity            = 0;
+            DetailPanel.Opacity            = 0;
+            _detailVisible = false;
+            _detailPk      = null;
+            ApplyDualBankDetailLayout(false);
+            UpdateDualBankInfo();
         }
         else
         {
-            TearDownDualFrames();
+            ApplyDualBankDetailLayout(false);
+            NavRow.IsVisible      = true;
+            ModeBanner.Opacity    = 1;
+            DualInfoCol.IsVisible = false;
+            RootGrid.IsVisible = true;
             ShellGrid.RowDefinitions.Clear();
             ShellGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
             Grid.SetRow(RootGrid, 0);
             Grid.SetRow(DetailOverlay, 0);
             Grid.SetRowSpan(BankMenuOverlay, 1);
-            ShellGrid.BackgroundColor     = null;   // XAML 未设背景（透明），双屏模拟时才涂黑
+            ShellGrid.BackgroundColor     = null;   // XAML 未设背景（透明）
             DetailScrim.IsVisible         = true;
+            DualDetailTapCatcher.IsVisible = false;
             DetailPanel.Margin            = default;
             DetailPanel.HorizontalOptions = LayoutOptions.Center;
             DetailPanel.VerticalOptions   = LayoutOptions.Center;
             if (!_detailVisible) DetailOverlay.IsVisible = false;
         }
-
-        if (dual) ApplyDualSimFrame();
 
         // 横幅的可视状态依赖 _isLandscape（旧代码在 OnAppearing 里早于布局调用，横屏进场会闪一帧）
         UpdateModeBanner();
@@ -175,125 +310,18 @@ public partial class BankPage : ContentPage
         // 详情浮层开着时转屏：先填内容再量高（否则量到旧内容）
         if (_detailVisible && _detailPk is { } detailPk)
         {
-            ApplyDetailSheetSize();
-            UpdateDetailContent(detailPk);
-            ApplyDetailMovesReserve();
-            ApplyDetailSheetHeight();
-        }
-    }
-
-    private Grid? _topFrame, _bottomFrame;
-
-    /// <summary>双屏模拟：建两个屏框，把详情与银行整页搬进去（只搬一次，控件不复制）。</summary>
-    private void BuildDualFrames()
-    {
-        if (_topFrame is not null) return;
-
-        _topFrame    = Services.DualScreenFrame.CreateHost();
-        _bottomFrame = Services.DualScreenFrame.CreateHost();
-        _topFrame.ZIndex    = 40;
-        _bottomFrame.ZIndex = 40;
-
-        ShellGrid.Children.Remove(DetailOverlay);
-        ShellGrid.Children.Remove(RootGrid);
-        _topFrame.Children.Add(DetailOverlay);
-        _bottomFrame.Children.Add(RootGrid);
-
-        Grid.SetRow(_topFrame, 1);
-        Grid.SetRow(_bottomFrame, 2);
-        ShellGrid.Children.Add(_topFrame);
-        ShellGrid.Children.Add(_bottomFrame);
-    }
-
-    /// <summary>退出双屏模拟：内容搬回 ShellGrid，尺寸与缩放复位。</summary>
-    private void TearDownDualFrames()
-    {
-        if (_topFrame is null || _bottomFrame is null) return;
-
-        _topFrame.Children.Remove(DetailOverlay);
-        _bottomFrame.Children.Remove(RootGrid);
-
-        // 页级浮层归位回 ShellGrid（整页覆盖）
-        foreach (var v in new View?[] { BankMenuOverlay, _saveSwitcher })
-        {
-            if (v is null || v.Parent != _bottomFrame) continue;
-            _bottomFrame.Children.Remove(v);
-            Grid.SetRow(v, 0);    Grid.SetRowSpan(v, 4);
-            Grid.SetColumn(v, 0); Grid.SetColumnSpan(v, 2);
-            Services.DualScreenFrame.Unfit(v);
-            ShellGrid.Children.Add(v);
-        }
-
-        ShellGrid.Children.Remove(_topFrame);
-        ShellGrid.Children.Remove(_bottomFrame);
-        ShellGrid.Children.Add(RootGrid);
-        ShellGrid.Children.Add(DetailOverlay);
-
-        Services.DualScreenFrame.Unfit(DetailOverlay);
-        Services.DualScreenFrame.Unfit(RootGrid);
-
-        _topFrame    = null;
-        _bottomFrame = null;
-    }
-
-    /// <summary>
-    /// 双屏模拟（比例测试）：上屏 16:9、下屏 4:3，两块等高，其余区域纯黑。
-    /// 两块内容按「手机横屏逻辑尺寸 814×375」布局后整体等比缩放进屏框，
-    /// 所以文字、徽章、按键、立绘同比例变小。
-    /// </summary>
-    private void ApplyDualSimFrame()
-    {
-        if (!AppFlags.DualScreenTest) return;
-
-        var (sh, wTop, wBottom) = Services.DualScreenSim.ComputeFor(this, ShellGrid.Width, ShellGrid.Height);
-        if (sh <= 0) return;
-
-        if (ShellGrid.RowDefinitions.Count != 4)
-        {
-            ShellGrid.RowDefinitions.Clear();
-            for (int i = 0; i < 4; i++)
-                ShellGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
-        }
-        ShellGrid.RowSpacing = 2;
-        ShellGrid.RowDefinitions[0].Height = GridLength.Star;
-        ShellGrid.RowDefinitions[1].Height = sh;
-        ShellGrid.RowDefinitions[2].Height = sh;
-        ShellGrid.RowDefinitions[3].Height = GridLength.Star;
-
-        BuildDualFrames();
-
-        Services.DualScreenFrame.Fit(_topFrame!,    DetailOverlay, wTop,    sh);
-        Services.DualScreenFrame.Fit(_bottomFrame!, RootGrid,      wBottom, sh);
-
-        AttachBankOverlaysToBottomFrame();
-        DetailPanel.Margin        = new Thickness(0);
-        ShellGrid.BackgroundColor = Colors.Black;
-    }
-
-    /// <summary>
-    /// 双屏：管理菜单和存档切换跟着下屏走。它们原本盖整页（ShellGrid 上 RowSpan 2/4），
-    /// 双屏下会横跨甚至压在上屏，搬进下屏框后同样等比缩放，保持悬浮框观感。
-    /// </summary>
-    private void AttachBankOverlaysToBottomFrame()
-    {
-        if (_bottomFrame is null) return;
-
-        var (sh, _, wBottom) = Services.DualScreenSim.ComputeFor(this, ShellGrid.Width, ShellGrid.Height);
-        if (sh <= 0) return;
-
-        foreach (var v in new View?[] { BankMenuOverlay, _saveSwitcher })
-        {
-            if (v is null) continue;
-
-            if (v.Parent != _bottomFrame)
+            if (dual)
             {
-                (v.Parent as Layout)?.Remove(v);
-                Grid.SetRow(v, 0);    Grid.SetRowSpan(v, 1);
-                Grid.SetColumn(v, 0); Grid.SetColumnSpan(v, 1);
-                _bottomFrame.Children.Add(v);
+                ApplyDualBankDetailLayout(true);
+                UpdateDetailContent(detailPk);
             }
-
-            Services.DualScreenFrame.Fit(_bottomFrame, v, wBottom, sh);
+            else
+            {
+                ApplyDetailSheetSize();
+                UpdateDetailContent(detailPk);
+                ApplyDetailMovesReserve();
+                ApplyDetailSheetHeight();
+            }
         }
     }
 
@@ -304,7 +332,6 @@ public partial class BankPage : ContentPage
         bool landscape = width > height;
         if (!_layoutApplied || landscape != _isLandscape)
             ApplyResponsiveLayout(landscape);
-        if (AppFlags.DualScreenTest) ApplyDualSimFrame();   // 视口变了按新尺寸重算上下两块屏
 
         // 版式变了画布尺寸也变，布局稳定后重画一次，避免网格停在旧位置
         BankCanvas.InvalidateSurface();
@@ -312,26 +339,31 @@ public partial class BankPage : ContentPage
 
     private void SyncLandscapeBottomBar()
     {
-        LsTrainerName.Text = BankTrainerNameLabel.Text;
-        LsGameLabel.Text   = BankSaveGameLabel.Text;
-        LsGameIcon.Source  = BankGameIcon.Source;
+        LsSaveChip.SetSave(_trainerName, _metaText, _iconSource);
     }
+
+    /// <summary>
+    /// 银行页底栏徽章的唯一一份定义：横屏底栏 + 下屏（副屏）底栏都从这里取，
+    /// 键名用 KeyMap 的真实键位，动作就是页面里那几个真入口。
+    /// </summary>
+    internal HintSpec[] PageHintSpecs() => new[]
+    {
+        new HintSpec(KeyMap.Confirm.Glyph, HintPalette.AccentConfirm, UiText.HintGrabPlace,
+                     onPress:   () => GamepadRouter.Press(KeyMap.ConfirmKey),
+                     onRelease: () => GamepadRouter.Release(KeyMap.ConfirmKey)),
+        new HintSpec(KeyMap.Cry.Glyph,     HintPalette.AccentCry,     UiText.HintCry,    () => GamepadRouter.Tap(KeyMap.CryKey)),
+        new HintSpec(KeyMap.Cancel.Glyph,  HintPalette.AccentCancel,  UiText.HintBack,   () => GamepadRouter.Tap(KeyMap.CancelKey)),
+        new HintSpec(KeyMap.Menu.Glyph,    HintPalette.AccentSave,    UiText.HintManage, () => GamepadRouter.Tap(KeyMap.MenuKey)),
+    };
 
     private void BuildLandscapeHints()
     {
         if (LsHints.Count > 0) return;
 
         // 与竖屏 HintBar 完全同一套键位与出口：A / Y / B 返回 / Select 管理
-        HintChips.Fill(LsHints,
-            new HintSpec(KeyMap.Confirm.Glyph, HintPalette.AccentConfirm, UiText.HintGrabPlace, () => HandleActivate()),
-            new HintSpec(KeyMap.Cry.Glyph,     HintPalette.AccentCry,     UiText.HintCry,       PlayCurrentSlotCry),
-            new HintSpec(KeyMap.Cancel.Glyph,  HintPalette.AccentCancel,  UiText.HintBack,      () => HandleCancelOrBack()),
-            new HintSpec(KeyMap.Menu.Glyph,    HintPalette.AccentSave,    UiText.HintManage,    OpenBankMenu));
+        HintChips.Fill(LsHints, PageHintSpecs());
         // L2「返回」徽章：2026-12-06 按用户要求去掉（L2 键功能保留，仍回箱子页）
         // R1「下一箱」徽章按用户反馈取消：箱切换由上方 ◀▶ 箭头承担，底栏不再重复
-
-        // 用户定稿：银行页不需要「管理/设置」徽章 —— 2026-12-06 修订为「要 Select 管理徽章」，
-        // 但这里的「管理」指的是 Select 管理菜单，不再是右上角的箱子管理入口。
     }
 
     // ──────────────────────────────────────────────
@@ -339,6 +371,12 @@ public partial class BankPage : ContentPage
     // ──────────────────────────────────────────────
 
     private SaveSwitcherSheet? _saveSwitcher;
+
+    // 存档身份缓存：竖屏底部存档胶囊 / 横屏底栏共用
+    private string _trainerName = "";
+    private string _gameName    = "";
+    private string _metaText    = "";
+    private ImageSource? _iconSource;
 
     private void OnSaveChipTapped(object sender, TappedEventArgs e) => _ = OpenSaveSwitcherAsync();
 
@@ -356,6 +394,9 @@ public partial class BankPage : ContentPage
             return;
         }
 
+        // 真双屏：存档切换浮层定稿落「下屏」，按下屏数据重建一份
+        if (TryPushSaveSwitcherSheet()) return;
+
         if (_saveSwitcher is null)
         {
             _saveSwitcher = new SaveSwitcherSheet(_session, OnSavePickedAsync, UiText.BankSwitchNote);
@@ -364,13 +405,53 @@ public partial class BankPage : ContentPage
             Grid.SetRowSpan(_saveSwitcher, 2);
             Grid.SetColumnSpan(_saveSwitcher, 2);
 
-            // 双屏时要落下屏，就不能先挂到整页 ShellGrid 上；直接挂下屏框
-            if (AppFlags.DualScreenTest && _bottomFrame is not null) _bottomFrame.Children.Add(_saveSwitcher);
-            else if (Content is Grid host) host.Add(_saveSwitcher);
+            if (Content is Grid host) host.Add(_saveSwitcher);
         }
 
-        if (AppFlags.DualScreenTest) AttachBankOverlaysToBottomFrame();   // 双屏：存档切换落下屏
         await _saveSwitcher.ShowAsync();
+    }
+
+    /// <summary>
+    /// 真双屏：把「切换存档」推成下屏浮层（标题/行文案/副标题/「当前」标记与上屏同一份口径）。
+    /// 下屏是独立窗口，视图搬不过去，只能在那边重建；选中原样回 <see cref="OnSavePickedAsync"/>。
+    /// </summary>
+    private bool TryPushSaveSwitcherSheet()
+    {
+        if (!Services.BottomScreen.IsRealDual || _session.LoadedSaves.Count == 0) return false;
+
+        var saves = _session.LoadedSaves.ToList();
+        var rows  = new List<BottomSheetRow>(saves.Count);
+        foreach (var e in saves)
+        {
+            var parts = new List<string>(4);
+            if (!string.IsNullOrWhiteSpace(e.Version.ToString())) parts.Add(e.Version.ToString());
+            if (!string.IsNullOrWhiteSpace(e.TrainerID))           parts.Add(e.TrainerID);
+            if (!string.IsNullOrWhiteSpace(e.PlayTime))            parts.Add(e.PlayTime);
+            if (e.BoxCount > 0)                                    parts.Add($"{e.BoxCount}箱");
+
+            rows.Add(new BottomSheetRow
+            {
+                Text = string.IsNullOrWhiteSpace(e.TrainerName) ? e.FileName : e.TrainerName,
+                Sub  = parts.Count <= 1 ? e.FileName : string.Join(" · ", parts),
+                Tag  = e.FileUri == _session.ActiveSaveFileUri ? "当前" : null,
+            });
+        }
+
+        BottomScreenState.ToSheet(new BottomSheetModel
+        {
+            Title = "切换存档",
+            Note  = UiText.BankSwitchNote,
+            Rows  = rows,
+            OnPick = i =>
+            {
+                PushBottomBank(newSlots: false, refreshInfo: true);   // 先把下屏还原成银行格子
+                if ((uint)i >= (uint)saves.Count) return;
+                if (saves[i].FileUri == _session.ActiveSaveFileUri) return;
+                _ = OnSavePickedAsync(saves[i]);
+            },
+            OnDismiss = () => PushBottomBank(newSlots: false, refreshInfo: true),
+        });
+        return true;
     }
 
     private async Task OnSavePickedAsync(SaveEntry entry)
@@ -386,6 +467,14 @@ public partial class BankPage : ContentPage
         _moveMode     = false;
         _movePk       = null;
         _detailVisible = false;
+        if (Services.BottomScreen.IsRealDual)
+        {
+            DetailOverlay.IsVisible = false;
+            DetailOverlay.InputTransparent = true;
+            DetailPanel.Opacity = 0;
+            _detailPk = null;
+            _detailSlot = -1;
+        }
 
         FillSaveHeader();
         _session.RescanNeeded = false;
@@ -437,13 +526,7 @@ public partial class BankPage : ContentPage
         if (_session.PendingMove != null && !_session.PendingFromBank)
             MoveCursorToFirstEmpty();
 
-        // 双屏：上屏先把光标那一只填上（走正常 ShowDetailAsync 路径，内容/行列/尺寸都要建），
-        // 否则会停在一张空白卡上（test5 的叠加+滑不动就是这么来的）。
-        if (AppFlags.DualScreenTest)
-        {
-            var cur = _cursorSlot >= 0 && _cursorSlot < _currentSlots.Length ? _currentSlots[_cursorSlot] : null;
-            if (cur is not null && cur.Species > 0) await ShowDetailAsync(cur);
-        }
+        // 双屏 1.4：详情不再常驻，默认上屏就是银行格子；长按 / 下屏长按才打开详情（见 ShowCursorDetail）
 
         // 布局定型后再开始绘制网格：等两帧布局 + 少量延时，
         // 避开首帧画布 546.6dp / 稳定后 518.9dp 的跳变。
@@ -480,27 +563,28 @@ public partial class BankPage : ContentPage
 #endif
     }
 
-    // 顶部「当前存档」信息（与箱子页同款）
+    // 竖屏底部「当前存档」胶囊（与箱子页、图鉴、礼物同一控件）
     private void FillSaveHeader()
     {
         var sav = _session.ActiveSave;
         if (sav is null)
         {
-            BankTrainerNameLabel.Text = UiText.NoSaveLoaded;
-            BankSaveGameLabel.Text    = "";
-            BankSaveMetaLabel.Text     = "";
-            BankGameIcon.Source        = null;
+            _trainerName = "";
+            _gameName    = "";
+            _iconSource  = null;
+            BankSaveMetaLabel.Text = "";
+            BankSaveChip.SetSave(null, null, null);
             SyncLandscapeBottomBar();
             return;
         }
 
-        BankTrainerNameLabel.Text = sav.OT;
-        BankSaveGameLabel.Text    = UiText.GameName(sav.Version.ToString());
-        BankSaveMetaLabel.Text    = UiText.SaveMeta((int)sav.TrainerTID7, (int)sav.TrainerSID7, sav.BoxCount);
+        _trainerName = SaveChipView.NameFor(sav);
+        _gameName    = UiText.GameName(sav.Version.ToString());
+        _iconSource  = SaveChipView.IconFor(sav);
+        _metaText    = SaveChipView.MetaFor(sav);
+        BankSaveMetaLabel.Text = UiText.SaveMeta((int)sav.TrainerTID7, (int)sav.TrainerSID7, sav.BoxCount);
 
-        var iconFile = GamePage.GetTrainerIconFile(sav);
-        if (iconFile != null)
-            BankGameIcon.Source = GameIconCache.GetSource(iconFile);
+        BankSaveChip.SetSave(_trainerName, _metaText, _iconSource);
 
         SyncLandscapeBottomBar();
     }
@@ -551,6 +635,16 @@ public partial class BankPage : ContentPage
         if (_menuOpen)
         {
             _ = CloseBankMenuAsync();
+            return true;
+        }
+
+        // 双屏 1.4：详情按需打开，所以 B 先退出详情（回到上屏格子 + 下屏控件区），再按层级返回。
+        if (Services.BottomScreen.IsRealDual)
+        {
+            if (_detailVisible) { _ = HideDetailAsync(); DeselectSlot(); return true; }
+            if (_moveMode) { CancelMoveMode(); return true; }
+            if (_selectedSlot >= 0) { DeselectSlot(); return true; }
+            LeaveBank();
             return true;
         }
 
@@ -630,7 +724,288 @@ public partial class BankPage : ContentPage
         if (box != _boxIndex) return;
         BankCanvas.InvalidateSurface();
 
+        PushBottomBank(newSlots: true);
+
         StartNetworkPrefetch(box, slots);
+    }
+
+    // ──────────────────────────────────────────────
+    //  副屏（方案 A / 下屏窗口）门面
+    // ──────────────────────────────────────────────
+
+    /// <summary>把当前银行箱推给下屏。<paramref name="newSlots"/> = true 表示整箱换了数据。</summary>
+    /// <summary>下屏要画「抓起中」的格子（与主屏同一个搬运状态）。</summary>
+    private int BottomGrabSlot() => _moveMode && _moveSourceBox == _boxIndex ? _moveSourceSlot : -1;
+
+    // ── 双屏 1.4 详情：上屏左右 1/2 分栏 + 下屏动作区 ────────────────────
+
+    private int _dualBankDetailCursor;
+
+    private void ApplyDualBankDetailLayout(bool on)
+    {
+        if (on == _dualBankDetailLayout)
+        {
+            if (on) ArrangeDualBankDetailContent();
+            return;
+        }
+        _dualBankDetailLayout = on;
+
+        if (on)
+        {
+            // 左右 1/2 对分，中间留分隔余量（ColumnSpacing）；左栏仅 Header 垂直居中，右栏招式+能力+详情自上而下
+            DetailRoot.ColumnDefinitions.Clear();
+            DetailRoot.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+            DetailRoot.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+            DetailRoot.ColumnSpacing = 28;
+            DetailRoot.RowDefinitions.Clear();
+            DetailRoot.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            DetailRoot.RowDefinitions.Add(new RowDefinition(GridLength.Star));
+
+            Grid.SetColumn(DetailHeader, 0);
+            Grid.SetRow(DetailHeader, 0);
+            Grid.SetRowSpan(DetailHeader, 2);
+            Grid.SetColumnSpan(DetailHeader, 1);
+            DetailHeader.VerticalOptions = LayoutOptions.Center;
+            DetailHeader.Margin          = new Thickness(0);
+
+            if (DetailSheetInfoView.Parent is Layout oldParent && !ReferenceEquals(oldParent, DetailSheetContent))
+                oldParent.Remove(DetailSheetInfoView);
+            if (!DetailSheetContent.Children.Contains(DetailSheetInfoView))
+                DetailSheetContent.Children.Add(DetailSheetInfoView);
+            DetailSheetInfoView.VerticalOptions   = LayoutOptions.Start;
+            DetailSheetInfoView.HorizontalOptions = LayoutOptions.Fill;
+            DetailSheetInfoView.Margin            = new Thickness(0);
+
+            Grid.SetColumn(DetailSheetScroll, 1);
+            Grid.SetRow(DetailSheetScroll, 0);
+            Grid.SetRowSpan(DetailSheetScroll, 2);
+            DetailSheetScroll.VerticalOptions   = LayoutOptions.Fill;
+            DetailSheetScroll.HorizontalOptions = LayoutOptions.Fill;
+            DetailSheetScroll.Margin            = new Thickness(0);
+
+            DetailActionCol.IsVisible = false;
+            ArrangeDualBankDetailContent();
+        }
+        else
+        {
+            DetailRoot.ColumnDefinitions.Clear();
+            DetailRoot.ColumnSpacing = 0;
+            DetailRoot.RowDefinitions.Clear();
+            DetailRoot.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            DetailRoot.RowDefinitions.Add(new RowDefinition(GridLength.Star));
+
+            Grid.SetColumn(DetailHeader, 0);
+            Grid.SetRow(DetailHeader, 0);
+            Grid.SetRowSpan(DetailHeader, 1);
+            Grid.SetColumnSpan(DetailHeader, 3);
+            DetailHeader.VerticalOptions = LayoutOptions.Fill;
+
+            if (DetailSheetInfoView.Parent is Layout p && !ReferenceEquals(p, DetailSheetContent))
+                p.Remove(DetailSheetInfoView);
+            if (!DetailSheetContent.Children.Contains(DetailSheetInfoView))
+                DetailSheetContent.Children.Add(DetailSheetInfoView);
+            Grid.SetColumn(DetailSheetInfoView, 0);
+            Grid.SetRow(DetailSheetInfoView, 2);
+            Grid.SetColumnSpan(DetailSheetInfoView, 1);
+
+            Grid.SetColumn(DetailSheetMovesView, 0);
+            Grid.SetRow(DetailSheetMovesView, 0);
+            DetailSheetContent.RowDefinitions.Clear();
+            DetailSheetContent.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            DetailSheetContent.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            DetailSheetContent.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            Grid.SetColumn(DetailSheetStatsView, 0);
+            Grid.SetRow(DetailSheetStatsView, 1);
+
+            Grid.SetColumn(DetailSheetScroll, 0);
+            Grid.SetRow(DetailSheetScroll, 1);
+            Grid.SetRowSpan(DetailSheetScroll, 1);
+            DetailSheetScroll.VerticalOptions   = LayoutOptions.Fill;
+            DetailSheetScroll.Margin            = new Thickness(0);
+            DetailSheetInfoView.VerticalOptions = LayoutOptions.Fill;
+            DetailSheetInfoView.Margin          = new Thickness(0);
+
+            DetailActionCol.IsVisible = true;
+        }
+    }
+
+    private void ArrangeDualBankDetailContent()
+    {
+        // 右栏自上而下：招式 2×2 → 能力 6 项 → 详情 2×2
+        if (DetailSheetInfoView.Parent is Layout p && !ReferenceEquals(p, DetailSheetContent))
+            p.Remove(DetailSheetInfoView);
+        if (!DetailSheetContent.Children.Contains(DetailSheetInfoView))
+            DetailSheetContent.Children.Add(DetailSheetInfoView);
+
+        DetailSheetContent.ColumnDefinitions.Clear();
+        DetailSheetContent.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+        DetailSheetContent.RowDefinitions.Clear();
+        DetailSheetContent.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+        DetailSheetContent.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+        DetailSheetContent.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+
+        View[] views = [DetailSheetMovesView, DetailSheetStatsView, DetailSheetInfoView];
+        for (int i = 0; i < views.Length; i++)
+        {
+            Grid.SetColumn(views[i], 0);
+            Grid.SetRow(views[i], i);
+            views[i].IsVisible = true;
+            views[i].VerticalOptions = LayoutOptions.Start;
+        }
+        DetailSheetMovesGrid.MinimumHeightRequest = 0;
+        _ = DetailSheetScroll.ScrollToAsync(0, 0, false);
+    }
+
+    /// <summary>双屏 1.4：把银行页详情动作区推给下屏（Y 叫声 / A 取出到箱子 / 抓取 全部保留）。</summary>
+    private void PushBottomBankDetail(PKM pk)
+    {
+        if (!Services.BottomScreen.IsRealDual || pk is null) return;
+
+        var speciesName = pk.Species < _strings.specieslist.Length
+            ? _strings.specieslist[pk.Species] : pk.Species.ToString();
+        var natureName = (int)pk.Nature < _strings.natures.Length
+            ? _strings.natures[(int)pk.Nature] : "";
+        var boxName = _bank.Boxes.Count > _boxIndex ? _bank.Boxes[_boxIndex].Name : $"银行 {_boxIndex + 1}";
+
+        var actions = new[]
+        {
+            new BottomDetailAction { Key = "Y", Text = "叫声",       ColorHex = "#60C0FF", OnTap = PlayDetailCry },
+            new BottomDetailAction { Key = "A", Text = "取出到箱子", ColorHex = "#9BE07A", OnTap = () => _ = WithdrawFromDetailAsync() },
+            new BottomDetailAction { Key = "-", Text = "抓取",       ColorHex = "#6BABFF", OnTap = () => _ = GrabFromDetailAsync() },
+        };
+
+        BottomScreenState.ToDetail(new BottomDetailModel
+        {
+            Title    = $"{speciesName}{(pk.IsShiny ? "  ✦" : "")}  Lv.{pk.CurrentLevel}",
+            Subtitle = $"{boxName} · 第 {_detailSlot + 1} 格 · {natureName}",
+            Actions  = actions,
+            Cursor   = Math.Clamp(_dualBankDetailCursor, 0, actions.Length - 1),
+            // 详情态底部徽章：左 L1（上一只） / 中 B（返回） / 右 R1（下一只）
+            Hints    = new[]
+            {
+                new BottomHint { Spec = new HintSpec("L1", HintPalette.AccentSave,   "上一只", () => GamepadRouter.Tap(Android.Views.Keycode.ButtonL1)) },
+                new BottomHint { Spec = new HintSpec("B",  HintPalette.AccentCancel, UiText.HintBack, () => GamepadRouter.Tap(KeyMap.CancelKey)) },
+                new BottomHint { Spec = new HintSpec("R1", HintPalette.AccentSave,   "下一只", () => GamepadRouter.Tap(Android.Views.Keycode.ButtonR1)) },
+            },
+        });
+    }
+
+    private void SyncDualBankDetailCursor()
+        => _dualBankDetailCursor = (BottomScreenState.Payload as BottomDetailModel)?.Cursor ?? _dualBankDetailCursor;
+
+    /// <summary>双屏详情态 L1/R1：在当前银行箱（或搜索结果）里循环切到上一只 / 下一只非空宝可梦。</summary>
+    private void DualBankDetailStep(int delta)
+    {
+        if (_bankSearchMode)
+        {
+            if (_bankHits.Count == 0) return;
+            int next = ((_cursorSlot + delta) % _bankHits.Count + _bankHits.Count) % _bankHits.Count;
+            _cursorSlot = next;
+            _dualBankDetailCursor = 0;
+            _ = NavigateToBankHitAsync(next);
+            return;
+        }
+        if (_currentSlots.Length == 0) return;
+        int n = _currentSlots.Length;
+        for (int step = 1; step < n; step++)
+        {
+            int idx = ((_cursorSlot + delta * step) % n + n) % n;
+            var pk = _currentSlots[idx];
+            if (pk is null || pk.Species == 0) continue;
+            _cursorSlot = idx; _selectedSlot = idx;
+            _dualBankDetailCursor = 0;
+            BankCanvas.InvalidateSurface();
+            UpdateHoverLabel();
+            _ = ShowDetailAsync(pk);
+            return;
+        }
+    }
+
+    private void PushBottomBank(bool newSlots, bool refreshInfo = false)
+    {
+        if (!Services.BottomScreen.IsRealDual) return;
+
+        if (!newSlots && !refreshInfo && BottomScreenState.Kind == BottomKind.Bank)
+        {
+            BottomScreenState.MoveGridCursor(_cursorSlot, _selectedSlot, BottomGrabSlot());
+            return;
+        }
+
+        var info = BottomInfoTriple();
+        BottomScreenState.ToBank(new BottomGridModel
+        {
+            Title       = _bankSearchMode ? $"搜索结果 {_bankHits.Count}"
+                                           : $"银行 {_boxIndex + 1} / {_bank.Boxes.Count}",
+            BoxName     = _bankSearchMode ? "搜索结果"
+                                         : (_bank.Boxes.Count > _boxIndex ? _bank.Boxes[_boxIndex].Name : $"银行 {_boxIndex + 1}"),
+            Slots       = _bankSearchMode ? _bankHitSlots : _currentSlots,
+            Cursor      = _cursorSlot,
+            Selected    = _selectedSlot,
+            Grab        = BottomGrabSlot(),
+            OnSlot      = BottomTapSlot,
+            OnHold      = BottomHoldSlot,
+            OnStep      = BottomStepBox,
+            HasSearch     = true,
+            SearchText    = _bankSearchText,
+            OnSearch      = BottomSearchChanged,
+            OnClearSearch = BottomClearSearch,
+            HintSlot    = UiText.HintSelectPlace,
+            InfoNum     = info.Num,
+            InfoName    = info.Name,
+            InfoLevel   = info.Level,
+            InfoTypeId1 = info.T1,
+            InfoTypeId2 = info.T2,
+            SaveChip    = _session.ActiveSave is { } sav ? $"{sav.OT} · {sav.Version}" : UiText.NoSaveLoaded,
+            SaveName    = Controls.SaveChipView.NameFor(_session.ActiveSave),
+            SaveMeta    = Controls.SaveChipView.MetaFor(_session.ActiveSave),
+            SaveIcon    = Controls.SaveChipView.IconFor(_session.ActiveSave),
+            Banner      = ModeBanner.IsVisible ? (ModeLabel.Text ?? "") : "",
+            NavRight    = UiText.BoxArrow,
+            OnSaveChip  = BottomSaveChipTap,
+            OnNavRight  = BottomOpenBox,
+            Hints       = PageHintSpecs().Select(s => new BottomHint { Spec = s }).ToArray(),
+            ControlsOnly = Services.BottomScreen.IsRealDual,
+        });
+    }
+
+    /// <summary>下屏点存档胶囊 → 银行页的存档切换浮层。</summary>
+    internal void BottomSaveChipTap() => _ = OpenSaveSwitcherAsync();
+
+    /// <summary>
+    /// 下屏点「箱子 ▸」→ 与上屏同一出口：从箱子页来的弹回箱子页，从首页来的 push 箱子页。
+    /// 早期这里直接 SwapToGame 弹一层，从首页进银行时就会退回首页（单屏时代已修过的老问题）。
+    /// </summary>
+    internal void BottomOpenBox() => _ = GoToBoxPage();
+
+    internal void BottomStepBox(int delta)
+    {
+        if (delta == 0) return;
+        if (delta > 0) OnNextBox(this, EventArgs.Empty);
+        else           OnPrevBox(this, EventArgs.Empty);
+    }
+
+    /// <summary>下屏轻点格子＝主屏触屏轻点（<see cref="HandleActivate"/>）：抓取 / 放入。</summary>
+    internal void BottomTapSlot(int index)
+    {
+        if ((uint)index >= (uint)_currentSlots.Length) return;
+
+        _cursorSlot = index;
+        UpdateHoverLabel();
+        BankCanvas.InvalidateSurface();
+        HandleActivate();
+        PushBottomBank(newSlots: false, refreshInfo: true);
+    }
+
+    /// <summary>下屏长按 350ms＝主屏触屏长按（<see cref="ShowCursorDetail"/>）：打开详情；搬移中不响应。</summary>
+    internal void BottomHoldSlot(int index)
+    {
+        if ((uint)index >= (uint)_currentSlots.Length || _moveMode) return;
+
+        _cursorSlot = index;
+        UpdateHoverLabel();
+        BankCanvas.InvalidateSurface();
+        ShowCursorDetail();
+        PushBottomBank(newSlots: false, refreshInfo: true);
     }
 
     /// <summary>后台补 HOME 图；断网进场后中途联网也能补回来（失败按 10/20/40/60 秒重试）。</summary>
@@ -659,6 +1034,7 @@ public partial class BankPage : ContentPage
     {
         if (_boxIndex <= 0) return;
         _boxIndex--;
+        ClearBankSearchSilent();
         DeselectSlot();
         LoadBox(_boxIndex);
     }
@@ -667,6 +1043,7 @@ public partial class BankPage : ContentPage
     {
         if (_boxIndex >= _bank.Boxes.Count - 1) return;
         _boxIndex++;
+        ClearBankSearchSilent();
         DeselectSlot();
         LoadBox(_boxIndex);
     }
@@ -689,7 +1066,7 @@ public partial class BankPage : ContentPage
         var canvas = e.Surface.Canvas;
         // 与页面背景同色：整页只保留一层底色，画布区域不再出现单独的色带
         canvas.Clear(ThemeService.PageBg);
-        if (_currentSlots.Length == 0) return;
+        if (_currentSlots.Length == 0 && !_bankSearchMode) return;
         // 首帧布局未定型（画布高度会是 1913px 而非 1816px），此时不画网格，
         // 否则网格会先低位再上跳 49px。等布局稳定后由 Dispatcher 触发重绘。
         if (!_paintReady) return;
@@ -718,13 +1095,14 @@ public partial class BankPage : ContentPage
             Services.DiagLog.Add($"bank paint#{++_paintLogN} cW={e.Info.Width} cH={e.Info.Height} offY={offY:0.0}");
 #endif
 
+        var visible = _bankSearchMode ? _bankHitSlots : _currentSlots;
         for (int i = 0; i < BankService.SlotsPerBox; i++)
         {
             int   col = i % Columns, row = i / Columns;
             float x   = offX + col * (slotSize + gap);
             float y   = offY + row * (slotSize + gap);
             var   rect = new SKRect(x, y, x + slotSize, y + slotSize);
-            var   pk   = i < _currentSlots.Length ? _currentSlots[i] : null;
+            var   pk   = i < visible.Length ? visible[i] : null;
 
             bool isCursor   = i == _cursorSlot;
             bool isSelected = i == _selectedSlot;
@@ -829,6 +1207,12 @@ public partial class BankPage : ContentPage
 
     private void OnBankTouch(object? sender, SkiaSharp.Views.Maui.SKTouchEventArgs e)
     {
+        // 双屏详情态：上屏详情覆盖整屏，触摸不穿透到银行格子（否则会把下屏详情顶回控件区）
+        if (Services.BottomScreen.IsRealDual && _detailVisible)
+        {
+            e.Handled = true;
+            return;
+        }
         float density = (float)DeviceDisplay.MainDisplayInfo.Density;
         if (density <= 0f) density = 1f;
         var dp = new Point(e.Location.X / density, e.Location.Y / density);
@@ -915,6 +1299,16 @@ public partial class BankPage : ContentPage
 
     private void OnGamepadKey(Android.Views.Keycode keyCode, Android.Views.KeyEventActions action)
     {
+        // 真双屏：下屏浮层（切换存档 / 银行管理菜单）开着时它是模态 —— 十字选、A 执行、B 关闭，其余键全吃。
+        // 不拦的话按键会穿透到底下的银行页（B 直接回上一页、A/十字操作底下的格子）。
+        // 单屏的存档浮层分支在双屏下不会命中（双屏走 TryPushSaveSwitcherSheet 推下屏），所以互不干扰。
+        if (Services.BottomScreen.IsRealDual && BottomScreenState.Kind == BottomKind.Sheet)
+        {
+            if (action == Android.Views.KeyEventActions.Down)
+                MainThread.BeginInvokeOnMainThread(() => BottomScreenState.HandleSheetKey(keyCode));
+            return;
+        }
+
         // 存档浮层（Select 打开）是最上层模态：十字选、A 切换、B 关闭，其余键全吃掉。
         // 必须放在最前面，否则 A 会被长按详情逻辑截走、B 会落到页面的「空闲 → 回上一页」
         // —— 就是之前按 B 直接回首页的来路。
@@ -959,6 +1353,13 @@ public partial class BankPage : ContentPage
 
         if (keyCode == KeyMap.ConfirmKey)
         {
+            // 双屏 1.4：详情态按 A = 立即激活下屏当前高亮的动作（不参与长按 A 开详情）
+            if (_detailVisible && Services.BottomScreen.IsRealDual)
+            {
+                if (action == Android.Views.KeyEventActions.Down)
+                    MainThread.BeginInvokeOnMainThread(() => BottomScreenState.ActivateDetailAction());
+                return;
+            }
             if (action == Android.Views.KeyEventActions.Down) { ArmHoldA(); return; }
             if (action == Android.Views.KeyEventActions.Up)   { ReleaseA(); return; }
             return;
@@ -1039,6 +1440,30 @@ public partial class BankPage : ContentPage
                     _ = CloseBankMenuAsync();
                     return;
                 default:
+                    return;
+            }
+        }
+
+        // 双屏 1.4 详情态按键全归详情 —— 十字上下在动作按钮间移动、A 激活、B 退出回银行格子、
+        // L1/R1 切换上一只/下一只宝可梦（银行页动作全部保留：Y 叫声 / A 取出到箱子 / 抓取）
+        if (_detailVisible && Services.BottomScreen.IsRealDual)
+        {
+            switch (keyCode)
+            {
+                case Android.Views.Keycode.DpadUp:
+                    BottomScreenState.MoveDetailCursor(-1); SyncDualBankDetailCursor(); return;
+                case Android.Views.Keycode.DpadDown:
+                    BottomScreenState.MoveDetailCursor(+1); SyncDualBankDetailCursor(); return;
+                case Android.Views.Keycode.ButtonA:
+                    BottomScreenState.ActivateDetailAction(); return;
+                case Android.Views.Keycode.ButtonB:
+                    _ = HideDetailAsync(); DeselectSlot(); return;
+                case Android.Views.Keycode.ButtonL1:
+                    DualBankDetailStep(-1); return;
+                case Android.Views.Keycode.ButtonR1:
+                    DualBankDetailStep(+1); return;
+                default:
+                    GamepadRouter.NoteUnbound(keyCode, "BankPage(detail)");
                     return;
             }
         }
@@ -1142,6 +1567,14 @@ public partial class BankPage : ContentPage
     /// <summary>定稿 §2.2：A / 触屏轻点 ＝ 抓取 / 放入（详情改由长按触发）。</summary>
     private async void HandleActivate()
     {
+        // 双屏 1.4 银行搜索态：轻点搜索结果 = 跳到对应银行箱那一格并打开详情
+        if (_bankSearchMode)
+        {
+            if ((uint)_cursorSlot < (uint)_bankHits.Count)
+                await NavigateToBankHitAsync(_cursorSlot);
+            return;
+        }
+
         // Deposit mode: arriving from game with a Pokémon to place
         if (_session.PendingMove != null && !_session.PendingFromBank)
         {
@@ -1175,6 +1608,15 @@ public partial class BankPage : ContentPage
         if (_session.PendingMove != null && !_session.PendingFromBank) return;
         if (_moveMode) return;
         if (_detailVisible) return;
+
+        // 双屏 1.4 银行搜索态：长按搜索结果 = 跳到那只并打开详情
+        if (_bankSearchMode)
+        {
+            if ((uint)_cursorSlot < (uint)_bankHits.Count)
+                await NavigateToBankHitAsync(_cursorSlot);
+            return;
+        }
+
         if (_cursorSlot >= _currentSlots.Length) return;
 
         var pk = _currentSlots[_cursorSlot];
@@ -1441,6 +1883,7 @@ public partial class BankPage : ContentPage
         _moveMode       = true;
         BankCanvas.InvalidateSurface();
         UpdateModeBanner();
+        PushBottomBank(false);   // 下屏同步画「抓起中」的格子
     }
 
     private async Task ExecuteWithdrawDrop()
@@ -1475,18 +1918,21 @@ public partial class BankPage : ContentPage
         _moveSourceSlot = -1;
         BankCanvas.InvalidateSurface();
         UpdateModeBanner();
+        PushBottomBank(false);
     }
 
     private void SelectSlot(int slot)
     {
         _selectedSlot = slot;
         BankCanvas.InvalidateSurface();
+        PushBottomBank(newSlots: false);
     }
 
     private void DeselectSlot()
     {
         _selectedSlot = -1;
         BankCanvas.InvalidateSurface();
+        PushBottomBank(newSlots: false);
     }
 
     // ──────────────────────────────────────────────
@@ -1495,9 +1941,10 @@ public partial class BankPage : ContentPage
 
     /// <summary>
     /// 去箱子页（L2 / 顶部「箱子 ▸」/ 取出 X / 银行详情卡 A 共用同一个出口）。
-    /// 来自箱子页：直接弹回栈上那一页（搬运中的宝可梦由 SwapToGame 转成 PendingMove 带过去）。
-    /// 来自首页：栈上是「首页 → 银行页」，弹一层只会回首页、用户还得再点一次箱子，
-    /// 所以一次导航把银行页弹掉并把箱子页压进来。
+    /// 目的地永远是箱子页；pop 还是 push 只看真实导航栈：
+    /// 栈下面就是箱子页（从箱子页进银行的搬运形态）→ 弹回去，搬运中的宝可梦由
+    /// SwapToGame 转成 PendingMove 带过去；其余形态（首页 → 银行 等）→ 直接压入箱子页，
+    /// 银行页留在栈下面，不靠会话标志位判断去向。
     /// </summary>
     private async Task GoToBoxPage()
     {
@@ -1509,7 +1956,7 @@ public partial class BankPage : ContentPage
             UpdateModeBanner();
         }
 
-        if (_session.BankFromGame)
+        if (GameIsBeneath())
         {
             await SwapToGame();
             return;
@@ -1527,7 +1974,7 @@ public partial class BankPage : ContentPage
             return;
         }
 
-        Services.DiagLog.Add("bank exit -> GamePage (push, from home)");
+        Services.DiagLog.Add("bank exit -> GamePage (push)");
 
         // 2026-12-06 用户定稿：不再用 "../GamePage" 这种「弹掉银行页 + 压入箱子页」的组合路由。
         // 那条路会先 pop 本页 → 首页 OnAppearing 重新扫存档/重建卡片（就是那 0.5 秒卡顿），
@@ -1625,6 +2072,17 @@ public partial class BankPage : ContentPage
         });
     }
 
+    /// <summary>栈下面那一页是不是箱子页（Shell 导航栈倒数第二页）。</summary>
+    private static bool GameIsBeneath()
+    {
+        try
+        {
+            var stack = Shell.Current?.Navigation?.NavigationStack;
+            return stack is { Count: >= 2 } && stack[stack.Count - 2] is GamePage;
+        }
+        catch { return false; }
+    }
+
     // ──────────────────────────────────────────────
     //  UI helpers
     // ──────────────────────────────────────────────
@@ -1653,8 +2111,31 @@ public partial class BankPage : ContentPage
         }
     }
 
+    /// <summary>下屏信息条三行（编号 / 名字 / 等级）；对标主屏 HoverLabel 那一行文字，拆成三份。</summary>
+    private (string Num, string Name, string Level, int T1, int T2) BottomInfoTriple()
+    {
+        if (_bankSearchMode)
+            return ("", $"搜索结果 {_bankHits.Count}", "", -1, -1);
+        var pk = _cursorSlot < _currentSlots.Length ? _currentSlots[_cursorSlot] : null;
+        if (pk?.Species > 0)
+        {
+            var name = pk.Species < _strings.specieslist.Length ? _strings.specieslist[pk.Species] : "?";
+            int t1 = pk.PersonalInfo.Type1;
+            int t2 = pk.PersonalInfo.Type2;
+            if (t2 == t1) t2 = -1;
+            return ($"#{pk.Species:000}", name, $"Lv.{pk.CurrentLevel}", t1, t2);
+        }
+        return ("", "空格子", "", -1, -1);
+    }
+
     private void UpdateHoverLabel()
     {
+        if (_bankSearchMode)
+        {
+            HoverLabel.Text = $"搜索结果 {_bankHits.Count}";
+            UpdateDualBankInfo();
+            return;
+        }
         var pk = _cursorSlot < _currentSlots.Length ? _currentSlots[_cursorSlot] : null;
         if (pk?.Species > 0)
         {
@@ -1665,6 +2146,7 @@ public partial class BankPage : ContentPage
         {
             HoverLabel.Text = "空格子";
         }
+        UpdateDualBankInfo();
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -1684,6 +2166,31 @@ public partial class BankPage : ContentPage
         _menuOpen   = true;
         _menuCursor = 0;
 
+        // 真双屏：管理菜单定稿落「下屏」—— 在上屏不可见（下屏是独立窗口），
+        // 所以在下屏窗口按下屏数据重建一份，五项顺序/点击处理与上屏完全一致。
+        if (Services.BottomScreen.IsRealDual)
+        {
+            BottomScreenState.ToSheet(new BottomSheetModel
+            {
+                Title = "管理银行",
+                Rows  =
+                [
+                    new BottomSheetRow { Text = BankMenuLabel_WithdrawBox.Text },
+                    new BottomSheetRow { Text = BankMenuLabel_Rename.Text },
+                    new BottomSheetRow { Text = BankMenuLabel_Add.Text },
+                    new BottomSheetRow { Text = BankMenuLabel_Delete.Text },
+                    new BottomSheetRow { Text = BankMenuLabel_RemoveSlot.Text },
+                ],
+                OnPick = i =>
+                {
+                    _ = CloseBankMenuAsync();
+                    _ = ActivateBankMenuItemAsync(i);
+                },
+                OnDismiss = () => { _ = CloseBankMenuAsync(); },
+            });
+            return;
+        }
+
         // DynamicResource 在隐藏元素上不刷新，主题色在这里手动铺一遍（照 GamePage.OpenActionMenu）
         BankMenuPanel.BackgroundColor = ThemeColor("ThActionMenuPanel", "#0D1528");
         BankMenuPanel.Stroke          = ThemeColor("ThActionMenuStroke", "#2A3F70");
@@ -1693,7 +2200,6 @@ public partial class BankPage : ContentPage
 
         BankMenuOverlay.Opacity       = 0;
         BankMenuPanel.TranslationY    = 48;
-        if (AppFlags.DualScreenTest) AttachBankOverlaysToBottomFrame();   // 双屏：菜单落下屏
         BankMenuOverlay.IsVisible     = true;
         UpdateBankMenuHighlight();
         _ = BankMenuOverlay.FadeToAsync(1, 180, Easing.CubicOut);
@@ -1704,6 +2210,13 @@ public partial class BankPage : ContentPage
     {
         if (!_menuOpen) return;
         _menuOpen = false;
+
+        // 真双屏：下屏浮层收起 → 下屏还原成当前银行格子
+        if (Services.BottomScreen.IsRealDual && BottomScreenState.Kind == BottomKind.Sheet)
+        {
+            PushBottomBank(newSlots: false, refreshInfo: true);
+            return;
+        }
 
         await Task.WhenAll(
             BankMenuOverlay.FadeToAsync(0, 130, Easing.CubicIn),

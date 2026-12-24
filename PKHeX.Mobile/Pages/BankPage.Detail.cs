@@ -34,6 +34,7 @@ public partial class BankPage
     {
         if (pk is null || pk.Species == 0) return;
         _detailPk     = pk;
+        _session.LastDetailPk = pk;   // 双屏：跳到箱子页后上屏拿它兜底，不留在黑屏
         _detailSlot   = _cursorSlot;
         _detailSeq++;                       // 使在途的隐藏动画收尾失效
 
@@ -55,16 +56,29 @@ public partial class BankPage
                 CryService.Prefetch(CryService.Slug(en[pk.Species]));
         }
 
-        if (AppFlags.DualScreenTest)
+        if (Services.BottomScreen.IsRealDual)
         {
-            // 双屏：详情常驻下半屏，不做遮罩/淡入，选中即换内容
+            // 双屏 1.4：详情按需打开，铺满上屏（左右 1/2 分栏：左=表头 + 详情 2×2，右=招式 2×2 + 能力 6 项），
+            // 下屏切到动作区（Y 叫声 / A 取出到箱子 / 抓取）；不做遮罩/淡入。
+            ApplyDualBankDetailLayout(true);
+            UpdateDetailContent(pk);
+            ApplyDetailMovesReserve();
+            Grid.SetRow(DetailOverlay, 0);
+            Grid.SetRowSpan(DetailOverlay, 1);
             DetailOverlay.IsVisible        = true;
             DetailOverlay.InputTransparent = false;
             DetailScrim.IsVisible          = false;
+            DetailScrim.Opacity            = 0;
+            DetailScrim.InputTransparent   = true;
+            DetailPanel.HorizontalOptions  = LayoutOptions.Fill;
+            DetailPanel.VerticalOptions    = LayoutOptions.Fill;
+            DetailPanel.Margin             = new Thickness(4, 4, 4, 4);
             DetailPanel.Opacity            = 1;
             DetailPanel.Scale              = 1;
             DetailPanel.TranslationY       = 0;
+            DualDetailTapCatcher.IsVisible = true;
             _detailVisible = true;
+            PushBottomBankDetail(pk);
             return;
         }
 
@@ -85,11 +99,24 @@ public partial class BankPage
     private async Task HideDetailAsync()
     {
         if (!_detailVisible) return;
-        if (AppFlags.DualScreenTest)
+        if (Services.BottomScreen.IsRealDual)
         {
-            // 双屏：下屏常驻详情，取消选中不把下半屏清空，留着上一只的内容
+            // 双屏 1.4：详情必须真正收起（上屏回到银行格子 + 信息条），下屏回控件区
+            _detailSeq++;
             _detailVisible = false;
             _detailRepeat.Stop();
+            DetailOverlay.InputTransparent = true;
+            DetailOverlay.IsVisible        = false;
+            DualDetailTapCatcher.IsVisible = false;
+            DetailPanel.Opacity            = 0;
+            DetailPanel.Scale              = 1;
+            DetailPanel.TranslationY       = 0;
+            DetailScrim.Opacity            = 0;
+            DetailScrim.InputTransparent   = true;
+            _detailPk   = null;
+            _detailSlot = -1;
+            if (BottomScreenState.Kind == BottomKind.Detail)
+                PushBottomBank(newSlots: false, refreshInfo: true);
             return;
         }
         int seq = ++_detailSeq;
@@ -162,7 +189,7 @@ public partial class BankPage
     /// </summary>
     private void ApplyDetailSheetSize()
     {
-        if (AppFlags.DualScreenTest)
+        if (Services.BottomScreen.IsRealDual)
         {
             // 双屏：卡片铺满下半屏，由外层 Grid 决定尺寸
             DetailPanel.WidthRequest         = -1;
@@ -201,7 +228,7 @@ public partial class BankPage
     /// </summary>
     private void ApplyDetailSheetHeight()
     {
-        if (AppFlags.DualScreenTest) { _detailCardH = 0; return; }   // 双屏铺满下半屏，不量高
+        if (Services.BottomScreen.IsRealDual) { _detailCardH = 0; return; }   // 双屏铺满下半屏，不量高
         if (_isLandscape) { _detailCardH = DetailPanel.HeightRequest; return; }
 
         double maxH  = _detailMaxH > 0 ? _detailMaxH : 700;
@@ -365,6 +392,12 @@ public partial class BankPage
         DeselectSlot();
     }
 
+    /// <summary>双屏 1.4：点击上屏详情卡片不退出（与单屏一致），只吞掉触摸防止穿透到格子；退出走 B / 返回。</summary>
+    private void OnDualDetailTapCatcherTapped(object? sender, TappedEventArgs e)
+    {
+        // 只消费点击，不做任何操作
+    }
+
     private void OnDetailCloseTapped(object? sender, TappedEventArgs e)
     {
         _ = HideDetailAsync();
@@ -393,6 +426,7 @@ public partial class BankPage
         _moveMode       = true;
         BankCanvas.InvalidateSurface();
         UpdateModeBanner();
+        PushBottomBank(newSlots: false, refreshInfo: true);   // 双屏：下屏控件区同步「抓取中」横幅
     }
 
     private void PlayDetailCry()
@@ -437,6 +471,7 @@ public partial class BankPage
         // 若手上还挂着「待存入」的那只，先放弃存入（它仍在箱子原位，不会丢）
         ClearPendingDeposit();
 
+        _session.LastDetailPk      = pk;      // 带走之前先记下，箱子页上屏接着显示这只
         _session.PendingMove       = pk.Clone();
         _session.PendingFromBank   = true;
         _session.PendingSourceBox  = box;
@@ -453,13 +488,15 @@ public partial class BankPage
     private void BuildHintBar()
     {
         // 与箱子页竖屏/横屏共用 HintChips 工厂：键名取 KeyMap 的 Glyph，样式与配色只在 HintChips/HintPalette 维护。
-        // 铁律：徽章只是触屏入口，一律调实体键同一个方法，禁止在这里写内联逻辑
-        //       （以前 L2 徽章手写「清 pending + 弹页」、实体 L2 只弹页，两边行为已经不一样了）。
+        // 铁律：徽章只是触屏入口，点击＝按同一个键（走 GamepadRouter），与手柄走同一套页面逻辑，
+        //       禁止在这里写内联逻辑（以前 L2 徽章手写「清 pending + 弹页」、实体 L2 只弹页，两边行为已经不一样了）。
         HintChips.Fill(HintBar,
-            new HintSpec(KeyMap.Confirm.Glyph, HintPalette.AccentConfirm, UiText.HintGrabPlace, () => HandleActivate()),
-            new HintSpec(KeyMap.Cry.Glyph,     HintPalette.AccentCry,     UiText.HintCry,       PlayCurrentSlotCry),
-            new HintSpec(KeyMap.Cancel.Glyph,  HintPalette.AccentCancel,  UiText.HintBack,      () => HandleCancelOrBack()),
-            new HintSpec(KeyMap.Menu.Glyph,    HintPalette.AccentSave,    UiText.HintManage,    OpenBankMenu));
+            new HintSpec(KeyMap.Confirm.Glyph, HintPalette.AccentConfirm, UiText.HintGrabPlace,
+                         onPress:   () => GamepadRouter.Press(KeyMap.ConfirmKey),
+                         onRelease: () => GamepadRouter.Release(KeyMap.ConfirmKey)),
+            new HintSpec(KeyMap.Cry.Glyph,     HintPalette.AccentCry,     UiText.HintCry,    () => GamepadRouter.Tap(KeyMap.CryKey)),
+            new HintSpec(KeyMap.Cancel.Glyph,  HintPalette.AccentCancel,  UiText.HintBack,   () => GamepadRouter.Tap(KeyMap.CancelKey)),
+            new HintSpec(KeyMap.Menu.Glyph,    HintPalette.AccentSave,    UiText.HintManage, () => GamepadRouter.Tap(KeyMap.MenuKey)));
         // L2「返回」徽章：2026-12-06 按用户要求去掉（L2 键功能保留，仍回箱子页，只是不上提示条）
         // R1「下一箱」徽章按用户反馈取消：箱切换由上方 ◀▶ 箭头承担，底栏不再重复
     }

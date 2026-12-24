@@ -52,13 +52,13 @@
                     <Label Text="屏幕方向"
                            FontAttributes="Bold" FontSize="15"
                            TextColor="{DynamicResource ThTextPrimary}" />
-                    <Label Text="默认强制竖屏。手机系统里那个旋转开关会被本应用覆盖——想让它听系统的话，选「跟随系统」。"
+                    <Label Text="默认跟随系统。选「强制竖屏 / 强制横屏」时由本应用覆盖系统旋转开关；双屏设备上这两个选项只作用于上屏，下屏不变。"
                            FontSize="12" TextColor="{DynamicResource ThTextSecondary}" />
                     <Picker x:Name="OrientationPicker"
                             SelectedIndexChanged="OnOrientationChanged"
                             BackgroundColor="Transparent"
                             TextColor="{DynamicResource ThTextPrimary}" />
-                    <Label Text="强制横屏在横屏双栏页完工前仅供测试，现有页面会错位；平板、掌机等大屏设备受系统策略限制可能不生效。"
+                    <Label Text="跟随系统：手机随系统旋转开关走，横屏掌机天然横屏；平板、掌机等大屏设备个别系统可能限制强制方向。"
                            FontSize="11" TextColor="{DynamicResource ThTextDim}" />
                 </VerticalStackLayout>
             </Border>

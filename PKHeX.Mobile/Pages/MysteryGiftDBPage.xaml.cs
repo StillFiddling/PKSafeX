@@ -23,6 +23,25 @@ public partial class MysteryGiftDBPage : ContentPage
     {
         _session = session;
         InitializeComponent();
+
+        // 存档切换：右栏与竖屏底部的两个 chip 都进同一个浮层
+        RailSaveChip.Tapped   += (_, _) => _ = OpenSaveSwitcherAsync();
+        BottomSaveChip.Tapped += (_, _) => _ = OpenSaveSwitcherAsync();
+    }
+
+    /// <summary>
+    /// 两个存档 chip 的内容跟随当前存档（图标 / 训练家名 / 版本·ID·箱数）。
+    /// 与图鉴右栏同一款控件，所以样式只用一份。
+    /// </summary>
+    private void SyncSaveChips()
+    {
+        var sav  = _session.ActiveSave;
+        var name = Controls.SaveChipView.NameFor(sav);
+        var meta = Controls.SaveChipView.MetaFor(sav);
+        var icon = Controls.SaveChipView.IconFor(sav);
+
+        RailSaveChip.SetSave(name, meta, icon);
+        BottomSaveChip.SetSave(name, meta, icon);
     }
 
     protected override void OnAppearing()
@@ -37,13 +56,17 @@ public partial class MysteryGiftDBPage : ContentPage
         BackCoordinator.Bind(HandleBackAction);
         MysteryGiftLibraryService.EnsureLoaded();
         UpdateLibraryBar();
+        SyncSaveChips();
 
         if (_all.Count == 0)
             BuildIndex();
         ApplyFilter();
         UpdateSupportBanner();
         StartShinySpriteTopUps();
-        ApplyGiftDualFrame();
+
+        // 真双屏：主窗口列表铺满，右栏与底栏归副屏窗口的下屏页
+        if (Services.BottomScreen.IsRealDual)
+            ApplyGiftRealDualLayout();
     }
 
     /// <summary>
@@ -80,11 +103,83 @@ public partial class MysteryGiftDBPage : ContentPage
         LibraryCountLabel.Text = count > 0
             ? $"自备礼物卡：{count} 张（已并入列表）"
             : "自备礼物卡：0 张，点右侧导入";
-        LibraryPathLabel.Text = MysteryGiftLibraryService.LibraryPath;
 
         // 横屏右栏同一份信息
         RailCountLabel.Text = count > 0 ? $"{count} 张（已并入列表）" : "0 张";
-        RailPathLabel.Text  = MysteryGiftLibraryService.LibraryPath;
+
+        PushBottomGift();
+    }
+
+    /// <summary>把礼物库状态推给下屏（方案 A：副屏窗口里的独立页面照着画）。</summary>
+    private void PushBottomGift()
+    {
+        if (!Services.BottomScreen.IsRealDual) return;
+
+        BottomScreenState.ToGift(new BottomGiftModel
+        {
+            Title         = "神秘礼物",
+            Count         = RailCountLabel.Text,
+            PrimaryText   = "导入礼物卡",
+            SecondaryText = "已领取的礼物",
+            StatusText    = _all.Count > 0
+                ? $"当前列表 {_filtered.Count} 张 / 共 {_all.Count} 张卡片"
+                : (SupportBanner.IsVisible ? SupportBannerLabel.Text : "还没有可浏览的礼物卡"),
+            OnPrimary     = () => OnImportTapped(this, null!),
+            OnSecondary   = () => OnReceivedTapped(this, null!),
+            HasSearch     = true,
+            SearchText    = SearchEntry.Text ?? "",
+            SearchHint    = UiText.SearchGift,
+            OnSearch      = BottomSearchChanged,
+            OnClearSearch = BottomClearSearch,
+            SaveName      = Controls.SaveChipView.NameFor(_session.ActiveSave),
+            SaveMeta      = Controls.SaveChipView.MetaFor(_session.ActiveSave),
+            SaveIcon      = Controls.SaveChipView.IconFor(_session.ActiveSave),
+            OnSaveChip    = () => _ = OpenSaveSwitcherAsync(),
+            Hints         = new[]
+            {
+                // 徽章＝按同一个键：X 导入礼物卡、Y 我接收的礼物、B 返回（与主屏按键同一套逻辑）
+                new BottomHint { Spec = new HintSpec("X", HintPalette.AccentSave,   "导入礼物卡",   () => GamepadRouter.Tap(KeyMap.AltKey)) },
+                new BottomHint { Spec = new HintSpec("Y", HintPalette.AccentCry,    "已领取的礼物", () => GamepadRouter.Tap(KeyMap.CryKey)) },
+                new BottomHint { Spec = new HintSpec("B", HintPalette.AccentCancel, UiText.HintBack, () => GamepadRouter.Tap(KeyMap.CancelKey)) },
+            },
+        });
+    }
+
+    /// <summary>
+    /// 下屏 B：先收起下屏的「已领取的礼物」浮层，再收上屏那个已领取面板，
+    /// 再清搜索，都没事才返回上一页 —— 与手柄 B 逐层返回的口径一致，不会一下把页面退掉。
+    /// </summary>
+    internal void BottomBack()
+    {
+        if (Services.BottomScreen.IsRealDual && Services.BottomScreenState.Kind == BottomKind.Sheet)
+        {
+            PushBottomGift();          // 浮层 → 回礼物库
+            return;
+        }
+        if (ReceivedOverlay.IsVisible)
+        {
+            ReceivedOverlay.IsVisible = false;
+            return;
+        }
+        if (!string.IsNullOrEmpty(SearchEntry.Text))
+        {
+            SearchEntry.Text = "";
+            return;
+        }
+        _ = Shell.Current.GoToAsync("..", false);
+    }
+
+    /// <summary>下屏搜索框输入 → 同步到上屏搜索框（过滤逻辑仍只有一份）。</summary>
+    internal void BottomSearchChanged(string text)
+    {
+        if (SearchEntry.Text == text) return;
+        SearchEntry.Text = text;
+    }
+
+    internal void BottomClearSearch()
+    {
+        if (string.IsNullOrEmpty(SearchEntry.Text)) return;
+        SearchEntry.Text = "";
     }
 
     private async void OnImportTapped(object? sender, TappedEventArgs e)
@@ -116,27 +211,196 @@ public partial class MysteryGiftDBPage : ContentPage
     private int _orientToken;
     private int _topIndex;
 
-    // ── 双屏模拟：整页缩进上屏 16:9，右栏下沉到下屏（1.4.0 比例测试） ──
-    private readonly DualScreenSinglePageHost _dualHost = new();
+    // ── 真双屏：主窗口列表铺满，右栏（自备卡信息/导入/切换存档/我接收的礼物）归副屏窗口 ──
     private SaveSwitcherSheet? _saveSwitcher;
 
-    private void ApplyGiftDualFrame(double width = 0, double height = 0)
+    /// <summary>把浮层搬回 RootGrid 原位（整页盖满），单屏用；已在原位则什么都不做。</summary>
+    private void ReturnOverlayHome(View overlay, int rowSpan, int columnSpan)
     {
-        if (!AppFlags.DualScreenTest) return;
+        if (overlay.Parent == RootGrid) return;
 
+        (overlay.Parent as Layout)?.Remove(overlay);
+        Grid.SetRow(overlay, 0);    Grid.SetRowSpan(overlay, rowSpan);
+        Grid.SetColumn(overlay, 0); Grid.SetColumnSpan(overlay, columnSpan);
+        RootGrid.Children.Add(overlay);
+    }
+
+    private void ApplyGiftRealDualLayout(double width = 0, double height = 0)
+    {
         // 屏框宽度固定按横屏逻辑宽布局，这里必须钉死横屏，别让整屏竖屏尺寸把右栏关掉
         _landscape = true;
         _orientToken++;
         ApplyOrientationLayout(true);
 
-        _dualHost.Rail = SideRail;      // 右栏（自备卡信息/导入/切换存档/我接收的礼物）整块下沉
-        _dualHost.Apply(this, width, height);
-
-        if (_saveSwitcher is not null) _dualHost.AttachOverlay(_saveSwitcher);
+        // 右栏（自备卡信息 / 导入 / 切换存档 / 我接收的礼物）已经在副屏窗口的下屏页里，
+        // 主窗口只放礼物卡列表铺满。
+        ApplyGiftRailLayout(false);
+        SideRail.IsVisible = false;
+        // 搜索框整条只归副屏：上屏这里藏起来，但实例留着 —— 下屏打字仍写进 SearchEntry.Text
+        // 走同一条过滤链路，不能删控件也不能设成 null。
+        FilterBar.IsVisible = false;
     }
 
-    // ── 下屏右栏的「切换存档」入口（1.4.0 双屏） ──
-    private void OnSwitchSaveTapped(object? sender, TappedEventArgs e) => _ = OpenSaveSwitcherAsync();
+    /// <summary>
+    /// 右栏首段只有两套排布：
+    /// 横屏单屏（dual=false）—— 标题 / 张数 / 整宽导入 / 提示，逐行往下；
+    /// 双屏（dual=true）—— 提示在最上，标题+张数+导入同一行，搜索框单独占下一整行。
+    /// 只在双屏进入/退出时切换，单屏横屏永远走 XAML 里那一套。
+    /// </summary>
+    /// <summary>双屏下屏栏里「交互控件」相对单屏的缩放比例（44 → ≈31 高，字 11 → 9）。</summary>
+    private const double DualRailScale = 0.7;
+    /// <summary>单屏搜索栏的设计高度（与 XAML 横屏 44 一致）；双屏按比例缩。</summary>
+    private const double FilterBarDesignHeight = 44;
+    /// <summary>上屏内容整体缩放比。1.4.0 基准统一（814 → 640）：原定稿 0.461 同比换算 = 0.461 × 814/640 ≈ 0.586。</summary>
+    private const double TopContentScale = 0.461 * (814.0 / 640.0);
+
+    private void ApplyGiftRailLayout(bool dual)
+    {
+        if (!dual)
+        {
+            Grid.SetRow(RailHint, 4);      Grid.SetColumn(RailHint, 0);     Grid.SetColumnSpan(RailHint, 4);
+            RailHint.Margin = new Thickness(0, 4, 0, 0);
+            RailHint.FontSize = 8.5;
+
+            // 标题和「N 张」同一行
+            Grid.SetRow(RailTitleLabel, 0); Grid.SetColumn(RailTitleLabel, 0); Grid.SetColumnSpan(RailTitleLabel, 1);
+            Grid.SetRow(RailCountLabel, 0); Grid.SetColumn(RailCountLabel, 1); Grid.SetColumnSpan(RailCountLabel, 1);
+            RailCountLabel.Margin = new Thickness(8, 0, 0, 0);
+
+
+            Grid.SetRow(RailImportBtn, 2);  Grid.SetColumn(RailImportBtn, 0);  Grid.SetColumnSpan(RailImportBtn, 4);
+            RailImportBtn.Padding     = new Thickness(10, 8);
+            RailImportBtn.HeightRequest = -1;
+            RailImportLabel.FontSize  = 11;
+            RailTitleLabel.FontSize   = 10;     // 单屏原值
+            RailCountLabel.FontSize   = 11;
+            RailReceivedBtn.HeightRequest = 34; // 单屏原值
+            RailReceivedBtn.Padding       = new Thickness(8, 6);
+            RailReceivedLabel.FontSize    = 9.5;
+
+            RailSaveChip.Compact = false;
+
+            // 下段：横屏单屏 = 两行上下（存档 chip 在上，我接收的礼物紧贴在下）
+            ApplyRailActionRows(dual: false);
+            ApplyFilterBarPlacement(false);   // 单屏：搜索框留在页面原处（RootGrid 第 2 行）
+            return;
+        }
+
+        // 下段：双屏 = 同一行两列（左 chip，右我接收的礼物）
+        ApplyRailActionRows(dual: true);
+
+        // 双屏：提示置顶
+        Grid.SetRow(RailHint, 0);          Grid.SetColumn(RailHint, 0);     Grid.SetColumnSpan(RailHint, 4);
+        RailHint.Margin = new Thickness(0);
+        RailHint.FontSize = 7.0;   // 双屏下屏提示字号（横屏单屏仍是 8.5）
+
+        // 标题、张数、导入同一行，导入贴最右
+        Grid.SetRow(RailTitleLabel, 1);    Grid.SetColumn(RailTitleLabel, 0); Grid.SetColumnSpan(RailTitleLabel, 1);
+        Grid.SetRow(RailCountLabel, 1);    Grid.SetColumn(RailCountLabel, 1); Grid.SetColumnSpan(RailCountLabel, 1);
+        RailCountLabel.Margin = new Thickness(8, 0, 0, 0);
+
+        // 纯文字类按 0.461 对齐上屏（上屏礼物卡 4.6~6.5dp），交互控件按 0.7 保触摸
+        RailTitleLabel.FontSize = 10 * TopContentScale;    // 4.6
+        RailCountLabel.FontSize = 11 * TopContentScale;    // 5.1
+
+        Grid.SetRow(RailImportBtn, 1);     Grid.SetColumn(RailImportBtn, 3);  Grid.SetColumnSpan(RailImportBtn, 1);
+        RailImportBtn.Padding       = new Thickness(7, 3);
+        RailImportBtn.HeightRequest = FilterBarDesignHeight * DualRailScale;   // 与搜索框同高
+        RailImportLabel.FontSize    = 9;
+
+        // 「我接收的礼物」按钮与搜索框、导入按钮同一高度基准
+        RailReceivedBtn.HeightRequest = FilterBarDesignHeight * DualRailScale;
+        RailReceivedBtn.Padding       = new Thickness(6, 3);
+        RailReceivedLabel.FontSize    = 9;
+
+
+        RailSaveChip.Compact = true;
+
+        // 7-2 定稿：双屏时搜索框从页面上半部分挪进右栏，占「自备礼物卡 / N 张」下一整行
+        ApplyFilterBarPlacement(true);
+    }
+
+    /// <summary>
+    /// 7-2 定稿：搜索框只在双屏时从页面上半部分移进右栏，占「自备礼物卡 / N 张」下一行的整行；
+    /// 竖屏 / 横屏（单屏）永远留在 RootGrid 第 2 行原位，什么都不动。
+    /// 同一实例搬运，输入文字和「可兼容」开关状态自动保留；退出双屏必须搬回，否则单屏丢搜索框。
+    /// </summary>
+    private void ApplyFilterBarPlacement(bool dual)
+    {
+        if (dual)
+        {
+            if (FilterBar.Parent == RailHeadGrid) return;
+
+            (FilterBar.Parent as Layout)?.Remove(FilterBar);
+            FilterBar.IsVisible   = true;
+            Grid.SetRow(FilterBar, 2);    Grid.SetColumn(FilterBar, 0); Grid.SetColumnSpan(FilterBar, 4);
+            FilterBar.Margin      = new Thickness(0, 3, 0, 0);
+            FilterBar.Padding     = new Thickness(8, 2);
+            // 高度按单屏 44 的比例算（不是写死值）：写死 24 会被 Entry / Switch 的平台最小高度顶开，
+            // 结果框撑到 30+ 而字只有 7.5，看着又扁又空，这就是「搜索栏比例不对」的根因。
+            double barH = FilterBarDesignHeight * DualRailScale;
+            FilterBar.HeightRequest   = barH;
+            SearchEntry.FontSize      = 9;
+            SearchEntry.HeightRequest = barH - 6;
+            CompatLabel.FontSize      = 8.5;
+            RailHeadGrid.Children.Add(FilterBar);
+        }
+        else
+        {
+            if (FilterBar.Parent == RootGrid) { FilterBar.IsVisible = true; return; }
+
+            (FilterBar.Parent as Layout)?.Remove(FilterBar);
+            FilterBar.IsVisible   = true;
+            Grid.SetRow(FilterBar, 2);    Grid.SetColumn(FilterBar, 0); Grid.SetColumnSpan(FilterBar, 1);
+            FilterBar.Margin      = new Thickness(14, 8, 14, 4);
+            FilterBar.Padding     = new Thickness(12, 2);
+            SearchEntry.FontSize  = -1;    // 还原平台默认字号，与 XAML 一致
+            SearchEntry.HeightRequest = -1;
+            FilterBar.HeightRequest = -1;
+            CompatLabel.FontSize  = 12;
+            RootGrid.Children.Add(FilterBar);
+        }
+    }
+
+
+    /// <summary>
+    /// 右栏下段排布，三套布局互不影响：
+    /// dual=false（横屏单屏）—— 两行上下：第 0 行「切换存档」chip，第 1 行「我接收的礼物」紧贴在下；
+    /// dual=true（双屏下屏）—— 同一行两列：左 chip，右「我接收的礼物」。
+    /// 竖屏时 SideRail 整体 IsVisible=False，这里设什么都看不到，不参与竖屏布局。
+    /// </summary>
+    private void ApplyRailActionRows(bool dual)
+    {
+        // 行列定义整个重建，避免上一套残留把元素挤到看不见的位置
+        RailActionGrid.RowDefinitions.Clear();
+        RailActionGrid.ColumnDefinitions.Clear();
+        RailActionGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        if (dual)
+        {
+            RailActionGrid.RowSpacing = 0;
+            RailActionGrid.ColumnSpacing = 8;
+            RailActionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+            RailActionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+
+            Grid.SetRow(RailSaveChip, 0);    Grid.SetColumn(RailSaveChip, 0);    Grid.SetColumnSpan(RailSaveChip, 1);
+            Grid.SetRow(RailReceivedBtn, 0); Grid.SetColumn(RailReceivedBtn, 1); Grid.SetColumnSpan(RailReceivedBtn, 1);
+            RailReceivedBtn.Margin = new Thickness(0);
+            return;
+        }
+
+        RailActionGrid.RowSpacing = 6;
+        RailActionGrid.ColumnSpacing = 0;
+        RailActionGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        RailActionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+
+        Grid.SetRow(RailSaveChip, 0);    Grid.SetColumn(RailSaveChip, 0);    Grid.SetColumnSpan(RailSaveChip, 1);
+        Grid.SetRow(RailReceivedBtn, 1); Grid.SetColumn(RailReceivedBtn, 0); Grid.SetColumnSpan(RailReceivedBtn, 1);
+        RailReceivedBtn.Margin = new Thickness(0);
+    }
+
+    // ── 下屏右栏 / 竖屏底部的「切换存档」入口（1.4.0） ──
+    // 两个入口都是 Controls/SaveChipView，事件在构造函数里挂到 OpenSaveSwitcherAsync。
 
     private async Task OpenSaveSwitcherAsync()
     {
@@ -146,23 +410,72 @@ public partial class MysteryGiftDBPage : ContentPage
             return;
         }
 
-        if (_saveSwitcher is null)
-            _saveSwitcher = new SaveSwitcherSheet(_session, OnSavePickedAsync, UiText.BoxSwitchNote);
+        // 真双屏：存档切换浮层定稿落「下屏」，按下屏数据重建一份
+        if (TryPushSaveSwitcherSheet()) return;
 
-        if (AppFlags.DualScreenTest && _dualHost.BottomFrame is not null)
+        if (_saveSwitcher is null)
+            _saveSwitcher = new SaveSwitcherSheet(_session, OnSavePickedAsync, UiText.GiftSwitchNote);
+
+        if (Content is Grid host)
         {
-            _dualHost.AttachOverlay(_saveSwitcher);
-        }
-        else if (Content is Grid host)
-        {
-            Grid.SetRow(_saveSwitcher, 0);
-            Grid.SetColumn(_saveSwitcher, 0);
-            Grid.SetRowSpan(_saveSwitcher, Math.Max(1, host.RowDefinitions.Count));
-            Grid.SetColumnSpan(_saveSwitcher, Math.Max(1, host.ColumnDefinitions.Count));
-            host.Add(_saveSwitcher);
+            // 第二次点开时它已经是 host 的子元素，再 Add 会抛
+            // IllegalStateException: The specified child already has a parent
+            if (_saveSwitcher.Parent != host)
+            {
+                (_saveSwitcher.Parent as Layout)?.Remove(_saveSwitcher);
+
+                Grid.SetRow(_saveSwitcher, 0);
+                Grid.SetColumn(_saveSwitcher, 0);
+                Grid.SetRowSpan(_saveSwitcher, Math.Max(1, host.RowDefinitions.Count));
+                Grid.SetColumnSpan(_saveSwitcher, Math.Max(1, host.ColumnDefinitions.Count));
+                host.Add(_saveSwitcher);
+            }
         }
 
         await _saveSwitcher.ShowAsync();
+    }
+
+    /// <summary>
+    /// 真双屏：把「切换存档」推成下屏浮层（标题/行文案/副标题/「当前」标记与上屏同一份口径）。
+    /// 下屏是独立窗口，视图搬不过去，只能在那边重建；选中原样回 <see cref="OnSavePickedAsync"/>。
+    /// </summary>
+    private bool TryPushSaveSwitcherSheet()
+    {
+        if (!Services.BottomScreen.IsRealDual || _session.LoadedSaves.Count == 0) return false;
+
+        var saves = _session.LoadedSaves.ToList();
+        var rows  = new List<BottomSheetRow>(saves.Count);
+        foreach (var e in saves)
+        {
+            var parts = new List<string>(4);
+            if (!string.IsNullOrWhiteSpace(e.Version.ToString())) parts.Add(e.Version.ToString());
+            if (!string.IsNullOrWhiteSpace(e.TrainerID))           parts.Add(e.TrainerID);
+            if (!string.IsNullOrWhiteSpace(e.PlayTime))            parts.Add(e.PlayTime);
+            if (e.BoxCount > 0)                                    parts.Add($"{e.BoxCount}箱");
+
+            rows.Add(new BottomSheetRow
+            {
+                Text = string.IsNullOrWhiteSpace(e.TrainerName) ? e.FileName : e.TrainerName,
+                Sub  = parts.Count <= 1 ? e.FileName : string.Join(" · ", parts),
+                Tag  = e.FileUri == _session.ActiveSaveFileUri ? "当前" : null,
+            });
+        }
+
+        BottomScreenState.ToSheet(new BottomSheetModel
+        {
+            Title = "切换存档",
+            Note  = UiText.GiftSwitchNote,
+            Rows  = rows,
+            OnPick = i =>
+            {
+                PushBottomGift();   // 先把下屏还原成礼物库
+                if ((uint)i >= (uint)saves.Count) return;
+                if (saves[i].FileUri == _session.ActiveSaveFileUri) return;
+                _ = OnSavePickedAsync(saves[i]);
+            },
+            OnDismiss = () => PushBottomGift(),
+        });
+        return true;
     }
 
     /// <summary>选了别的存档：切过去后重建列表（卡片的世代/合法性跟存档走）。</summary>
@@ -177,6 +490,7 @@ public partial class MysteryGiftDBPage : ContentPage
 
         UpdateSupportBanner();
         UpdateLibraryBar();
+        SyncSaveChips();
         _all = [];
         BuildIndex();
         ApplyFilter();
@@ -191,10 +505,10 @@ public partial class MysteryGiftDBPage : ContentPage
         base.OnSizeAllocated(width, height);
         if (width <= 0 || height <= 0) return;
 
-        // 双屏模拟：尺寸固定死在屏框上，不再按整屏尺寸判横竖屏（否则会被判成竖屏把右栏关掉）
-        if (AppFlags.DualScreenTest)
+        // 真双屏：主窗口列表铺满右栏归副屏，方向钉死横屏，不再按整屏尺寸判横竖屏
+        if (Services.BottomScreen.IsRealDual)
         {
-            ApplyGiftDualFrame(width, height);
+            ApplyGiftRealDualLayout(width, height);
             return;
         }
 
@@ -239,7 +553,9 @@ public partial class MysteryGiftDBPage : ContentPage
     /// </summary>
     private void ApplyOrientationLayout(bool landscape)
     {
-        var target = landscape ? 150d : 0d;
+        // 真双屏：右栏整块在副屏，主窗口不留那 150dp 的列，否则卡片列表右边空一条不到底
+        var realDual = Services.BottomScreen.IsRealDual;
+        var target = (landscape && !realDual) ? 150d : 0d;
         var current = RootGrid.ColumnDefinitions.Count == 2
             ? RootGrid.ColumnDefinitions[1].Width.Value
             : double.NaN;
@@ -250,11 +566,15 @@ public partial class MysteryGiftDBPage : ContentPage
             RootGrid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(target)));
         }
 
-        SideRail.IsVisible      = landscape;
+        SideRail.IsVisible      = landscape && !realDual;
         HeaderBar.IsVisible     = !landscape;
         LibraryBar.IsVisible    = !landscape;
         ImportButton.IsVisible  = !landscape;
         ReceivedEntry.IsVisible = !landscape;
+        BottomBar.IsVisible     = !landscape;   // 竖屏那一行（左存档 chip / 右我接收的礼物）
+
+        // 右栏内容排布：横屏单屏保持原样（真双屏时右栏已经不在主窗口）
+        ApplyGiftRailLayout(false);
     }
 
     /// <summary>
@@ -307,6 +627,12 @@ public partial class MysteryGiftDBPage : ContentPage
     /// <summary>系统返回 / 预测性返回：浮层开着先关浮层（返回 true 表示已消费），空闲时交回默认返回。</summary>
     private bool HandleBackAction()
     {
+        if (GiftDetailOverlay.IsVisible)   // 自绘详情面板开着先关它
+        {
+            _giftDetailTcs?.TrySetResult(false);
+            return true;
+        }
+
         if (ReceivedOverlay.IsVisible)
         {
             ReceivedOverlay.IsVisible = false;
@@ -318,12 +644,27 @@ public partial class MysteryGiftDBPage : ContentPage
 #if ANDROID
     private void OnGamepadKey(Android.Views.Keycode keyCode, Android.Views.KeyEventActions action)
     {
+        // 真双屏：下屏浮层（切换存档 / 我接收的礼物）开着时由浮层独占手柄键 —— 十字选、A 执行、B 关闭，其余键全吃。
+        if (Services.BottomScreen.IsRealDual && Services.BottomScreenState.Kind == BottomKind.Sheet)
+        {
+            if (action == Android.Views.KeyEventActions.Down)
+                MainThread.BeginInvokeOnMainThread(() => Services.BottomScreenState.HandleSheetKey(keyCode));
+            return;
+        }
+
         if (action != Android.Views.KeyEventActions.Down) return;
         MainThread.BeginInvokeOnMainThread(() => HandleGamepadKey(keyCode));
     }
 
     private void HandleGamepadKey(Android.Views.Keycode keyCode)
     {
+        if (GiftDetailOverlay.IsVisible)
+        {
+            if (keyCode == Android.Views.Keycode.ButtonB)
+                _giftDetailTcs?.TrySetResult(false);
+            return;
+        }
+
         if (ReceivedOverlay.IsVisible)
         {
             if (keyCode == Android.Views.Keycode.ButtonB)
@@ -334,6 +675,12 @@ public partial class MysteryGiftDBPage : ContentPage
         switch (keyCode)
         {
             case Android.Views.Keycode.ButtonB:
+                // 真双屏下屏还停在浮层（如「已领取的礼物」）时，B 先收浮层，不整个退页
+                if (Services.BottomScreen.IsRealDual && Services.BottomScreenState.Kind == BottomKind.Sheet)
+                {
+                    PushBottomGift();
+                    break;
+                }
                 _ = Shell.Current.GoToAsync(".."); break;
 
             case Android.Views.Keycode.DpadUp:
@@ -506,6 +853,7 @@ public partial class MysteryGiftDBPage : ContentPage
         _gpIndex = -1;
         _topIndex = 0;   // 筛选后列表从顶部开始，转屏时别把旧位置还原回来
         GiftList.ItemsSource = _filtered;
+        PushBottomGift();
     }
 
     private void OnFilterChanged(object sender, EventArgs e) => ApplyFilter();
@@ -525,7 +873,7 @@ public partial class MysteryGiftDBPage : ContentPage
         var sav = _session.ActiveSave;
         if (sav is null)
         {
-            await DisplayAlertAsync("没有存档", "请先在首页加载一个存档，再来接收礼物。", "OK");
+            await ShowGiftDetailAsync("没有存档", "请先在首页加载一个存档，再来接收礼物。");
             return;
         }
 
@@ -535,40 +883,40 @@ public partial class MysteryGiftDBPage : ContentPage
         // 只有「数据卡」（直接来自 .wc7/.pcd 等文件）才能写进礼物槽
         if (gift is not DataMysteryGift dataGift)
         {
-            await DisplayAlertAsync("无法写入", detail + "\n这一类卡片没有可写入的原始数据，暂时不能写进礼物槽。", "OK");
+            await ShowGiftDetailAsync("无法写入",
+                detail + "\n这一类卡片没有可写入的原始数据，暂时不能写进礼物槽。");
             return;
         }
 
         // 第八/九世代没有可写礼物槽
         if (!TryGetStorage(sav, out var storage, out var slotError))
         {
-            await DisplayAlertAsync(gift.CardTitle, detail + "\n\n" + slotError, "OK");
+            await ShowGiftDetailAsync(gift.CardTitle, detail + "\n\n" + slotError);
             return;
         }
 
         if (!CardTypeSupported(storage, dataGift, out var expected))
         {
-            await DisplayAlertAsync("卡片格式不匹配",
-                $"{detail}\n这张卡是 {gift.GetType().Name} 格式，当前存档的礼物槽只接受 {expected}。\n跨世代的卡不能直接写入礼物槽。",
-                "OK");
+            await ShowGiftDetailAsync("卡片格式不匹配",
+                $"{detail}\n这张卡是 {gift.GetType().Name} 格式，当前存档的礼物槽只接受 {expected}。\n跨世代的卡不能直接写入礼物槽。");
             return;
         }
 
         int freeSlot = FindEmptyGiftSlot(storage);
         if (freeSlot < 0)
         {
-            await DisplayAlertAsync("礼物槽已满",
-                "当前存档的礼物槽已经装满。\n可以先在「我接收的礼物」里删掉不需要的卡，再来接收。", "OK");
+            await ShowGiftDetailAsync("礼物槽已满",
+                "当前存档的礼物槽已经装满。\n可以先在「我接收的礼物」里删掉不需要的卡，再来接收。");
             return;
         }
 
         if (GiftAlreadyPresent(storage, gift, out var existingIndex))
             detail += $"\n\n提示：礼物槽第 {existingIndex + 1} 格里已经有这张卡。";
 
-        var confirm = await DisplayAlertAsync(gift.CardTitle,
+        var confirm = await ShowGiftDetailAsync(gift.CardTitle,
             detail +
             $"\n\n接收后会写入礼物槽第 {freeSlot + 1} 格。\n回游戏里打开神秘礼物 / 找配信员领取，宝可梦由游戏生成。",
-            "接收礼物", "取消");
+            "接收礼物", true);
         if (!confirm) return;
 
         int writtenSlot = -1;
@@ -593,34 +941,75 @@ public partial class MysteryGiftDBPage : ContentPage
             switch (result)
             {
                 case SaveWriteResult.Written when writtenSlot >= 0:
-                    await DisplayAlertAsync("已接收",
-                        $"已写入礼物槽第 {writtenSlot + 1} 格，存档已保存。\n回游戏里打开神秘礼物 / 找配信员领取。",
-                        "OK");
+                    await ShowGiftDetailAsync("已接收",
+                        $"已写入礼物槽第 {writtenSlot + 1} 格，存档已保存。\n回游戏里打开神秘礼物 / 找配信员领取。");
                     break;
 
                 case SaveWriteResult.MergedIntoLatest when writtenSlot >= 0:
-                    await DisplayAlertAsync("已接收（含并最新进度）",
+                    await ShowGiftDetailAsync("已接收（含并最新进度）",
                         "检测到你在游戏里已经保存过比软件更新的存档。\n" +
-                        $"本次只把「礼物槽第 {writtenSlot + 1} 格」合并进最新存档，其它进度没有被覆盖。\n回游戏里领取即可。",
-                        "OK");
+                        $"本次只把「礼物槽第 {writtenSlot + 1} 格」合并进最新存档，其它进度没有被覆盖。\n回游戏里领取即可。");
                     break;
 
                 case SaveWriteResult.NoUri:
-                    await DisplayAlertAsync("无法写入",
-                        "找不到原存档文件位置（可能是从压缩包加载的存档）。\n请在首页导出存档后再试。", "OK");
+                    await ShowGiftDetailAsync("无法写入",
+                        "找不到原存档文件位置（可能是从压缩包加载的存档）。\n请在首页导出存档后再试。");
                     break;
 
                 default:
-                    await DisplayAlertAsync("无法写入",
-                        "存档已被游戏更新且无法解析，或礼物槽已满。\n请回首页重新加载存档后再试。", "OK");
+                    await ShowGiftDetailAsync("无法写入",
+                        "存档已被游戏更新且无法解析，或礼物槽已满。\n请回首页重新加载存档后再试。");
                     break;
             }
         }
         catch (Exception ex)
         {
-            await DisplayAlertAsync("接收失败，存档未改动", ex.Message, "OK");
+            await ShowGiftDetailAsync("接收失败，存档未改动", ex.Message);
         }
     }
+
+    // ──────────────────────────────────────────────
+    //  礼物卡详情面板（样式同宝可梦详情卡；竖屏/横屏/双屏共用，双屏时挂上屏）
+    // ──────────────────────────────────────────────
+
+    private TaskCompletionSource<bool>? _giftDetailTcs;
+
+    private async Task<bool> ShowGiftDetailAsync(string title, string body,
+                                                 string okText = "知道了", bool canCancel = false)
+    {
+        GiftDetailTitle.Text          = title;
+        GiftDetailBody.Text           = body;
+        GiftDetailOkLabel.Text        = okText;
+        GiftDetailOkBtn.IsVisible     = canCancel;       // 纯提示时只留 ✕
+        GiftDetailCancelBtn.IsVisible = canCancel;
+
+        _giftDetailTcs?.TrySetResult(false);
+        _giftDetailTcs = new TaskCompletionSource<bool>();
+
+        // 7-3 定稿：竖屏 / 横屏统一用这一块居中悬浮面板，彻底不用系统弹窗。
+        ReturnOverlayHome(GiftDetailOverlay, rowSpan: 6, columnSpan: 2);
+        GiftDetailPanel.MaximumWidthRequest  = 360;   // XAML 原值
+        GiftDetailPanel.MaximumHeightRequest = 460;
+        GiftDetailPanel.Margin = new Thickness(0);
+
+        GiftDetailOverlay.IsVisible = true;
+
+        var result = await _giftDetailTcs.Task;
+
+        GiftDetailOverlay.IsVisible = false;
+        return result;
+    }
+
+    private void OnGiftDetailOkTapped(object? sender, TappedEventArgs e)
+        => _giftDetailTcs?.TrySetResult(true);
+
+    private void OnGiftDetailCancelTapped(object? sender, TappedEventArgs e)
+        => _giftDetailTcs?.TrySetResult(false);
+
+    private void OnGiftDetailBackdropTapped(object? sender, TappedEventArgs e)
+        => _giftDetailTcs?.TrySetResult(false);
+
+    private void OnGiftDetailPanelTapped(object? sender, TappedEventArgs e) { }
 
     // ──────────────────────────────────────────────
     //  礼物槽读写
@@ -704,7 +1093,67 @@ public partial class MysteryGiftDBPage : ContentPage
         }
 
         BuildReceivedRows(sav, storage);
+
+        // 真双屏：下屏是独立窗口，挂在上屏的浮层在下屏看不见也点不到。
+        // 定稿 7-4：「我接收的礼物」浮层落「下屏」——在下屏窗口按同一份数据重建。
+        if (Services.BottomScreen.IsRealDual)
+        {
+            PushReceivedSheet(sav, storage);
+            ReceivedOverlay.IsVisible = false;
+            return;
+        }
+
+        // 7-4 定稿：单屏用居中悬浮卡片（高度随内容）。
+        // 高度上限交给 XAML：面板不设 MaximumHeightRequest（默认 PositiveInfinity），
+        // 由 ReceivedScroll 的 MaximumHeightRequest=420 封顶。切勿给面板赋 -1 之类的负值，
+        // 负值会让竖向测量约束溢出成 2^24，面板变成一千六百多万像素高、居中后整块飘到屏幕外。
+        ReturnOverlayHome(ReceivedOverlay, rowSpan: 6, columnSpan: 2);
         ReceivedOverlay.IsVisible = true;
+    }
+
+    /// <summary>
+    /// 真双屏：把「我接收的礼物」推成下屏浮层。行文案与上屏那张卡逐字一致，
+    /// 点一行＝上屏点一行（删除该卡，仍走带确认的 <see cref="DeleteReceivedGiftAsync"/>）。
+    /// </summary>
+    private void PushReceivedSheet(SaveFile sav, IMysteryGiftStorage storage)
+    {
+        var rows  = new List<BottomSheetRow>();
+        var slots = new List<int>();
+        for (int i = 0; i < storage.GiftCountMax; i++)
+        {
+            var card = storage.GetMysteryGift(i);
+            if (card.IsEmpty) continue;
+
+            string title, sub;
+            if (card is MysteryGift m)
+            {
+                title = m.CardHeader;
+                sub = m.IsEntity && m.Species > 0
+                    ? $"{SpeciesName(m.Species)} Lv.{m.Level} · Gen {m.Generation}"
+                    : $"道具礼物 · Gen {m.Generation}";
+            }
+            else
+            {
+                title = $"第 {i + 1} 格";
+                sub   = "无法识别的卡片";
+            }
+
+            rows.Add(new BottomSheetRow { Text = $"{i + 1}. {title}", Sub = sub });
+            slots.Add(i);
+        }
+
+        BottomScreenState.ToSheet(new BottomSheetModel
+        {
+            Title = $"我接收的礼物（{rows.Count}）",
+            Note  = $"{sav.Version} · 礼物槽 {storage.GiftCountMax} 格，点一行可删除",
+            Rows  = rows,
+            OnPick = i =>
+            {
+                if ((uint)i >= (uint)slots.Count) return;
+                _ = DeleteReceivedGiftAsync(slots[i]);
+            },
+            OnDismiss = () => PushBottomGift(),
+        });
     }
 
     private void OnReceivedCloseTapped(object? sender, TappedEventArgs e)
@@ -834,7 +1283,12 @@ public partial class MysteryGiftDBPage : ContentPage
 
         var latest = _session.ActiveSave;
         if (latest is not null && TryGetStorage(latest, out var refreshed, out _))
+        {
             BuildReceivedRows(latest, refreshed);
+            // 真双屏：浮层在下屏，删完按下屏新数据重推（否则还显示已删掉那一行）
+            if (Services.BottomScreen.IsRealDual && Services.BottomScreenState.Kind == Services.BottomKind.Sheet)
+                PushReceivedSheet(latest, refreshed);
+        }
     }
 
     private static Color Res(string key, string fallback)

@@ -43,6 +43,24 @@ public static class GamepadRouter
     /// <summary>Called by MainActivity when the right stick crosses the scroll threshold.</summary>
     public static void DispatchBoxScroll(int direction) => BoxScrollRequested?.Invoke(direction);
 
+    // ── 徽章入口（触屏徽章＝按同一个键，不再直调页面方法）──────────────
+    // 徽章只是"多一个入口"：按下/抬起都走 Dispatch，与手柄、键盘走完全同一套页面逻辑。
+    // 需要长按语义的键（A：短按抓放、长按开详情）必须用 Press + Release；
+    // 一次性的键（Y / B / Start / Select / X）用 Tap 即可。
+
+    /// <summary>按下：等价于手柄按下该键（不抬起）。</summary>
+    public static void Press(Keycode keyCode) => Dispatch(keyCode, KeyEventActions.Down);
+
+    /// <summary>抬起：等价于手柄松开该键。</summary>
+    public static void Release(Keycode keyCode) => Dispatch(keyCode, KeyEventActions.Up);
+
+    /// <summary>点一下：等于按下 + 抬起。</summary>
+    public static void Tap(Keycode keyCode)
+    {
+        Dispatch(keyCode, KeyEventActions.Down);
+        Dispatch(keyCode, KeyEventActions.Up);
+    }
+
     /// <summary>
     /// ①-04 降级方案：当前页面对这个键没有绑定动作时由页面调用。
     /// 只记诊断日志（标记为未绑定），不改变「有订阅就吞键」的既有行为。

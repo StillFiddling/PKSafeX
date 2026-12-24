@@ -4,6 +4,7 @@
              xmlns:skia="clr-namespace:SkiaSharp.Views.Maui.Controls;assembly=SkiaSharp.Views.Maui.Controls"
              xmlns:theme="clr-namespace:PKHeX.Mobile.Theme"
              xmlns:svc="clr-namespace:PKHeX.Mobile.Services"
+             xmlns:controls="clr-namespace:PKHeX.Mobile.Controls"
              x:Class="PKHeX.Mobile.Pages.GamePage"
              Shell.NavBarIsVisible="False"
              BackgroundColor="{DynamicResource ThPageBg}">
@@ -324,63 +325,33 @@
         <!-- ══════════════════════════════════════════════════════ -->
         <!--  BOTTOM SCREEN — box grid / items                    -->
         <!-- ══════════════════════════════════════════════════════ -->
-        <Grid x:Name="BottomGrid" Grid.Row="1" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto"
+        <Grid x:Name="BottomGrid" Grid.Row="1" RowDefinitions="Auto,Auto,*,Auto,Auto"
               BackgroundColor="{DynamicResource ThPageBg}"
               IsClippedToBounds="True">
 
-            <!-- Compact trainer strip — phone single-screen only, hidden on Thor -->
-            <Grid x:Name="PhoneTrainerStrip" Grid.Row="0" IsVisible="False"
-                  ColumnDefinitions="Auto,12,*,Auto"
-                  Padding="14,10,10,6"
+            <!-- 底部：存档入口 + 银行入口（由顶部移下来，压在徽章按键行之上） -->
+            <Grid x:Name="PhoneSaveBar" Grid.Row="3" IsVisible="False"
+                  ColumnDefinitions="*,Auto" ColumnSpacing="10"
+                  Padding="12,4,12,6"
                   BackgroundColor="{DynamicResource ThTopScreenBg}">
-                <Grid.GestureRecognizers>
-                    <TapGestureRecognizer Tapped="OnSaveChipTapped" />
-                </Grid.GestureRecognizers>
 
-                <Border Grid.Column="0" StrokeShape="RoundRectangle 9"
-                        Stroke="#0FFFFFFF" StrokeThickness="1"
-                        WidthRequest="58" HeightRequest="58" VerticalOptions="Center">
-                    <Border.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                            <GradientStop Color="#26394880" Offset="0" />
-                            <GradientStop Color="#1AA78BFA" Offset="1" />
-                        </LinearGradientBrush>
-                    </Border.Background>
-                    <Image x:Name="PhoneGameIcon"
-                           WidthRequest="58" HeightRequest="58"
-                           HorizontalOptions="Center" VerticalOptions="Center"
-                           Aspect="AspectFill" />
-                </Border>
+                <controls:SaveChipView x:Name="PhoneSaveChip" HorizontalOptions="Start"
+                                       VerticalOptions="Center" />
 
-                <VerticalStackLayout Grid.Column="2" VerticalOptions="Center" Spacing="3">
-                    <Label x:Name="PhoneTrainerName"
-                           FontFamily="NunitoExtraBold" FontSize="22"
-                           TextColor="{DynamicResource ThTextPrimary}" MaxLines="1"
-                           LineBreakMode="TailTruncation" />
-                    <Label x:Name="PhoneGameLabel"
-                           FontFamily="Nunito" FontSize="12"
-                           TextColor="{DynamicResource ThTextSecondary}" MaxLines="1"
-                           LineBreakMode="TailTruncation" />
-                </VerticalStackLayout>
-
-                <!-- 右上角：银行 ▸（与银行页的箱子 ▸ 呼应） -->
-                <Border Grid.Column="3" x:Name="PhoneToBankBtn" StrokeShape="RoundRectangle 8"
+                <Border Grid.Column="1" x:Name="PhoneToBankBtn2" StrokeShape="RoundRectangle 8"
                         BackgroundColor="{DynamicResource ThNavBtnBg}"
                         Stroke="{DynamicResource ThNavBtnStroke}" StrokeThickness="1"
-                        Padding="12,10" VerticalOptions="Center">
+                        Padding="12,10" HeightRequest="46" VerticalOptions="Center">
                     <Border.GestureRecognizers>
                         <TapGestureRecognizer Tapped="OnToBankTapped" />
                     </Border.GestureRecognizers>
                     <Label Text="{x:Static svc:UiText.BankArrow}" FontFamily="NunitoBold" FontSize="12"
                            TextColor="White" HorizontalOptions="Center" VerticalOptions="Center" />
                 </Border>
-
-                <!-- 旧的箱子计数（保留控件，隐藏） -->
-                <Label x:Name="PhoneBoxLabel" IsVisible="False" Text="1" />
             </Grid>
 
             <!-- Box navigation header -->
-            <Grid x:Name="BoxNavRow" Grid.Row="2" ColumnDefinitions="Auto,*,Auto"
+            <Grid x:Name="BoxNavRow" Grid.Row="0" ColumnDefinitions="Auto,*,Auto"
                   Padding="16,12,16,8">
                 <!-- L button -->
                 <Border x:Name="PrevBoxBtn" StrokeShape="RoundRectangle 10"
@@ -422,7 +393,7 @@
             </Grid>
 
             <!-- Search bar（竖屏：整行；横屏：改作画布左上角的固定宽浮层，见 ApplyPhoneLayout） -->
-            <Border x:Name="BoxSearchRow" Grid.Row="3"
+            <Border x:Name="BoxSearchRow" Grid.Row="1"
                     StrokeShape="RoundRectangle 10"
                     BackgroundColor="{DynamicResource ThCardBg}"
                     Stroke="{DynamicResource ThNavBtnStroke}" StrokeThickness="1"
@@ -452,15 +423,32 @@
             </Border>
 
             <!-- Box canvas -->
-            <skia:SKCanvasView Grid.Row="4"
+            <skia:SKCanvasView Grid.Row="2"
                                x:Name="BoxCanvas"
                                PaintSurface="OnBoxPaintSurface"
                                EnableTouchEvents="True"
                                Touch="OnBoxTouch">
             </skia:SKCanvasView>
 
+            <!-- 双屏 1.4：上屏左侧 3 行信息条（编号 / 名字 / 等级），叠在格子上层、不参与行测量 -->
+            <VerticalStackLayout x:Name="DualInfoCol" Grid.Row="2" IsVisible="False" ZIndex="9"
+                                 Spacing="0" Margin="12,0,0,0"
+                                 HorizontalOptions="Start" VerticalOptions="Center"
+                                 InputTransparent="True">
+                <Label x:Name="DualInfoNum"
+                       FontFamily="Nunito" FontSize="10"
+                       TextColor="{DynamicResource ThTextSecondary}" />
+                <Label x:Name="DualInfoName"
+                       FontFamily="NunitoBold" FontSize="10" MaxLines="1"
+                       LineBreakMode="TailTruncation"
+                       TextColor="{DynamicResource ThTextPrimary}" />
+                <Label x:Name="DualInfoLevel"
+                       FontFamily="Nunito" FontSize="9"
+                       TextColor="{DynamicResource ThTextSecondary}" />
+            </VerticalStackLayout>
+
             <!-- 横屏专用：放大镜（浮在画布左上角、正好落在 ◀▶ 行下方，不占格子高度） -->
-            <Border x:Name="BoxSearchBtn" Grid.Row="4" IsVisible="False" ZIndex="9"
+            <Border x:Name="BoxSearchBtn" Grid.Row="2" IsVisible="False" ZIndex="9"
                     StrokeShape="RoundRectangle 10"
                     HorizontalOptions="Start" VerticalOptions="Start"
                     BackgroundColor="{DynamicResource ThCardBg}"
@@ -475,7 +463,7 @@
             </Border>
 
             <!-- Info bar（两行：上行信息、下行提示按键，竖屏不挤在一起） -->
-            <Grid Grid.Row="5" x:Name="InfoBarGrid" ColumnDefinitions="*" RowDefinitions="Auto,Auto" RowSpacing="6" Padding="16,8,16,12">
+            <Grid Grid.Row="4" x:Name="InfoBarGrid" ColumnDefinitions="*" RowDefinitions="Auto,Auto" RowSpacing="6" Padding="16,8,16,12">
                 <!-- Slot info -->
                 <HorizontalStackLayout Spacing="4" VerticalOptions="Center">
                     <Label x:Name="InfoSpeciesNum"
@@ -493,7 +481,7 @@
             </Grid>
 
             <!-- 横屏：点画布空白收起搜索浮层（保留过滤），不打断选格 -->
-            <BoxView x:Name="LsSearchDismiss" Grid.Row="4" IsVisible="False" ZIndex="10"
+            <BoxView x:Name="LsSearchDismiss" Grid.Row="2" IsVisible="False" ZIndex="10"
                      BackgroundColor="#01000000">
                 <BoxView.GestureRecognizers>
                     <TapGestureRecognizer Tapped="OnSearchOverlayDismissTapped" />
@@ -501,42 +489,30 @@
             </BoxView>
 
             <!-- 横屏单栏底栏：左存档/训练家（可点切换）、中间功能徽章、右侧「银行 ▸」导航 -->
-            <Grid x:Name="LsBottomBar" Grid.Row="5" IsVisible="False"
-                  ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10"
+            <!-- 三件叠在同一格、各靠对齐定位 —— 徽章因此永远是屏幕正中间，不被左右两件推偏 -->
+            <Grid x:Name="LsBottomBar" Grid.Row="3" IsVisible="False"
                   Padding="12,4,12,8"
                   BackgroundColor="{DynamicResource ThTopScreenBg}">
 
-                <HorizontalStackLayout x:Name="LsSaveChip" Spacing="8" VerticalOptions="Center">
-                    <HorizontalStackLayout.GestureRecognizers>
-                        <TapGestureRecognizer Tapped="OnSaveChipTapped" />
-                    </HorizontalStackLayout.GestureRecognizers>
-                    <Image x:Name="LsGameIcon" WidthRequest="26" HeightRequest="26" Aspect="AspectFill" />
-                    <VerticalStackLayout Spacing="1" VerticalOptions="Center">
-                        <Label x:Name="LsTrainerName" FontFamily="NunitoExtraBold" FontSize="14"
-                               TextColor="{DynamicResource ThTextPrimary}"
-                               MaxLines="1" LineBreakMode="TailTruncation" />
-                        <Label x:Name="LsGameLabel" FontFamily="Nunito" FontSize="10"
-                               TextColor="{DynamicResource ThTextSecondary}"
-                               MaxLines="1" LineBreakMode="TailTruncation" />
-                    </VerticalStackLayout>
-                    <Label Text="▾" FontSize="12" TextColor="{DynamicResource ThTextHint}"
-                           VerticalOptions="Center" />
-                </HorizontalStackLayout>
+                <controls:SaveChipView x:Name="LsSaveChip" ZIndex="2"
+                                       VerticalOptions="Center" HorizontalOptions="Start" />
 
-                <!-- 徽章居中：窄屏放不下时横向滚动，不挤掉左右两端 -->
-                <ScrollView Grid.Column="1" Orientation="Horizontal"
+                <!-- 徽章居中：与左右两端互不挤占，居中口径是整屏而不是中间那一列 -->
+                <ScrollView Orientation="Horizontal" ZIndex="1"
                             HorizontalScrollBarVisibility="Never"
+                            HorizontalOptions="Center"
                             VerticalOptions="Center">
                     <HorizontalStackLayout x:Name="LsHints" Spacing="6"
                                            HorizontalOptions="Center" VerticalOptions="Center" />
                 </ScrollView>
 
                 <!-- 横屏箱子页去掉了顶部银行入口，统一在底栏右侧给 -->
-                <Border x:Name="LsToBankBtn" Grid.Column="2"
+                <Border x:Name="LsToBankBtn" ZIndex="2"
+                        HorizontalOptions="End"
                         StrokeShape="RoundRectangle 8"
                         BackgroundColor="{DynamicResource ThNavBtnBg}"
                         Stroke="{DynamicResource ThNavBtnStroke}" StrokeThickness="1"
-                        Padding="12,8" VerticalOptions="Center">
+                        Padding="12,8" HeightRequest="46" VerticalOptions="Center">
                     <Border.GestureRecognizers>
                         <TapGestureRecognizer Tapped="OnToBankTapped" />
                     </Border.GestureRecognizers>
@@ -572,10 +548,10 @@
                     Stroke="{DynamicResource ThActionMenuStroke}"
                     StrokeThickness="1"
                     Padding="16,14,16,14">
-                <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+                <Grid x:Name="PhoneSheetRoot" RowDefinitions="Auto,*,Auto" RowSpacing="10">
 
                     <!-- Header: sprite + name/types/level -->
-                    <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                    <Grid x:Name="PhoneSheetHeader" Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                         <skia:SKCanvasView x:Name="PhoneSheetCanvas"
                                            WidthRequest="90" HeightRequest="90"
                                            PaintSurface="OnPhoneSheetSpritePaint"/>
@@ -600,7 +576,7 @@
 
                         <!-- 右上角竖排小按键：「抓起」已删除（触屏点格子即抓起，卡片里再放一枚容易误触）
                              → Y 叫声 / X 存入银行 / 放生（放生只走触屏 + 二次确认，不绑手柄） -->
-                        <VerticalStackLayout Grid.Column="2" Spacing="4"
+                        <VerticalStackLayout x:Name="PhoneSheetActionCol" Grid.Column="2" Spacing="4"
                                              VerticalOptions="Start" HorizontalOptions="End">
                             <Border x:Name="PhoneSheetCryBtn" StrokeShape="RoundRectangle 6"
                                     BackgroundColor="{DynamicResource ThHintBg}"
@@ -808,7 +784,7 @@
                                 </Grid>
                             </VerticalStackLayout>
 
-                            <!-- 区块 3：详情（特性 / 道具 / 性别 / 球种，2 列 2 行） -->
+                            <!-- 区块 3：详情（特性 / 道具 / 性别 / 球种，2×2 卡片；每张卡内左字段名 / 右内容） -->
                             <VerticalStackLayout x:Name="PhoneSheetInfoView" Spacing="6">
                                 <Label Text="详情" FontFamily="NunitoBold" FontSize="9"
                                        TextColor="{DynamicResource ThTextDim}" CharacterSpacing="1.2"/>
@@ -818,48 +794,52 @@
                                             BackgroundColor="{DynamicResource ThMoveRowBg}"
                                             Stroke="{DynamicResource ThMoveRowStroke}" StrokeThickness="1"
                                             Padding="8,7">
-                                        <VerticalStackLayout Spacing="2">
-                                            <Label Text="特性" FontFamily="NunitoBold" FontSize="9"
-                                                   TextColor="{DynamicResource ThTextSecondary}"/>
-                                            <Label x:Name="PhoneInfoAbility" FontFamily="NunitoBold" FontSize="12"
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                            <Label Grid.Column="0" Text="特性" FontFamily="NunitoBold" FontSize="9"
+                                                   TextColor="{DynamicResource ThTextSecondary}" VerticalOptions="Center"/>
+                                            <Label x:Name="PhoneInfoAbility" Grid.Column="1" FontFamily="NunitoBold" FontSize="12"
                                                    TextColor="{DynamicResource ThTextPrimary}"
+                                                   VerticalOptions="Center"
                                                    MaxLines="1" LineBreakMode="TailTruncation"/>
-                                        </VerticalStackLayout>
+                                        </Grid>
                                     </Border>
                                     <Border Grid.Row="0" Grid.Column="1" StrokeShape="RoundRectangle 10"
                                             BackgroundColor="{DynamicResource ThMoveRowBg}"
                                             Stroke="{DynamicResource ThMoveRowStroke}" StrokeThickness="1"
                                             Padding="8,7">
-                                        <VerticalStackLayout Spacing="2">
-                                            <Label Text="道具" FontFamily="NunitoBold" FontSize="9"
-                                                   TextColor="{DynamicResource ThTextSecondary}"/>
-                                            <Label x:Name="PhoneInfoItem" FontFamily="NunitoBold" FontSize="12"
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                            <Label Grid.Column="0" Text="道具" FontFamily="NunitoBold" FontSize="9"
+                                                   TextColor="{DynamicResource ThTextSecondary}" VerticalOptions="Center"/>
+                                            <Label x:Name="PhoneInfoItem" Grid.Column="1" FontFamily="NunitoBold" FontSize="12"
                                                    TextColor="{DynamicResource ThTextPrimary}"
+                                                   VerticalOptions="Center"
                                                    MaxLines="1" LineBreakMode="TailTruncation"/>
-                                        </VerticalStackLayout>
+                                        </Grid>
                                     </Border>
                                     <Border Grid.Row="1" Grid.Column="0" StrokeShape="RoundRectangle 10"
                                             BackgroundColor="{DynamicResource ThMoveRowBg}"
                                             Stroke="{DynamicResource ThMoveRowStroke}" StrokeThickness="1"
                                             Padding="8,7">
-                                        <VerticalStackLayout Spacing="2">
-                                            <Label Text="性别" FontFamily="NunitoBold" FontSize="9"
-                                                   TextColor="{DynamicResource ThTextSecondary}"/>
-                                            <Label x:Name="PhoneInfoGender" FontFamily="NunitoBold" FontSize="12"
-                                                   TextColor="{DynamicResource ThTextPrimary}"/>
-                                        </VerticalStackLayout>
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                            <Label Grid.Column="0" Text="性别" FontFamily="NunitoBold" FontSize="9"
+                                                   TextColor="{DynamicResource ThTextSecondary}" VerticalOptions="Center"/>
+                                            <Label x:Name="PhoneInfoGender" Grid.Column="1" FontFamily="NunitoBold" FontSize="12"
+                                                   TextColor="{DynamicResource ThTextPrimary}"
+                                                   VerticalOptions="Center"/>
+                                        </Grid>
                                     </Border>
                                     <Border Grid.Row="1" Grid.Column="1" StrokeShape="RoundRectangle 10"
                                             BackgroundColor="{DynamicResource ThMoveRowBg}"
                                             Stroke="{DynamicResource ThMoveRowStroke}" StrokeThickness="1"
                                             Padding="8,7">
-                                        <VerticalStackLayout Spacing="2">
-                                            <Label Text="球种" FontFamily="NunitoBold" FontSize="9"
-                                                   TextColor="{DynamicResource ThTextSecondary}"/>
-                                            <Label x:Name="PhoneInfoBall" FontFamily="NunitoBold" FontSize="12"
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                            <Label Grid.Column="0" Text="球种" FontFamily="NunitoBold" FontSize="9"
+                                                   TextColor="{DynamicResource ThTextSecondary}" VerticalOptions="Center"/>
+                                            <Label x:Name="PhoneInfoBall" Grid.Column="1" FontFamily="NunitoBold" FontSize="12"
                                                    TextColor="{DynamicResource ThTextPrimary}"
+                                                   VerticalOptions="Center"
                                                    MaxLines="1" LineBreakMode="TailTruncation"/>
-                                        </VerticalStackLayout>
+                                        </Grid>
                                     </Border>
                                 </Grid>
                             </VerticalStackLayout>
@@ -882,6 +862,14 @@
                     </Border>
                 </Grid>
             </Border>
+
+            <!-- 双屏 1.4：上屏详情只做展示；盖一层透明点击捕获层，点击卡片不退出详情，只挡住触摸穿透到格子 -->
+            <BoxView x:Name="DualDetailTapCatcher" IsVisible="False" BackgroundColor="#01000000"
+                     InputTransparent="False">
+                <BoxView.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnDualDetailTapCatcherTapped"/>
+                </BoxView.GestureRecognizers>
+            </BoxView>
         </Grid>
 
         <!-- ══════════════════════════════════════════════════════ -->

@@ -12,9 +12,11 @@ public enum PkTheme { Dark, Light }
 /// </summary>
 public static class ThemeService
 {
-    public const string PrefKey = "app_theme";
+    // 1.4.0：默认主题改为浅色。键名同步换到 v2，保证老测试包覆盖安装后也按浅色起步
+    // （旧键里的深色偏好不再沿用；用户在设置里拨一次开关即写回本键）。
+    public const string PrefKey = "app_theme_v2";
 
-    public static PkTheme Current { get; private set; } = PkTheme.Dark;
+    public static PkTheme Current { get; private set; } = PkTheme.Light;
 
     /// <summary>Fired on the main thread after the theme dictionary is swapped.</summary>
     public static event Action? ThemeChanged;
@@ -48,7 +50,7 @@ public static class ThemeService
     /// <summary>Call once at startup before any page loads. Does not fire ThemeChanged.</summary>
     public static void ApplyOnStartup()
     {
-        var saved = (PkTheme)Preferences.Default.Get(PrefKey, (int)PkTheme.Dark);
+        var saved = (PkTheme)Preferences.Default.Get(PrefKey, (int)PkTheme.Light);
         Current = saved;
         SwapDictionary(saved);
     }

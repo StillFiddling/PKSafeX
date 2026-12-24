@@ -175,6 +175,11 @@ public partial class DexPage : ContentPage
         _session   = session;
         InitializeComponent();
 
+        // 右栏存档 chip 与礼物页共用同一个控件，点击弹同一个存档浮层
+        RailSaveChip.Tapped += (_, _) => OpenSaveSwitcher();
+        // 顶部存档 chip 同控件同行为
+        TopSaveChip.Tapped  += (_, _) => OpenSaveSwitcher();
+
         // 右栏出现/收起会让画布尺寸在转屏后再次变化，此时上一帧算的锚点已对应错误几何
         DexCanvas.SizeChanged += OnCanvasSizeChanged;
 
@@ -189,58 +194,174 @@ public partial class DexPage : ContentPage
 
     // ── Lifecycle ──────────────────────────────────────────────────────────────
 
-    // ── 双屏模拟：整页缩进上屏 16:9，下屏留空（1.4.0 比例测试） ──
-    private readonly DualScreenSinglePageHost _dualHost = new();
-
     /// <summary>
-    /// 双屏模拟：图鉴整页按「手机横屏逻辑宽 814」布局后整体等比缩进上屏 16:9，下屏 4:3 空屏。
-    /// 尺寸由 Window 算（不用页面瞬时尺寸），并且每次尺寸变化都重算，避免停在转场中间值上。
+    /// 真双屏（副屏窗口开着）：主窗口只放图鉴网格铺满，右栏整块归副屏窗口的下屏页。
     /// </summary>
-    private void ApplyDexDualFrame(double width = 0, double height = 0)
+    private void ApplyDexRealDualLayout()
     {
-        if (!AppFlags.DualScreenTest) return;
-
-        _dualHost.Rail = SideRail;      // 右栏整块下沉到下屏
-        ApplyRailTwoColumn(true);       // 下屏：左上图鉴 / 左下存档切换 / 右侧图鉴信息
-
-        // 上屏按横屏排（顶/底栏折进右栏、画布吃满），右栏已经在下屏了
-        if (_landscape != true) ApplyOrientationLayout(true);
-
-        if (_dualHost.BottomHeight <= 0)
-            DiagLog.Add($"[DUAL] DexPage first onSize {width:F0}x{height:F0} page={Width:F0}x{Height:F0} win={Window?.Width:F0}x{Window?.Height:F0}");
-        _dualHost.Apply(this, width, height);
-
-        if (_saveSwitcher is not null) _dualHost.AttachOverlay(_saveSwitcher);
+        ApplyRailTwoColumn(false);
+        // 方向记为「横屏」：画布绘制里发现方向和记录不一致会再排一次，
+        // 那样会把右栏重新放回主窗口（真双屏时它属于副屏）。
+        _landscape = true;
+        ApplyOrientationLayout(true);                        // 上屏按横屏整页铺满（右栏由它按真双屏藏掉）
     }
 
     /// <summary>
-    /// 右栏两列排布（双屏下屏用）：
-    /// 左列 = 图鉴标题 + 存档切换；右列 = 选中的图鉴信息（名称/编号/属性）。
+    /// 右栏两列排布（双屏下屏用）。1.4.0 定稿：
+    /// 左列 = 图鉴标题（顶）+ 存档 chip（底，紧贴按键提示上方）；
+    /// 右列 = 物种名字/编号/捕捉状态（顶，与「图鉴」同一水平线）+ 属性（贴底）+ 上下撑满。
     /// 关掉双屏时恢复原单列，不影响原来的横屏窄栏。
     /// </summary>
     private void ApplyRailTwoColumn(bool dual)
     {
         if (RailGrid.ColumnDefinitions.Count < 2) return;
 
-        RailGrid.ColumnDefinitions[1].Width = dual
-            ? new GridLength(2, GridUnitType.Star)
-            : new GridLength(0);
+        // 双屏：左列吃剩余（标题 + 底部存档 chip），右列固定 112 = 物种信息块（原来吃满半屏，太宽）
+        RailGrid.ColumnDefinitions[0].Width = GridLength.Star;
+        RailGrid.ColumnDefinitions[1].Width = dual ? new GridLength(112) : new GridLength(0);
+
+        // 双屏：chip 宽度严格按文字走（Auto 列 + Start），不再被拉满列宽
+        RailSaveChip.HorizontalOptions = dual ? LayoutOptions.Start : LayoutOptions.Fill;
+
+        // 字号统一：下屏右栏原生 dp 显示，与上屏整页等比缩放后的视觉字号对齐，避免上下屏字差 1.5~2 倍。
+        // 1.4.0 基准统一（814 → 640）后，上屏内容的缩放比放大了 814/640 ≈ 1.272 倍，
+        // 下屏这几个定稿值同比跟进，保持原来上下屏的字号比例不变。横屏单屏一行不动。
+        const double RailFontK = 814.0 / 640.0;
+        RailTitleLabel.FontSize  = dual ? 7.5 * RailFontK : 16;
+        RailCaughtLabel.FontSize = dual ? 4.6 * RailFontK : 10;
+        RailDexNote.FontSize     = dual ? 4.1 * RailFontK : 9;
+        RailSpeciesName.FontSize = dual ? 6.0 * RailFontK : 13;
+        RailSpeciesNum.FontSize  = dual ? 4.6 * RailFontK : 10;
+        RailHintLabel.FontSize   = dual ? 7.0 * RailFontK : 8.5;   // 2026-12-15 定稿 7.0，按新基准换算
+
+        // 捕捉状态（见 X · 捕 Y / Z）：双屏时挪进物种块顶部，与名字/编号同一行区；关掉搬回标题块
+        MoveCaughtLabel(dual);
 
         if (dual)
         {
-            Grid.SetColumn(RailTitleBlock, 0);   Grid.SetRow(RailTitleBlock, 0);   Grid.SetRowSpan(RailTitleBlock, 1);
-            Grid.SetColumn(RailSaveChip,   0);   Grid.SetRow(RailSaveChip,   1);   Grid.SetRowSpan(RailSaveChip, 1);
-            Grid.SetColumn(RailSpeciesBlock, 1); Grid.SetRow(RailSpeciesBlock, 0); Grid.SetRowSpan(RailSpeciesBlock, 2);
-            Grid.SetColumn(RailHintLabel,  0);   Grid.SetColumnSpan(RailHintLabel, 2);
-            Grid.SetRow(RailHintLabel, 4);
+            // 双屏：4 行 = 提示 / 标题 / ★空白 / 存档 chip。必须先清空再重建 —— XAML 是 5 行（Auto,Auto,*,Auto,Auto），
+            // 只 Add 不清会把 * 留在第 2 行，chip 永远顶不到底；而且每跑一次布局还会再堆 4 行。
+            RailGrid.RowDefinitions.Clear();
+            if (RailGrid.RowDefinitions.Count != 4)
+            {
+                RailGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 0 提示
+                RailGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 1 图鉴标题
+                RailGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });   // 2 留白，把 chip 顶到底部
+                RailGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 3 存档 chip
+            }
+
+            Grid.SetColumn(RailHintLabel, 0);    Grid.SetColumnSpan(RailHintLabel, 2);
+            Grid.SetRow(RailHintLabel, 0);
+            RailHintLabel.Margin = new Thickness(0);
+            Grid.SetRow(RailTitleBlock, 1);      Grid.SetRowSpan(RailTitleBlock, 1);
+            Grid.SetColumn(RailTitleBlock, 0);   Grid.SetColumnSpan(RailTitleBlock, 1);
+            RailTitleBlock.VerticalOptions = LayoutOptions.Start;
+
+            // 存档 chip：左列最底（紧贴框底，提示仍在最上方）
+            Grid.SetRow(RailSaveChip, 3);        Grid.SetRowSpan(RailSaveChip, 1);
+            Grid.SetColumn(RailSaveChip, 0);     Grid.SetColumnSpan(RailSaveChip, 1);
+            RailSaveChip.Margin = new Thickness(0);
+            RailSaveChip.Compact = true;
+
+            // 物种块：右列，锚在右下角（不再从标题行撑到框顶），高度只随文字内容走
+            Grid.SetRow(RailSpeciesBlock, 1);    Grid.SetRowSpan(RailSpeciesBlock, 3);
+            Grid.SetColumn(RailSpeciesBlock, 1); Grid.SetColumnSpan(RailSpeciesBlock, 1);
+            RailSpeciesBlock.VerticalOptions = LayoutOptions.End;
+            ApplySpeciesBlockSplit(dual: true);
         }
         else
         {
-            Grid.SetColumn(RailTitleBlock, 0);   Grid.SetRow(RailTitleBlock, 0);   Grid.SetRowSpan(RailTitleBlock, 1);
-            Grid.SetColumn(RailSaveChip,   0);   Grid.SetRow(RailSaveChip,   1);   Grid.SetRowSpan(RailSaveChip, 1);
-            Grid.SetColumn(RailSpeciesBlock, 0); Grid.SetRow(RailSpeciesBlock, 3); Grid.SetRowSpan(RailSpeciesBlock, 1);
-            Grid.SetColumn(RailHintLabel,  0);   Grid.SetColumnSpan(RailHintLabel, 1);
+            // 横屏单屏：还原 XAML 里的 5 行排布，一行不动
+            if (RailGrid.RowDefinitions.Count != 5)
+            {
+                RailGrid.RowDefinitions.Clear();
+                RailGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                RailGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                RailGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
+                RailGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                RailGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            }
+
+            Grid.SetRow(RailTitleBlock, 0);      Grid.SetRowSpan(RailTitleBlock, 1);
+            Grid.SetColumn(RailTitleBlock, 0);   Grid.SetColumnSpan(RailTitleBlock, 1);
+            RailTitleBlock.VerticalOptions = LayoutOptions.Fill;
+
+            Grid.SetRow(RailSaveChip, 1);        Grid.SetRowSpan(RailSaveChip, 1);
+            Grid.SetColumn(RailSaveChip, 0);     Grid.SetColumnSpan(RailSaveChip, 1);
+            RailSaveChip.Margin = new Thickness(0, 10, 0, 0);
+            RailSaveChip.Compact = false;
+
+            Grid.SetRow(RailSpeciesBlock, 3);    Grid.SetRowSpan(RailSpeciesBlock, 1);
+            Grid.SetColumn(RailSpeciesBlock, 0); Grid.SetColumnSpan(RailSpeciesBlock, 1);
+            RailSpeciesBlock.VerticalOptions = LayoutOptions.Fill;
+            ApplySpeciesBlockSplit(dual: false);
+
+            Grid.SetColumn(RailHintLabel, 0);    Grid.SetColumnSpan(RailHintLabel, 1);
             Grid.SetRow(RailHintLabel, 4);
+            RailHintLabel.Margin = new Thickness(0, 8, 0, 0);
+        }
+    }
+
+    /// <summary>
+    /// 物种信息块内部排布（1.4.0 定稿，2026-12-15）：
+    /// 双屏 = 左右分栏（左：名字 / 编号 / 见·捕统计，右：属性胶囊），行全 Auto，
+    ///        整块靠右下角、高度只随文字走，不再「上名字下属性」地撑满框高；
+    /// 横屏单屏 = XAML 原样（名字编号在上、属性贴底），一行不动。
+    /// </summary>
+    private void ApplySpeciesBlockSplit(bool dual)
+    {
+        if (dual)
+        {
+            if (RailSpeciesBlock.ColumnDefinitions.Count != 2)
+            {
+                RailSpeciesBlock.ColumnDefinitions.Clear();
+                RailSpeciesBlock.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                RailSpeciesBlock.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            }
+
+            RailSpeciesBlock.RowDefinitions.Clear();
+            RailSpeciesBlock.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            RailSpeciesBlock.ColumnSpacing = 6;
+            RailSpeciesBlock.RowSpacing    = 0;
+
+            Grid.SetRow(RailSpeciesTop, 0);   Grid.SetColumn(RailSpeciesTop, 0);
+            Grid.SetRow(RailTypePills, 0);    Grid.SetColumn(RailTypePills, 1);
+            RailSpeciesTop.VerticalOptions = LayoutOptions.End;
+            RailTypePills.VerticalOptions  = LayoutOptions.End;
+        }
+        else
+        {
+            RailSpeciesBlock.ColumnDefinitions.Clear();
+            RailSpeciesBlock.RowDefinitions.Clear();
+            RailSpeciesBlock.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 名字/编号
+            RailSpeciesBlock.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });   // 留白，属性贴底
+            RailSpeciesBlock.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 属性
+            RailSpeciesBlock.ColumnSpacing = 0;
+            RailSpeciesBlock.RowSpacing    = 4;
+
+            Grid.SetRow(RailSpeciesTop, 0);   Grid.SetColumn(RailSpeciesTop, 0);
+            Grid.SetRow(RailTypePills, 2);    Grid.SetColumn(RailTypePills, 0);
+            RailSpeciesTop.VerticalOptions = LayoutOptions.Fill;
+            RailTypePills.VerticalOptions  = LayoutOptions.Fill;
+        }
+    }
+
+    /// <summary>双屏时把「见/捕」统计挪进物种块顶部，退出双屏搬回标题块（原位索引 1）。</summary>
+    private void MoveCaughtLabel(bool dual)
+    {
+        if (dual)
+        {
+            if (RailCaughtLabel.Parent == RailSpeciesTop) return;
+            (RailCaughtLabel.Parent as Layout)?.Remove(RailCaughtLabel);
+            RailCaughtLabel.Margin = new Thickness(0, 2, 0, 0);
+            RailSpeciesTop.Children.Insert(0, RailCaughtLabel);
+        }
+        else
+        {
+            if (RailCaughtLabel.Parent == RailTitleBlock) return;
+            (RailCaughtLabel.Parent as Layout)?.Remove(RailCaughtLabel);
+            RailCaughtLabel.Margin = new Thickness(0);
+            RailTitleBlock.Children.Insert(1, RailCaughtLabel);
         }
     }
 
@@ -249,10 +370,10 @@ public partial class DexPage : ContentPage
         base.OnSizeAllocated(width, height);
         if (width <= 0 || height <= 0) return;
 
-        // 双屏：屏框尺寸固定，不再让页面继续按整屏尺寸翻横竖屏
-        if (AppFlags.DualScreenTest)
+        // 真双屏：主窗口只放图鉴网格铺满，右栏归副屏窗口的下屏页
+        if (Services.BottomScreen.IsRealDual)
         {
-            ApplyDexDualFrame(width, height);
+            ApplyDexRealDualLayout();
             return;
         }
     }
@@ -260,7 +381,10 @@ public partial class DexPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
-        ApplyDexDualFrame();
+
+        // 真双屏：主窗口只放图鉴网格，右栏归副屏窗口
+        if (Services.BottomScreen.IsRealDual)
+            ApplyDexRealDualLayout();
 #if ANDROID
         GamepadRouter.KeyReceived -= OnGamepadKey;
         GamepadRouter.KeyReceived += OnGamepadKey;
@@ -337,16 +461,22 @@ public partial class DexPage : ContentPage
     /// <summary>横屏：隐藏顶栏/底栏、显示右栏，画布吃满整屏高度；竖屏反之。</summary>
     private void ApplyOrientationLayout(bool landscape)
     {
+        // 真双屏：右栏整块归副屏窗口里的下屏页，主窗口只留图鉴网格（画布吃满整宽）。
+        bool railHidden = Services.BottomScreen.IsRealDual;
+
+        // 右侧栏那一列：真双屏压成 0，其它情况按内容自适应
+        if (RootGrid.ColumnDefinitions.Count > 1)
+            RootGrid.ColumnDefinitions[1].Width = railHidden ? new GridLength(0) : GridLength.Auto;
         StopFling(requestPreload: false); // 转屏时速度/行号语义都变了，惯性作废
         HeaderBar.IsVisible = !landscape;
         FooterBar.IsVisible = !landscape;
-        SideRail.IsVisible  = landscape;
+        SideRail.IsVisible  = landscape && !railHidden;
 
-        // 横屏画布跨全部三行、只占第一列；竖屏回到中间一行、跨两列
+        // 横屏画布跨全部三行、只占第一列（真双屏跨两列吃满）；竖屏回到中间一行、跨两列
         Grid.SetRow(DexCanvas, landscape ? 0 : 1);
         Grid.SetRowSpan(DexCanvas, landscape ? 3 : 1);
         Grid.SetColumn(DexCanvas, 0);
-        Grid.SetColumnSpan(DexCanvas, landscape ? 1 : 2);
+        Grid.SetColumnSpan(DexCanvas, landscape && !railHidden ? 1 : 2);
 
         // 视口尺寸跟着变，预热窗口与滚动位置必须重算
         _preloadFirstRow = _preloadLastRow = int.MinValue;
@@ -1235,6 +1365,15 @@ public partial class DexPage : ContentPage
 
     private void OnGamepadKey(Android.Views.Keycode keyCode, Android.Views.KeyEventActions action)
     {
+        // 真双屏：下屏浮层（切换存档）开着时由浮层独占手柄键 —— 十字选、A 执行、B 关闭，其余键全吃。
+        // 不拦的话按键会穿透到底下的图鉴页（B 直接回首页）。放在最前面：单屏浮层分支在双屏下不会命中。
+        if (Services.BottomScreen.IsRealDual && BottomScreenState.Kind == BottomKind.Sheet)
+        {
+            if (action == Android.Views.KeyEventActions.Down)
+                MainThread.BeginInvokeOnMainThread(() => BottomScreenState.HandleSheetKey(keyCode));
+            return;
+        }
+
         // 存档浮层（Select / Y 打开）是最上层模态：十字选、A 切换、B 关闭，其余键全吃掉。
         // 与箱子页、银行页同一套逻辑：B 只关浮层，绝不回上一页。
         if (_saveSwitcher is { IsOpen: true })
@@ -1582,23 +1721,96 @@ public partial class DexPage : ContentPage
                 RailTypePills.Children.Add(MakeTypePill(t2));
             }
         }
+
+        PushBottomDex();
     }
+
+    /// <summary>
+    /// 推一份图鉴快照给下屏（方案 A：副屏窗口里的独立页面照着画）。
+    /// 只传文案和属性胶囊，不碰控件。
+    /// </summary>
+    private void PushBottomDex()
+    {
+        if (!Services.BottomScreen.IsRealDual) return;
+
+        var pills = new List<BottomPill>();
+        if (_progress is not null)
+        {
+            ushort species = (ushort)(_cursorSlot + 1);
+            var    state   = DexService.StateOf(_progress, species);
+            if (state >= DexState.Seen && species < _typeData.Length)
+            {
+                var (t1, t2) = _typeData[species];
+                pills.Add(new BottomPill
+                {
+                    Text  = t1 < _typeNames.Length ? _typeNames[t1] : "???",
+                    Color = t1 < _typePillColors.Length ? _typePillColors[t1] : Colors.Gray,
+                });
+                if (t2 != t1)
+                    pills.Add(new BottomPill
+                    {
+                        Text  = t2 < _typeNames.Length ? _typeNames[t2] : "???",
+                        Color = t2 < _typePillColors.Length ? _typePillColors[t2] : Colors.Gray,
+                    });
+            }
+        }
+
+        BottomScreenState.ToDex(new BottomDexModel
+        {
+            Title       = "图鉴",
+            Caught      = RailCaughtLabel.Text,
+            Note        = RailDexNote.IsVisible ? RailDexNote.Text : "",
+            SpeciesName = RailSpeciesName.Text,
+            SpeciesNum  = RailSpeciesNum.Text,
+            Pills       = pills,
+            SaveChip    = BottomSaveChipText(),
+            SaveName    = Controls.SaveChipView.NameFor(_session.ActiveSave),
+            SaveMeta    = Controls.SaveChipView.MetaFor(_session.ActiveSave),
+            SaveIcon    = Controls.SaveChipView.IconFor(_session.ActiveSave),
+            OnSaveChip  = BottomSaveChipTap,
+            OnBack      = BottomBack,
+        });
+    }
+
+    /// <summary>下屏 B：先收起图鉴自己的存档切换浮层，没有浮层才按页面返回（与手柄 B 同出口）。</summary>
+    internal void BottomBack()
+    {
+        if (_saveSwitcher is { IsOpen: true })
+        {
+            _saveRepeat.Stop();
+            _ = _saveSwitcher.HideAsync();
+            return;
+        }
+        _ = Shell.Current.GoToAsync("..");
+    }
+
+    /// <summary>下屏左列底部存档 chip 的文字（训练家 · 版本）。</summary>
+    private string BottomSaveChipText()
+    {
+        var sav = _session.ActiveSave;
+        return sav is null ? "" : $"{sav.OT} · {sav.Version}";
+    }
+
+    /// <summary>下屏点存档 chip → 图鉴页的存档切换浮层。</summary>
+    internal void BottomSaveChipTap() => OpenSaveSwitcher();
 
     private View MakeTypePill(int typeIndex)
     {
         string name  = typeIndex < _typeNames.Length      ? _typeNames[typeIndex]      : "???";
         var    color = typeIndex < _typePillColors.Length ? _typePillColors[typeIndex] : Colors.Gray;
+        // 真双屏：主窗口只剩上屏网格，属性胶囊按上屏（等比缩放后）的小档位画
+        bool   dual  = Services.BottomScreen.IsRealDual;
         return new Border
         {
-            StrokeShape     = new RoundRectangle { CornerRadius = 6 },
+            StrokeShape     = new RoundRectangle { CornerRadius = dual ? 3 : 6 },
             BackgroundColor = color.WithAlpha(0.85f),
             Stroke          = Colors.Transparent,
-            Padding         = new Thickness(8, 3),
+            Padding         = dual ? new Thickness(4, 1.5) : new Thickness(8, 3),
             Content = new Label
             {
                 Text            = name,
                 FontFamily      = "NunitoBold",
-                FontSize        = 10,
+                FontSize        = dual ? 4.6f : 10f,
                 TextColor       = Colors.White,
                 VerticalOptions = LayoutOptions.Center,
             },
@@ -1674,24 +1886,19 @@ public partial class DexPage : ContentPage
         var sav = _viewSav;
         if (sav is null)
         {
-            foreach (var label in new[] { SaveChipName, RailSaveChipName }) label.Text = "未加载存档";
-            foreach (var label in new[] { SaveChipMeta, RailSaveChipMeta }) label.Text = "点此选择";
-            SaveChipIcon.Source = null;
-            RailSaveChipIcon.Source = null;
+            TopSaveChip.SetSave(null, null, null);   // 共用 chip 自己处理占位文案
+            RailSaveChip.SetSave(null, null, null);
             return;
         }
 
         string name = string.IsNullOrWhiteSpace(sav.OT) ? "未命名训练家" : sav.OT;
         string meta = $"{sav.Version} · {sav.TID16}/{sav.SID16} · {sav.BoxCount}箱";
-        SaveChipName.Text = name;
-        RailSaveChipName.Text = name;
-        SaveChipMeta.Text = meta;
-        RailSaveChipMeta.Text = meta;
 
         var iconFile = GamePage.GetTrainerIconFile(sav);
         var source = iconFile is null ? null : GameIconCache.GetSource(iconFile);
-        SaveChipIcon.Source = source;
-        RailSaveChipIcon.Source = source;
+
+        TopSaveChip.SetSave(name, meta, source);
+        RailSaveChip.SetSave(name, meta, source);
     }
 
     private void OnSaveChipTapped(object? sender, TappedEventArgs e) => OpenSaveSwitcher();
@@ -1713,9 +1920,56 @@ public partial class DexPage : ContentPage
             return;
         }
 
+        // 真双屏：存档切换浮层定稿落「下屏」，按下屏数据重建一份（与箱子页 / 银行页 / 礼物页统一）
+        if (TryPushSaveSwitcherSheet()) return;
+
         EnsureSaveSwitcher();
-        if (AppFlags.DualScreenTest) _dualHost.AttachOverlay(_saveSwitcher!);   // 双屏：存档切换落下屏
         _ = _saveSwitcher!.ShowAsync();
+    }
+
+    /// <summary>
+    /// 真双屏：把「切换存档」推成下屏浮层（与箱子页 / 银行页 / 礼物页同一套口径：标题 / 行文案 / 副信息 / 「当前」标记）。
+    /// 下屏是独立窗口，视图搬不过去，只能在那边重建；选中原样回 <see cref="OnSavePickedAsync"/>。
+    /// 图鉴只切换「正在查看」的存档，所以「当前」按图鉴自己的 <see cref="_viewUri"/> 判（不是首页当前存档）。
+    /// </summary>
+    private bool TryPushSaveSwitcherSheet()
+    {
+        if (!Services.BottomScreen.IsRealDual || _session.LoadedSaves.Count == 0) return false;
+
+        var saves = _session.LoadedSaves.ToList();
+        string currentUri = _viewUri ?? _session.ActiveSaveFileUri ?? "";
+        var rows = new List<BottomSheetRow>(saves.Count);
+        foreach (var e in saves)
+        {
+            var parts = new List<string>(4);
+            if (!string.IsNullOrWhiteSpace(e.Version.ToString())) parts.Add(e.Version.ToString());
+            if (!string.IsNullOrWhiteSpace(e.TrainerID))           parts.Add(e.TrainerID);
+            if (!string.IsNullOrWhiteSpace(e.PlayTime))            parts.Add(e.PlayTime);
+            if (e.BoxCount > 0)                                    parts.Add($"{e.BoxCount}箱");
+
+            rows.Add(new BottomSheetRow
+            {
+                Text = string.IsNullOrWhiteSpace(e.TrainerName) ? e.FileName : e.TrainerName,
+                Sub  = parts.Count <= 1 ? e.FileName : string.Join(" · ", parts),
+                Tag  = e.FileUri == currentUri ? "当前" : null,
+            });
+        }
+
+        BottomScreenState.ToSheet(new BottomSheetModel
+        {
+            Title = "切换存档",
+            Note  = UiText.DexSwitchNote,
+            Rows  = rows,
+            OnPick = i =>
+            {
+                PushBottomDex();   // 先把下屏还原成图鉴页（浮层底下那一页）
+                if ((uint)i >= (uint)saves.Count) return;
+                if (saves[i].FileUri == currentUri) return;   // 选的就是当前查看的：只关浮层，不重复切
+                _ = OnSavePickedAsync(saves[i]);
+            },
+            OnDismiss = () => PushBottomDex(),
+        });
+        return true;
     }
 
     private void EnsureSaveSwitcher()

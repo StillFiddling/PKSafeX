@@ -49,6 +49,11 @@ public partial class App : Application
 
     protected override Window CreateWindow(IActivationState? activationState)
     {
+        // 第二块屏（真双屏方案 A）：副屏上的 Activity 单独建窗口，只放「下屏」内容，
+        // 主屏窗口保持原样，两边视图树互不相干。
+        if (IsBottomDisplayActivation(activationState))
+            return new Window(Services.BottomScreen.BuildPage());
+
         if (StartupError is not null)
             return new Window(BuildErrorPage(StartupError));
 
@@ -65,6 +70,21 @@ public partial class App : Application
             CrashLog.WriteCrash("AppShell", ex);
             return new Window(BuildErrorPage(ex));
         }
+    }
+
+    /// <summary>这次 CreateWindow 是不是副屏 Activity 发起的（真双屏方案 A）。</summary>
+    private static bool IsBottomDisplayActivation(IActivationState? activationState)
+    {
+#if ANDROID
+        var ctxType = activationState?.Context?.GetType().Name ?? "null";
+        var curType = Microsoft.Maui.ApplicationModel.Platform.CurrentActivity?.GetType().Name ?? "null";
+        DiagLog.Add($"[BOTTOM] CreateWindow ctx={ctxType} cur={curType}");
+
+        if (activationState?.Context is PKHeX.Mobile.BottomDisplayActivity) return true;
+        return Microsoft.Maui.ApplicationModel.Platform.CurrentActivity is PKHeX.Mobile.BottomDisplayActivity;
+#else
+        return false;
+#endif
     }
 
     /// <summary>启动期出错时展示的兜底页面（可截图反馈）。</summary>

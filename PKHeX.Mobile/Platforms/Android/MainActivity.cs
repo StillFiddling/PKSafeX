@@ -23,12 +23,19 @@ public class MainActivity : MauiAppCompatActivity
 {
     public const int RequestPickDirectory = 9001;
 
+    /// <summary>
+    /// 主窗口（上屏）的 Activity 实例。方向设置只允许作用在这里：
+    /// 双屏时下屏是另一个 Activity（BottomDisplayActivity），方向绝不能写错到它身上。
+    /// </summary>
+    internal static MainActivity? Current { get; private set; }
+
     protected override void OnCreate(Android.OS.Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        Current = this;
         // 音量键明确调「媒体音量」，避免个别 ROM 默认落到铃身上，看着像按了没反应
         VolumeControlStream = Android.Media.Stream.Music;
-        // 屏幕方向由设置页的三态开关决定（默认强制竖屏），这里只负责按偏好应用一次
+        // 屏幕方向由设置页的三态开关决定（默认跟随系统），这里只负责按偏好应用一次
         ScreenOrientationService.ApplySaved();
         // 边到边只在这里设一次。SetDecorFitsSystemWindows(false) 在 Android 11+ 内部会
         // requestApplyInsets()，触发整棵视图树重新分发 insets（等于整页重排一帧）。
@@ -38,6 +45,10 @@ public class MainActivity : MauiAppCompatActivity
         SetImmersiveMode();
         // 等 Shell 自己的返回回调注册完成后再加，保证我们排在最前面（后注册优先）
         Window?.DecorView?.Post(InstallBackCallback);
+
+        // 真双屏：副屏窗口要在主屏首帧之前拉起来（晚了主屏会停在启动图不刷新）。
+        // 没副屏时 Show 内部自己判空返回，所以这里不需要前置条件。
+        Window?.DecorView?.Post(() => Services.BottomScreen.Show());
     }
 
     protected override void OnStop()
@@ -48,14 +59,13 @@ public class MainActivity : MauiAppCompatActivity
         // 箱内整理只改内存，进后台时页面不会走 OnDisappearing：这里把未落盘的整理落成快照，
         // 回来（或被系统杀进程后再打开）时按指纹静默写回或提示，避免整段整理丢失。
         PendingSaveJournal.Capture();
-        // 双屏（2026-12-07 搁置）：默认没有副屏，这两行不执行。
-        // 打开「双屏测试模式」后注册的是 ThorSecondaryDisplay，退后台要把 Presentation 收起来，
-        // 否则 return 回来时可能叠两层窗口（原文注释保留的原因）。
-        if (AppFlags.DualScreenEnabled || AppFlags.DualScreenTest)
-        {
-            var secondary = IPlatformApplication.Current?.Services?.GetService(typeof(ISecondaryDisplay)) as ISecondaryDisplay;
-            secondary?.Hide();
-        }
+    }
+
+    protected override void OnDestroy()
+    {
+        // 只是清引用，别让旧实例挡着新实例（旋转/重建时会换 Activity）
+        if (ReferenceEquals(Current, this)) Current = null;
+        base.OnDestroy();
     }
 
     /// <summary>
@@ -104,12 +114,6 @@ public class MainActivity : MauiAppCompatActivity
         // Activity.OnResume 返回时窗口还没就绪，那一刻弹 ActionSheet 会被系统丢掉
         // （表现就是"切回不弹、退页面再进才弹"）。延迟 300ms 让页面先完成恢复。
         Window?.DecorView?.PostDelayed(() => PendingSaveJournal.OnAppResumed(), 300);
-        // 双屏（2026-12-07 搁置）：重获焦点时把 Presentation 重新亮出来（锁屏/文件选择器回来）。
-        if (AppFlags.DualScreenEnabled || AppFlags.DualScreenTest)
-        {
-            var secondary = IPlatformApplication.Current?.Services?.GetService(typeof(ISecondaryDisplay)) as ISecondaryDisplay;
-            secondary?.Show();
-        }
     }
 
     private void SetImmersiveMode()

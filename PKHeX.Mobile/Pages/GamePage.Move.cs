@@ -20,6 +20,7 @@ public partial class GamePage
         _moveSourceSlot = _cursorSlot;
         _moveMode       = true;
         BoxCanvas.InvalidateSurface();
+        PushBottomBox(false);   // 下屏同步画「抓起中」的格子（与主屏同一份状态）
     }
 
     private void CancelMoveMode()
@@ -28,6 +29,7 @@ public partial class GamePage
         _movePk   = null;
         _session.PendingSourceBox = -1; // release bank reference if cancelled
         BoxCanvas.InvalidateSurface();
+        PushBottomBox(false);
     }
 
     /// <summary>
@@ -46,7 +48,6 @@ public partial class GamePage
         _session.PendingFromBank     = false;
         _session.PendingSourceSlot   = -1;
         _session.PendingCursorToEmpty = false;   // 取消取出，别再让光标跳到空格
-        _session.BankFromGame        = false;    // 回到银行页后它的 B/L2 走「去箱子页」，不再弹栈
         _ = NavigateBackToBankAsync(bankBeneath);
     }
 
@@ -325,7 +326,6 @@ public partial class GamePage
         }
 
         _session.BankSlideDir = dir;
-        _session.BankFromGame = true;   // 银行页据此知道自己是从箱子页来的
         if (!await CommitBoxDirtyAsync()) return;
         await Shell.Current.GoToAsync(nameof(BankPage), false);
     }

@@ -150,6 +150,23 @@ public partial class MainPage : ContentPage
         _homeEnterTicks = Stopwatch.GetTimestamp();
         DiagLog.Add("[HOME] appear enter");
 
+        // 副屏窗口里的下屏页靠这个引用拿数据/调动作（首页是多实例的，取最后出现的那个）
+        Current = this;
+
+        // 副屏窗口可能比首页先起来：那时绑到的是 null，这里补发一次刷新让下屏重新绑定。
+        // 同时把下屏还原成首页：从箱子/银行/图鉴/礼物/设置返回首页时，
+        // 下屏不能停在前一页（上屏已经回首页、下屏还定格在箱子页，看着就像「返回没用」）。
+        Services.BottomScreenState.ToHome();
+        Services.BottomScreenState.Refresh();
+
+        // 有副屏 → 真双屏（上屏铺满主窗口，下屏在副屏窗口）；没副屏 → 单屏。
+        TryStep("ApplyDualLayout", () =>
+        {
+            bool dualNow = Services.BottomScreen.IsRealDual;
+            BottomPanel.IsVisible = !dualNow;
+            ApplyMainPageLayout(dualNow, Width > Height);
+        });
+
         try
         {
             await OnAppearingCoreAsync();
@@ -206,29 +223,17 @@ public partial class MainPage : ContentPage
         _actionTiles = [Tile_Gifts, Tile_Export, Tile_Boxes, Tile_Bank, Tile_Dex];
         _partyImages  = [Party0, Party1, Party2, Party3, Party4, Party5];
 
-        TryStep("Secondary.IsAvailable", () =>
+        TryStep("DualLayout", () =>
         {
-            bool dual = _secondary.IsAvailable;
+            // 真双屏：上屏（HeroPanel）铺满主窗口，存档卡与磁贴归副屏窗口的下屏页；
+            // 单屏：两段照旧上下排在同一个窗口里。
+            bool dual = Services.BottomScreen.IsRealDual;
             BottomPanel.IsVisible = !dual;
             ApplyMainPageLayout(dual, Width > Height);
         });
 
         // 主线程卡顿探针：判断「点不动」到底是主线程被占，还是输入/导航本身丢失
         DiagLog.StartWatchdog();
-
-#if ANDROID
-        // 双屏机但双屏支持暂时关闭：提示一次，说明已按单屏横屏运行
-        TryStep("DualScreenNotice", () =>
-        {
-            if (Services.AppFlags.DualScreenEnabled || Services.AppFlags.DualScreenTest) return;
-            if (!Platforms.Android.DualDisplayProbe.HasSecondaryDisplay()) return;
-            Dispatcher.Dispatch(async () =>
-            {
-                await Task.Delay(500);
-                ShowTip(Services.UiText.DualUnsupported, 3500);
-            });
-        });
-#endif
 
         // 先把上次扫描结果从磁盘缓存读出来：「重进软件」不再面对空白等好几分钟
         bool usedCache = false;
@@ -584,7 +589,7 @@ public partial class MainPage : ContentPage
         base.OnSizeAllocated(width, height);
         if (width <= 0 || height <= 0) return;
 
-        bool dual      = _secondary.IsAvailable;
+        bool dual      = Services.BottomScreen.IsRealDual;
         bool landscape = width > height;
 
         // 只有在「方向真的翻转」或「双屏状态变化」时才重绑列表：
@@ -672,95 +677,79 @@ public partial class MainPage : ContentPage
     /// Thor (dual): hero fills full screen (Row 0 = *), BottomPanel hidden.
     /// </summary>
     // ──────────────────────────────────────────────
-    //  双屏模拟：上屏 16:9 / 下屏 4:3（1.4.0 比例测试）
+    //  真机双屏：上屏铺满主窗口，下屏在副屏窗口（BottomScreenPage）
     // ──────────────────────────────────────────────
 
-    private Grid? _topFrame, _bottomFrame;
+    // ── 下屏（副屏窗口）的对外入口 ───────────────────────────────────────────
+    // 副屏窗口里的 BottomScreenPage 直接读这里的数据、调这里的动作：
+    // 同一进程、同一份 ViewModel，不跨窗口搬控件。
+    internal static MainPage? Current { get; private set; }
 
-    private void BuildMainDualFrames()
+    internal int BottomCardCount => _saveCards.Count;
+    internal List<SaveCardViewModel> BottomCards => _saveCards;
+    internal int BottomCursor => _cardCursor;
+
+    /// <summary>下屏需要重画（列表变化 / 选中变化 / 主题变化）。</summary>
+    internal event Action? BottomRefreshNeeded;
+
+    private bool _bottomRefreshPending;
+
+    /// <summary>通知下屏重画：合并同一帧内的多次请求，避免列表刷新时重画多次。</summary>
+    internal void NotifyBottomChanged()
     {
-        if (_topFrame is not null) return;
-
-        _topFrame    = Services.DualScreenFrame.CreateHost();
-        _bottomFrame = Services.DualScreenFrame.CreateHost();
-
-        RootGrid.Children.Remove(HeroPanel);
-        RootGrid.Children.Remove(BottomPanel);
-        _topFrame.Children.Add(HeroPanel);
-        _bottomFrame.Children.Add(BottomPanel);
-
-        Grid.SetRow(_topFrame, 1);
-        Grid.SetRow(_bottomFrame, 2);
-        RootGrid.Children.Add(_topFrame);
-        RootGrid.Children.Add(_bottomFrame);
-    }
-
-    private void TearDownMainDualFrames()
-    {
-        if (_topFrame is null || _bottomFrame is null) return;
-
-        _topFrame.Children.Remove(HeroPanel);
-        _bottomFrame.Children.Remove(BottomPanel);
-        RootGrid.Children.Remove(_topFrame);
-        RootGrid.Children.Remove(_bottomFrame);
-        RootGrid.Children.Add(HeroPanel);
-        RootGrid.Children.Add(BottomPanel);
-
-        Services.DualScreenFrame.Unfit(HeroPanel);
-        Services.DualScreenFrame.Unfit(BottomPanel);
-
-        _topFrame    = null;
-        _bottomFrame = null;
-    }
-
-    private void ApplyMainDualFrame()
-    {
-        double w = RootGrid.Width  > 0 ? RootGrid.Width  : Width;
-        double h = RootGrid.Height > 0 ? RootGrid.Height : Height;
-        var (sh, wTop, wBottom) = Services.DualScreenSim.ComputeFor(this, w, h);
-        if (sh <= 0) return;
-
-        if (_topFrame is null)
-            DiagLog.Add($"[DUAL] MainPage first w={w:F0} h={h:F0} page={Width:F0}x{Height:F0} win={Window?.Width:F0}x{Window?.Height:F0} sh={sh:F0} top={wTop:F0} bot={wBottom:F0}");
-
-        if (RootGrid.RowDefinitions.Count != 4)
+        if (_bottomRefreshPending) return;
+        _bottomRefreshPending = true;
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(60), () =>
         {
-            RootGrid.RowDefinitions.Clear();
-            for (int i = 0; i < 4; i++)
-                RootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
-        }
-        RootGrid.RowSpacing                 = 2;
-        RootGrid.RowDefinitions[0].Height   = GridLength.Star;
-        RootGrid.RowDefinitions[1].Height   = sh;
-        RootGrid.RowDefinitions[2].Height   = sh;
-        RootGrid.RowDefinitions[3].Height   = GridLength.Star;
-        RootGrid.ColumnDefinitions[0].Width = GridLength.Star;
-        RootGrid.ColumnDefinitions[1].Width = new GridLength(0);
-
-        BuildMainDualFrames();
-
-        // 上屏按「屏框高度」定比例：内容高度撑满上屏框高、宽度按 16:9 铺满，不整体缩放。
-        // （原先用 814 设计宽整体缩到 375，等于字和图都缩到 46%，看着偏小；也与真机分辨率无关。）
-        Services.DualScreenFrame.FitByHeight(_topFrame!, HeroPanel, wTop, sh);
-        Services.DualScreenFrame.Fit(_bottomFrame!, BottomPanel, wBottom, sh);
-
-        HeroPanel.MinimumHeightRequest  = 0;
-        BottomPanel.IsVisible           = true;
-        RootGrid.BackgroundColor        = Colors.Black;
+            _bottomRefreshPending = false;
+            BottomRefreshNeeded?.Invoke();
+        });
     }
+
+    /// <summary>下屏点了 5 个功能格之一（0 礼物 / 1 导出 / 2 箱子 / 3 银行 / 4 图鉴）。</summary>
+    internal void BottomTile(int tile) => ActivateTile(tile);
+
+    /// <summary>下屏点了某条存档：光标移过去并加载（与主屏点卡片同一套动作）。</summary>
+    internal void BottomPickCard(SaveCardViewModel vm)
+    {
+        int index = _saveCards.IndexOf(vm);
+        if (index < 0) return;
+        DiagLog.Add($"[BOTTOM] pick card {index}");
+        SetCardCursor(index);
+        _ = LoadSaveAsync(vm.Entry);
+        NotifyBottomChanged();
+    }
+
+    internal void BottomSettings() => _ = NavigateTo(nameof(SettingsPage));
+    internal void BottomHintA() => _ = OnAPressed();
+    internal void BottomHintB() => GoBackOrQuit();
 
     private void ApplyMainPageLayout(bool dual, bool landscape)
     {
+        // 真双屏（有副屏、副屏窗口在跑）：主窗口只放上屏 Hero 铺满，存档卡/磁贴归副屏窗口的下屏页。
         if (dual)
         {
-            // 双屏：上屏 = Hero（16:9 框），下屏 = 存档面板（4:3 框）。
-            // 两块内容都按「手机横屏逻辑尺寸 814×375」布局后整体等比缩放进屏框，
-            // 所以文字、按键徽章、立绘同比例变小，不是单独调字号。
-            ApplyMainDualFrame();
+            if (RootGrid.RowDefinitions.Count != 1)
+            {
+                RootGrid.RowDefinitions.Clear();
+                RootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
+            }
+            if (RootGrid.ColumnDefinitions.Count != 1)
+            {
+                RootGrid.ColumnDefinitions.Clear();
+                RootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+            }
+
+            Grid.SetRow(HeroPanel, 0);    Grid.SetRowSpan(HeroPanel, 1);
+            Grid.SetColumn(HeroPanel, 0); Grid.SetColumnSpan(HeroPanel, 1);
+            HeroPanel.MinimumHeightRequest = 0;
+            HeroPanel.IsVisible = true;
+
+            Grid.SetRow(BottomPanel, 0);    Grid.SetColumn(BottomPanel, 0);
+            BottomPanel.IsVisible = false;  // 下屏内容在副屏
+            RootGrid.BackgroundColor = null;
             return;
         }
-
-        TearDownMainDualFrames();
 
         if (RootGrid.RowDefinitions.Count != 2)
         {
@@ -914,6 +903,7 @@ public partial class MainPage : ContentPage
         ScheduleSaveListRebind();
         DiagLog.Add($"[HOME] apply.rebind {Stopwatch.GetElapsedTime(tRebind).TotalMilliseconds:F1}ms");
         UpdateLinkFsToggle();
+        NotifyBottomChanged();
         DiagLog.Add($"[HOME] apply done {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:F0}ms");
     }
 
@@ -1663,7 +1653,6 @@ public partial class MainPage : ContentPage
                 // 银行统一走 BankPage：Thor 上也走这里，副屏由 BankPage 镜像银行网格
                 // （ISecondaryDisplay.ShowBankGrid），与「箱子页 → 银行」完全同一套界面和按键，
                 // 不再存在第二套银行页逻辑（BankViewPage 已退出导航）。
-                _session.BankFromGame = false;
                 _ = NavigateTo(nameof(BankPage));
                 break;
             case 4: // Dex
@@ -1723,6 +1712,7 @@ public partial class MainPage : ContentPage
         _cardCursor = newIndex;
         if (_cardCursor >= 0 && _cardCursor < _saveCards.Count)
             _saveCards[_cardCursor].IsCursor = true;
+        NotifyBottomChanged();
     }
 
     private void UpdateActionHighlight()

@@ -35,6 +35,26 @@ public partial class SpriteSourcePage : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        ActivateCore();
+    }
+
+    // ── 双屏托管（2026-12-15）：设置页把本页内容挂到下屏时用；不进导航栈，B / 返回摘掉下屏那层 ──
+    private Action? _hostedClose;
+
+    public void AttachHosted(Action onClose)
+    {
+        _hostedClose = onClose;
+        ActivateCore();
+    }
+
+    public void DetachHosted()
+    {
+        DeactivateCore();
+        _hostedClose = null;
+    }
+
+    private void ActivateCore()
+    {
         _isAnim = string.Equals(Kind, "anim", StringComparison.OrdinalIgnoreCase);
 
         PageTitleLabel.Text          = _isAnim ? "动态立绘" : "HOME 立绘";
@@ -70,6 +90,11 @@ public partial class SpriteSourcePage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        DeactivateCore();
+    }
+
+    private void DeactivateCore()
+    {
 #if ANDROID
         GamepadRouter.KeyReceived -= OnGamepadKey;
 #endif
@@ -381,6 +406,8 @@ public partial class SpriteSourcePage : ContentPage
 
     private async void OnBackClicked(object sender, EventArgs e)
     {
+        if (_hostedClose is not null) { _hostedClose(); return; }   // 托管在下屏：只摘掉下屏那层
+
         try { await Shell.Current.GoToAsync(".."); }
         catch (Exception ex) { CrashLog.Write("SpriteSourcePage.OnBackClicked", ex); }
     }
@@ -397,6 +424,7 @@ public partial class SpriteSourcePage : ContentPage
         switch (keyCode)
         {
             case Android.Views.Keycode.ButtonB:
+                if (_hostedClose is not null) { _hostedClose(); break; }   // 托管在下屏：只摘掉下屏那层
                 OnBackClicked(this, EventArgs.Empty); break;
 
             case Android.Views.Keycode.DpadUp:

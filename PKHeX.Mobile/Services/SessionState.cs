@@ -43,15 +43,15 @@ public class SessionState
     /// <summary>True when the move originated from the bank (withdraw), false when from a game box (deposit).</summary>
     public bool PendingFromBank { get; set; }
 
+    /// <summary>
+    /// 双屏上屏“最近一次展示过的那只”：箱子/银行互跳后光标常落在空格上，
+    /// 上屏用它兜底显示刚才那只，避免整块黑屏。仅双屏分支读写，单屏不参与。
+    /// 切换存档时清空（否则会显示上一个存档的宝可梦）。
+    /// </summary>
+    public PKM? LastDetailPk { get; set; }
+
     /// <summary>Direction of the last bank swap: -1 = L1 (bank enters from left), +1 = R1 (bank enters from right).</summary>
     public int BankSlideDir { get; set; } = -1;
-
-    /// <summary>
-    /// 银行页是从箱子页进来的（true）还是从首页直接进来的（false）。
-    /// 只有这一处差别：来自箱子页「去箱子页」只是弹回栈上那一页，
-    /// 来自首页栈上是「首页 → 银行页」，弹一层只会回首页，必须一次导航压入箱子页。
-    /// </summary>
-    public bool BankFromGame { get; set; }
 
     /// <summary>
     /// 箱子页下次装载后把光标落到本箱第一个空格（存入/取出跳转的一次性标记，LoadBox 里消费即清）。
