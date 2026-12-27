@@ -1378,6 +1378,8 @@ public partial class MainPage : ContentPage
             {
                 var data = bytes.ToArray(); // copy — SwishCrypto decrypts in-place
                 SaveUtil.TryGetSaveFile(data, out var s);
+                if (s is not null)
+                    SaveSyncService.ApplyLanguageDetection(s, entry.FileName);
                 return s;
             });
             long tParse = swLoad.ElapsedMilliseconds;

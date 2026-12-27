@@ -597,14 +597,13 @@ public partial class BankViewPage : ContentPage
 
     private enum CompatStatus { Green, Yellow, Red }
 
-    // Max species index per generation (index = gen number)
-    private static readonly int[] MaxSpeciesPerGen = [0, 151, 251, 386, 493, 649, 721, 809, 905, 1025];
-
     private static CompatStatus GetCompatStatus(PKM pk, SaveEntry save)
     {
         if (save.Generation == pk.Format) return CompatStatus.Green;
-        int maxSp = save.Generation < MaxSpeciesPerGen.Length ? MaxSpeciesPerGen[save.Generation] : 1025;
-        return pk.Species <= maxSp ? CompatStatus.Yellow : CompatStatus.Red;
+        // 1.3.3：与 GamePage 的判定对齐——只认官方转移路径（IsConvertibleToFormat），
+        // 不再按「种类号 ≤ 该世代最大编号」粗判（那会把 Gen1/2 → Gen3～6、PK4→Gen3 等误标成可传入）。
+        if (EntityConverter.IsConvertibleToFormat(pk, (byte)save.Generation)) return CompatStatus.Yellow;
+        return CompatStatus.Red;
     }
 
     // ──────────────────────────────────────────────

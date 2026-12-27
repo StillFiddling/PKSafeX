@@ -19,12 +19,54 @@ public partial class PkmEditorPage : ContentPage
     private bool _isParty;
     private readonly FileSystemSpriteRenderer _sprites = new();
     private readonly GameStrings _strings = GameLang.Strings;
-    private bool _movesPopulated;
-    private bool _heldItemsPopulated;
     private int  _currentTab = 0;
+
+    // 招式 / 特性 / 携带道具 / 语言不再用原生 Picker：选中值由这里保存，脏判定与保存写回直接读它。
+    private readonly int[] _moveSelected = new int[4];
+    private readonly int[] _moveBaseline = new int[4];
+    private readonly int[] _movePPSelected = new int[4];
+    private readonly int[] _movePPBaseline = new int[4];
+    private readonly int[] _movePPUps = new int[4];
+    private readonly int[] _movePPUpsBaseline = new int[4];
+    private readonly int[] _relearnSelected = new int[4];
+    private readonly int[] _relearnBaseline = new int[4];
+    private bool _relearnLocked;
+    private int _relearnCheckEpoch;
+    private List<EditorSelectEntry>? _moveEntries;
+    private bool _suppressMovePpText;
+    private static readonly string[] NatureStatNames = ["攻击", "防御", "特攻", "特防", "速度"];
+    private int _heldItemSelected;
+    private int _heldItemBaseline;
+    private bool _heldItemLocked;
+    private bool _statsLocked;
+    private int _languageSelected;
+    private int _languageBaseline;
+    private int _natureSelected;
+    private int _natureBaseline;
+    private bool _natureLocked;
+    private int _abilitySelected = -1;
+    private int _abilityBaseline = -1;
+    private bool _abilityLocked;
+    private int _genderSelected;
+    private int _genderBaseline;
+    private bool _genderLocked;
+    private List<EditorSelectEntry>? _heldItemEntries;
+    private List<AbilityOption> _abilityOptions = [];
+    private sealed record AbilityOption(int Id, string Name, string Display);
+    private static readonly string[] GenderNames = ["♂", "♀", "—"];
+
+    // 下标就是 LanguageID。
+    private static readonly string[] LanguageNames =
+    [
+        "无（0）", "Japanese", "English", "French", "Italian", "German",
+        "—", "Spanish", "Korean", "Chinese (S)", "Chinese (T)", "Spanish (LATAM)",
+    ];
 
     /// <summary>载入时的 PID 文本，用来判断用户是否真的改过 PID 框。</summary>
     private string _loadedPidText = "";
+    /// <summary>载入时的隐藏昵称状态：一键修改可能只改 IsNicknamed / 原始字节而显示文本不变。</summary>
+    private bool _loadedIsNicknamed;
+    private string _loadedNicknameTrash = "";
     /// <summary>用户是否亲手拨过闪光开关（载入/刷新时的赋值不算）。</summary>
     private bool _shinyTouched;
     /// <summary>填充或刷新控件期间为 true，用来吞掉控件自身触发的事件。</summary>
@@ -47,34 +89,32 @@ public partial class PkmEditorPage : ContentPage
     private readonly ISecondaryDisplay _secondary;
     private readonly SessionState      _session;
 
+    static PkmEditorPage()
+    {
+#if ANDROID
+        // Android 原生 Entry 自带上下内边距和字体留白，昵称框在 36dp 内会裁字。
+        // 昵称框清零 padding/字体留白并垂直居中。
+        Microsoft.Maui.Handlers.EntryHandler.Mapper.AppendToMapping("PkmEditorCenterEntry", (handler, view) =>
+        {
+            if (view is not Entry e || e.StyleId != "PkmEditorNicknameEntry")
+                return;
+
+            var native = handler.PlatformView;
+            native.Gravity = Android.Views.GravityFlags.CenterVertical | Android.Views.GravityFlags.CenterHorizontal;
+            native.SetPadding(0, 0, 0, 0);
+            native.SetMinHeight(0);
+            native.SetMinimumHeight(0);
+            native.SetIncludeFontPadding(false);
+            native.SetSingleLine(true);
+        });
+#endif
+    }
+
     public PkmEditorPage(ISecondaryDisplay secondary, SessionState session)
     {
         _secondary = secondary;
         _session   = session;
         InitializeComponent();
-
-        // Natures
-        foreach (var n in _strings.natures)
-            if (!string.IsNullOrWhiteSpace(n))
-                NaturePicker.Items.Add(n);
-
-        GenderPicker.Items.Add("♂");
-        GenderPicker.Items.Add("♀");
-        GenderPicker.Items.Add("—");
-
-        // Languages (index == LanguageID value)
-        LanguagePicker.Items.Add("无（0）");
-        LanguagePicker.Items.Add("Japanese");
-        LanguagePicker.Items.Add("English");
-        LanguagePicker.Items.Add("French");
-        LanguagePicker.Items.Add("Italian");
-        LanguagePicker.Items.Add("German");
-        LanguagePicker.Items.Add("—");
-        LanguagePicker.Items.Add("Spanish");
-        LanguagePicker.Items.Add("Korean");
-        LanguagePicker.Items.Add("Chinese (S)");
-        LanguagePicker.Items.Add("Chinese (T)");
-        LanguagePicker.Items.Add("Spanish (LATAM)");
 
         BuildTabRows();
 
@@ -89,7 +129,8 @@ public partial class PkmEditorPage : ContentPage
             [Row_Nickname, Row_Level, Row_Nature, Row_Ability, Row_Gender, Row_Shiny,
              Row_IvHp, Row_IvAtk, Row_IvDef, Row_IvSpA, Row_IvSpD, Row_IvSpe,
              Row_EvHp, Row_EvAtk, Row_EvDef, Row_EvSpA, Row_EvSpD, Row_EvSpe],
-            [Row_Move1, Row_Move2, Row_Move3, Row_Move4],
+            [Row_Move1, Row_Move2, Row_Move3, Row_Move4,
+             Row_Relearn1, Row_Relearn2, Row_Relearn3, Row_Relearn4],
             [Row_MetLevel, Row_Ball, Row_MetLoc, Row_OriginGame],
             [Row_OTName, Row_TID, Row_SID, Row_Language],
             [Row_Happiness, Row_HeldItem, Row_PID, Row_Markings],
@@ -134,10 +175,8 @@ public partial class PkmEditorPage : ContentPage
 
         _secondary.Show();
 
-        // 页面单例复用：进场先复位选择框的打开状态。
-        // 若上一次是「点开选择框后没选就返回」，IsOpen 会被 MAUI 一直留在 true 上，
-        // 处理器重建时 MapIsOpen 就会把选择框再弹一次。
-        ResetPickerDialogs();
+        // 页面单例复用：进场先复位自绘选择浮层
+        CloseSelectOverlay();
 
         if (_session.ActiveSave is null) return;
 
@@ -160,12 +199,10 @@ public partial class PkmEditorPage : ContentPage
         RefreshSaveButton();
         SpriteCanvas.InvalidateSurface();
         UpdateRowHighlight();
+        ScheduleRelearnLegalityCheck();
 
         await _sprites.PreloadBoxAsync([_pk]);
         SpriteCanvas.InvalidateSurface();   // 立绘到位后重绘
-
-        // 填充与布局过程中若已有选择框被弹开（IsOpen 残留），这里再兜一次底。
-        ResetPickerDialogs();
     }
 
     protected override void OnDisappearing()
@@ -177,44 +214,11 @@ public partial class PkmEditorPage : ContentPage
         GamepadRouter.HorizontalRepeatPermitted = true;
 #endif
         StopDpadRepeat();
-        // 离开时把 IsOpen 复位：MAUI 关闭选择框时不会重置它，
-        // 留着 true 会让下次进入本页时处理器重建又把选择框弹出来。
-        ResetPickerDialogs();
+        CloseSelectOverlay();
         // 复用实例：清掉路由参数残留，下一次没带 party 参数时不会沿用上次的值
         _isParty   = false;
         _boxIndex  = 0;
         _slotIndex = 0;
-    }
-
-    /// <summary>
-    /// 把所有 <see cref="Picker"/> 的 <see cref="Picker.IsOpen"/> 复位为 false。
-    ///
-    /// MAUI（10.0.20）的 PickerHandler 只在 OnClick 里把 IsOpen 置 true，
-    /// 关闭对话框时只把 IsFocused 置 false，<b>从不把 IsOpen 写回 false</b>
-    /// （对比 DatePicker/TimePicker 都有对应的 HidePickerDialog）。
-    /// 而 IsOpen 属于属性映射键，处理器每次重建都会跑一遍全量映射，
-    /// MapIsOpen 看到 true 就调 ShowDialog —— 于是「点开过一次选择框」之后，
-    /// 每次进入本页都会自动弹出同一个 Picker 的选择框（内容取自当前数据）。
-    /// 页面是单例复用的，IsOpen 会一直挂在 true 上，所以必须由我们复位。
-    /// </summary>
-    private void ResetPickerDialogs()
-    {
-        var nodes = new Stack<IVisualTreeElement>();
-        nodes.Push(this);
-        while (nodes.Count > 0)
-        {
-            var el = nodes.Pop();
-            if (el is Picker picker)
-            {
-                try
-                {
-                    if (picker.IsOpen) picker.IsOpen = false;
-                }
-                catch { /* 控件可能已脱离视图树，忽略 */ }
-            }
-            foreach (var child in el.GetVisualChildren())
-                nodes.Push(child);
-        }
     }
 
     private void StopDpadRepeat() => _dpadRepeat.Stop();
@@ -248,12 +252,10 @@ public partial class PkmEditorPage : ContentPage
             MiscPanel.IsVisible   = tab == 4;
             LegalPanel.IsVisible  = tab == 5;
 
-            if (tab == 1)
-                EnsureMovesPopulated();
-            if (tab == 4)
-                EnsureHeldItemsPopulated();
             if (tab == 5)
                 _ = RunLegalityAsync();
+            if (tab == 1)
+                ScheduleRelearnLegalityCheck();
             // 「相遇」页要显示「相遇方式」，它由判定算出；进该页顺手算一次，避免停在「—」
             if (tab == 2)
                 _ = RunLegalityAsync();
@@ -322,6 +324,12 @@ public partial class PkmEditorPage : ContentPage
 
     private void HandleGamepadKey(Android.Views.Keycode keyCode)
     {
+        if (_selectOverlayOpen)
+        {
+            HandleSelectOverlayKey(keyCode);
+            return;
+        }
+
         switch (keyCode)
         {
             case Android.Views.Keycode.ButtonL1:
@@ -398,6 +406,15 @@ public partial class PkmEditorPage : ContentPage
 
     private void DoStep(string field, int delta)
     {
+        if (_statsLocked && (field.StartsWith("IV_", StringComparison.Ordinal)
+                          || field.StartsWith("EV_", StringComparison.Ordinal)))
+            return;
+
+        // 空 setter / 位宽受限字段：与 UpdateDerivedFieldLocks、TryApplyChanges 同口径拦截。
+        if (_pk is { Format: <= 2 } && field == "SID") return;
+        if (_pk is { Format: <= 1 } && field is "Happiness" or "MetLevel") return;
+        int metLevelMax = _pk?.Format == 2 ? 63 : 100;
+
         (Entry? entry, int min, int max) = field switch
         {
             "Level"   => ((Entry?)LevelEntry,    1,     100),
@@ -413,7 +430,7 @@ public partial class PkmEditorPage : ContentPage
             "EV_SPA"  => (EvSpaEntry,            0,     252),
             "EV_SPD"  => (EvSpdEntry,            0,     252),
             "EV_SPE"  => (EvSpeEntry,            0,     252),
-            "MetLevel"  => (MetLevelEntry,       0,     100),
+            "MetLevel"  => (MetLevelEntry,       0,     metLevelMax),
             "TID"       => (TIDEntry,            0,     65535),
             "SID"       => (SIDEntry,            0,     65535),
             "Happiness" => (HappinessEntry,      0,     255),
@@ -427,23 +444,42 @@ public partial class PkmEditorPage : ContentPage
 
     private void DoPick(string field, int delta)
     {
-        Picker? picker = field switch
+        if (field.StartsWith("Move", StringComparison.Ordinal)
+            && int.TryParse(field[4..], out var moveNo) && moveNo is >= 1 and <= 4)
         {
-            "Nature"   => NaturePicker,
-            "Gender"   => GenderPicker,
-            "Move1"    => Move1Picker,
-            "Move2"    => Move2Picker,
-            "Move3"    => Move3Picker,
-            "Move4"    => Move4Picker,
-            "Language" => LanguagePicker,
-            "HeldItem" => HeldItemPicker,
-            _          => null,
-        };
+            AdjustMove(moveNo - 1, delta);
+            return;
+        }
 
-        if (picker is null || !picker.IsEnabled) return;
-        int count = picker.Items.Count;
-        if (count == 0) return;
-        picker.SelectedIndex = Math.Clamp(picker.SelectedIndex + delta, 0, count - 1);
+        if (field == "HeldItem")
+        {
+            AdjustHeldItem(delta);
+            return;
+        }
+
+        if (field == "Language")
+        {
+            AdjustLanguage(delta);
+            return;
+        }
+
+        if (field == "Nature")
+        {
+            AdjustNature(delta);
+            return;
+        }
+
+        if (field == "Ability")
+        {
+            AdjustAbility(delta);
+            return;
+        }
+
+        if (field == "Gender")
+        {
+            AdjustGender(delta);
+            return;
+        }
     }
 
     private void ActivateCurrentRow()
@@ -458,9 +494,9 @@ public partial class PkmEditorPage : ContentPage
                 {
                     case 0:  NicknameEntry.Focus(); break;
                     case 1:  LevelEntry.Focus();    break;
-                    case 2:  NaturePicker.Focus();  break;
-                    case 3:  /* read-only */         break;
-                    case 4:  GenderPicker.Focus();  break;
+                    case 2:  if (!_natureLocked) OpenNatureOverlay(); break;
+                    case 3:  if (!_abilityLocked) OpenAbilityOverlay(); break;
+                    case 4:  if (!_genderLocked) OpenGenderOverlay(); break;
                     case 5:  ShinySwitch.IsToggled = !ShinySwitch.IsToggled; break;
                     case 6:  IvHpEntry.Focus();     break;
                     case 7:  IvAtkEntry.Focus();    break;
@@ -480,10 +516,14 @@ public partial class PkmEditorPage : ContentPage
             case 1: // Moves
                 switch (row)
                 {
-                    case 0: Move1Picker.Focus(); break;
-                    case 1: Move2Picker.Focus(); break;
-                    case 2: Move3Picker.Focus(); break;
-                    case 3: Move4Picker.Focus(); break;
+                    case 0: OpenMoveOverlay(0); break;
+                    case 1: OpenMoveOverlay(1); break;
+                    case 2: OpenMoveOverlay(2); break;
+                    case 3: OpenMoveOverlay(3); break;
+                    case 4: OpenRelearnOverlay(0); break;
+                    case 5: OpenRelearnOverlay(1); break;
+                    case 6: OpenRelearnOverlay(2); break;
+                    case 7: OpenRelearnOverlay(3); break;
                 }
                 break;
 
@@ -497,7 +537,7 @@ public partial class PkmEditorPage : ContentPage
                     case 0: OTNameEntry.Focus();    break;
                     case 1: TIDEntry.Focus();       break;
                     case 2: SIDEntry.Focus();       break;
-                    case 3: LanguagePicker.Focus(); break;
+                    case 3: OpenLanguageOverlay();  break;
                 }
                 break;
 
@@ -505,7 +545,7 @@ public partial class PkmEditorPage : ContentPage
                 switch (row)
                 {
                     case 0: HappinessEntry.Focus();  break;
-                    case 1: HeldItemPicker.Focus();  break;
+                    case 1: OpenHeldItemOverlay();   break;
                     case 2: PIDEntry.Focus();        break;
                 }
                 break;
@@ -520,10 +560,10 @@ public partial class PkmEditorPage : ContentPage
     private List<LegalityRow> _legalityDetail = [];
 
     /// <summary>
-    /// 明细一行。Copy 非空时在这一行末尾挂一个「复制」按钮（目前只用于「应有的昵称」，
-    /// 方便玩家把它贴到昵称框里，把汉化导致的昵称非法一次改回合法）。
+    /// 明细一行。Copy 非空时在这一行末尾挂「复制」和修改按钮。
+    /// 普通昵称非法时一键改回种类默认名；固定昵称配信/交换时改回模板自带的固定昵称。
     /// </summary>
-    private sealed record LegalityRow(bool Bad, string Text, string? Copy = null);
+    private sealed record LegalityRow(bool Bad, string Text, string? Copy = null, bool FixedNickname = false);
 
     /// <summary>一次判定要显示的全部内容（在后台线程算好，回 UI 线程只做渲染）。</summary>
     private sealed record LegalityView(
@@ -532,7 +572,7 @@ public partial class PkmEditorPage : ContentPage
         int PassedCount,
         string EncounterKind,
         string EncounterDetail,
-        IReadOnlyList<string> Failures,
+        IReadOnlyList<LegalityRow> Failures,
         IReadOnlyList<LegalityRow> All);
 
     private async Task RunLegalityAsync()
@@ -572,15 +612,30 @@ public partial class PkmEditorPage : ContentPage
         }
         else
         {
-            foreach (var line in view.Failures)
+            foreach (var row in view.Failures)
             {
-                LegalityIssuesList.Children.Add(new Label
+                var line = new Label
                 {
-                    Text      = line,
+                    Text      = row.Text,
                     TextColor = Color.FromArgb("#FF5555"),
                     FontSize  = 12,
                     Margin    = new Thickness(0, 1),
-                });
+                };
+
+                if (string.IsNullOrEmpty(row.Copy))
+                {
+                    LegalityIssuesList.Children.Add(line);
+                    continue;
+                }
+
+                var actions = new HorizontalStackLayout { Spacing = 6 };
+                actions.Add(CreateCopyChip(row.Copy!, 12));
+                actions.Add(CreateModifyNicknameChip(row.Copy!, 12, row.FixedNickname));
+
+                var rowLayout = new VerticalStackLayout { Spacing = 2 };
+                rowLayout.Add(line);
+                rowLayout.Add(actions);
+                LegalityIssuesList.Children.Add(rowLayout);
             }
             LegalityIssuesList.Children.Add(new Label
             {
@@ -611,8 +666,10 @@ public partial class PkmEditorPage : ContentPage
     private LegalityView Analyze(PKM pk)
     {
         var la = new LegalityAnalysis(pk);
+        var fixedNicknameEncounter = IsFixedNicknameEncounter(la.EncounterOriginal, pk);
+        var fixedNickname = fixedNicknameEncounter ? GetFixedNickname(la.EncounterOriginal, pk) : null;
 
-        var failures = new List<string>();
+        var failures = new List<LegalityRow>();
         var all      = new List<LegalityRow>(la.Results.Count);
 
         var localized = false;
@@ -628,14 +685,23 @@ public partial class PkmEditorPage : ContentPage
                 string? copy = null;
                 if (!chk.Valid && chk.Identifier == CheckIdentifier.Nickname)
                 {
-                    text = AppendNicknameDetail(text, pk);
-                    copy = ExpectedNickname(pk);
+                    if (fixedNicknameEncounter)
+                    {
+                        text = AppendFixedNicknameDetail(text, fixedNickname);
+                        copy = fixedNickname;
+                    }
+                    else
+                    {
+                        text = AppendNicknameDetail(text, pk);
+                        copy = ExpectedNickname(pk);
+                    }
                 }
                 if (!chk.Valid && chk.Identifier == CheckIdentifier.Encounter)
                     text = AppendEncounterDetail(text, pk, la.EncounterMatch);
 
-                all.Add(new LegalityRow(!chk.Valid, text, copy));
-                if (!chk.Valid) failures.Add(text);
+                var row = new LegalityRow(!chk.Valid, text, copy, fixedNicknameEncounter);
+                all.Add(row);
+                if (!chk.Valid) failures.Add(row);
             }
             localized = true;
         }
@@ -651,21 +717,40 @@ public partial class PkmEditorPage : ContentPage
             foreach (var chk in la.Results)
             {
                 var text = $"{chk.Identifier}: {chk.Result}";
-                var copy = !chk.Valid && chk.Identifier == CheckIdentifier.Nickname
-                    ? ExpectedNickname(pk)
-                    : null;
-                all.Add(new LegalityRow(!chk.Valid, text, copy));
-                if (!chk.Valid) failures.Add(text);
+                string? copy = null;
+                if (!chk.Valid && chk.Identifier == CheckIdentifier.Nickname)
+                {
+                    if (fixedNicknameEncounter)
+                    {
+                        text = AppendFixedNicknameDetail(text, fixedNickname);
+                        copy = fixedNickname;
+                    }
+                    else
+                    {
+                        copy = ExpectedNickname(pk);
+                    }
+                }
+                var row = new LegalityRow(!chk.Valid, text, copy, fixedNicknameEncounter);
+                all.Add(row);
+                if (!chk.Valid) failures.Add(row);
             }
         }
 
         var enc = la.EncounterMatch;
-        var kind = DescribeEncounterKind(enc);
+        var kind = DescribeEncounterKind(enc, pk);
         var detail = enc is EncounterInvalid
             ? ""
             : $"Lv{enc.LevelMin} · 地点{enc.Location} · {VersionDisplay(enc.Version)}";
 
         return new LegalityView(la.Valid, failures.Count, all.Count - failures.Count, kind, detail, failures, all);
+    }
+
+    private static string AppendFixedNicknameDetail(string text, string? expected)
+    {
+        var detail = string.IsNullOrWhiteSpace(expected)
+            ? "固定昵称配信/交换遭遇：不能按种类默认名一键修改，请恢复为配信/交换的原始固定昵称"
+            : $"固定昵称配信/交换遭遇：正确昵称为「{expected}」，不能按种类默认名一键修改，请恢复为配信/交换的原始固定昵称";
+        return text.TrimEnd('。', ' ') + $"（{detail}）。";
     }
 
     /// <summary>
@@ -675,28 +760,214 @@ public partial class PkmEditorPage : ContentPage
     /// </summary>
     private string AppendNicknameDetail(string text, PKM pk)
     {
-        var lang = pk.Language;
+        var lang = ResolveNicknameLanguage(pk);
         var langName = (uint)lang < (uint)_strings.languageNames.Length
                        && !string.IsNullOrWhiteSpace(_strings.languageNames[lang])
             ? _strings.languageNames[lang]
-            : lang.ToString();
+            : lang > 0 ? lang.ToString() : "未知";
 
         var expect = ExpectedNickname(pk);
         if (expect is null)
             return text;
 
-        var body = $"（语言 {langName} · 昵称「{pk.Nickname}」，应为「{expect}」；汉化版产物常见于此）";
+        var current = string.IsNullOrWhiteSpace(pk.Nickname) ? "空" : pk.Nickname;
+        var body = $"（语言 {langName} · 昵称「{current}」，应为「{expect}」；汉化版产物常见于此）";
         return text.TrimEnd('。', ' ') + body + "。";
     }
 
-    /// <summary>该 pk 按语言/世代应当使用的默认种类名；取不到返回 null。</summary>
-    private static string? ExpectedNickname(PKM pk)
+    /// <summary>
+    /// 昵称应当使用的语言：Gen1/2 的 pk.Language 由昵称反推（昵称为空时为 0），
+    /// 所以改用当前存档语言；Gen3+ 以 pk 自身语言为准。只接受当前世代确实支持的语言/字库，
+    /// 不跨语言兜底，防止把现代中文名或英文名写进老世代。
+    /// </summary>
+    private int ResolveNicknameLanguage(PKM pk)
     {
+        var format = pk.Format;
+        if (format <= 2)
+        {
+            // 昵称能反推出有效语言时以它为准（用户切换语言后写入的默认名也能被识别）；
+            // 空昵称/自定义昵称反推为 0 时回落到当前存档语言。
+            var pkLang = pk.Language;
+            if (IsLanguageSupportedForFormat(pkLang, format))
+                return pkLang;
+            var saveLang = _session.ActiveSave?.Language ?? 0;
+            return IsLanguageSupportedForFormat(saveLang, format) ? saveLang : 0;
+        }
+
         var lang = pk.Language;
-        var expect = SpeciesName.GetSpeciesNameGeneration((ushort)pk.Species, lang, pk.Format);
-        if (string.IsNullOrWhiteSpace(expect))
-            expect = SpeciesName.GetSpeciesName((ushort)pk.Species, lang);
+        if (IsLanguageSupportedForFormat(lang, format))
+            return lang;
+
+        var fallback = _session.ActiveSave?.Language ?? 0;
+        return IsLanguageSupportedForFormat(fallback, format) ? fallback : 0;
+    }
+
+    private static bool IsLanguageSupportedForFormat(int lang, byte format)
+    {
+        if (lang <= 0)
+            return false;
+        if (format <= 2)
+        {
+            return lang is (int)LanguageID.Japanese or (int)LanguageID.English
+                or (int)LanguageID.French or (int)LanguageID.Italian
+                or (int)LanguageID.German or (int)LanguageID.Spanish
+                || (format == 2 && lang == (int)LanguageID.Korean);
+        }
+        if (format <= 6)
+        {
+            return lang is (int)LanguageID.Japanese or (int)LanguageID.English
+                or (int)LanguageID.French or (int)LanguageID.Italian
+                or (int)LanguageID.German or (int)LanguageID.Spanish
+                || (format >= 4 && lang == (int)LanguageID.Korean);
+        }
+        if (format <= 8)
+        {
+            return lang is (int)LanguageID.Japanese or (int)LanguageID.English
+                or (int)LanguageID.French or (int)LanguageID.Italian
+                or (int)LanguageID.German or (int)LanguageID.Spanish
+                or (int)LanguageID.Korean or (int)LanguageID.ChineseS
+                or (int)LanguageID.ChineseT;
+        }
+        return lang is (int)LanguageID.Japanese or (int)LanguageID.English
+            or (int)LanguageID.French or (int)LanguageID.Italian
+            or (int)LanguageID.German or (int)LanguageID.Spanish
+            or (int)LanguageID.Korean or (int)LanguageID.ChineseS
+            or (int)LanguageID.ChineseT or (int)LanguageID.SpanishL;
+    }
+
+    /// <summary>该 pk 按当前世代与正确语言应当使用的默认昵称；取不到时返回 null，不跨语言兜底。</summary>
+    private string? ExpectedNickname(PKM pk)
+    {
+        var species = (ushort)pk.Species;
+        var lang = ResolveNicknameLanguage(pk);
+        if (lang <= 0)
+            return null;
+
+        var expect = species == 0
+            ? SpeciesName.GetEggName(lang, pk.Format)
+            : SpeciesName.GetSpeciesNameGeneration(species, lang, pk.Format);
+
         return string.IsNullOrWhiteSpace(expect) ? null : expect;
+    }
+
+    /// <summary>
+    /// 判定相遇是否属于「固定昵称配信/交换」：这类宝可梦必须保留模板/交换自带的昵称，
+    /// 不能按种类默认名一键修改。对应 PKHeX 的 IFixedNickname 以及各配信模板的固定昵称字段。
+    /// </summary>
+    private bool IsFixedNicknameEncounter(IEncounterable? enc, PKM pk)
+    {
+        if (enc is null or EncounterInvalid)
+            return false;
+
+        // 游戏内交换、EncounterGift9a：PKHeX 通过 IFixedNickname 校验固定昵称
+        if (enc is IFixedNickname { IsFixedNickname: true })
+            return true;
+
+        // Gen4~7 配信模板：模板中带有预设昵称即视为固定昵称配信
+        switch (enc)
+        {
+            case WC7 wc:
+                return !string.IsNullOrWhiteSpace(wc.Nickname);
+            case WC6 wc:
+                return !string.IsNullOrWhiteSpace(wc.Nickname);
+            case PGF pgf:
+                return !string.IsNullOrWhiteSpace(pgf.Nickname);
+            case PCD pcd:
+                return pcd.Gift.PK.IsNicknamed && !string.IsNullOrWhiteSpace(pcd.Gift.PK.Nickname);
+            case PGT pgt:
+                return pgt.PK.IsNicknamed && !string.IsNullOrWhiteSpace(pgt.PK.Nickname);
+        }
+
+        // Gen7 LGPE / Gen8 / Gen9 配信模板：昵称按语言存放在模板中
+        var lang = pk.Language;
+        if (lang <= 0)
+            lang = ResolveNicknameLanguage(pk);
+        if (lang <= 0)
+            return false;
+
+        return enc switch
+        {
+            WC8 wc => !string.IsNullOrWhiteSpace(wc.GetNickname(lang)),
+            WC9 wc => !string.IsNullOrWhiteSpace(wc.GetNickname(lang)),
+            WB8 wb => !string.IsNullOrWhiteSpace(wb.GetNickname(lang)),
+            WA8 wa => !string.IsNullOrWhiteSpace(wa.GetNickname(lang)),
+            WA9 wa => !string.IsNullOrWhiteSpace(wa.GetNickname(lang)),
+            WB7 wb => !string.IsNullOrWhiteSpace(wb.GetNickname(lang)),
+            _ => false,
+        };
+    }
+
+    /// <summary>
+    /// 取固定昵称遭遇真正应该填写的昵称，供合法性提示和「恢复固定昵称」使用。
+    /// 不能退回种类默认名；Gen1/2 的 pk.Language 是从可编辑昵称反推的，昵称改坏后
+    /// 必须遍历各语言候选并交给模板的 IsNicknameMatch 校验，才能找回原始固定昵称的语言。
+    /// </summary>
+    private string? GetFixedNickname(IEncounterable? enc, PKM pk)
+    {
+        if (enc is null or EncounterInvalid)
+            return null;
+
+        if (enc is IFixedNickname { IsFixedNickname: true } fn)
+        {
+            var preferred = ResolveNicknameLanguage(pk);
+            string? fallback = null;
+
+            string? TryLanguage(int lang)
+            {
+                if (!IsLanguageSupportedForFormat(lang, pk.Format))
+                    return null;
+                var candidate = fn.GetNickname(lang);
+                if (string.IsNullOrWhiteSpace(candidate))
+                    return null;
+                candidate = candidate.Trim();
+                fallback ??= candidate;
+                return fn.IsNicknameMatch(pk, candidate, lang) ? candidate : null;
+            }
+
+            var matched = TryLanguage(preferred);
+            if (matched is not null)
+                return matched;
+
+            for (int lang = 1; lang < LanguageNames.Length; lang++)
+            {
+                if (lang == preferred)
+                    continue;
+                matched = TryLanguage(lang);
+                if (matched is not null)
+                    return matched;
+            }
+            return fallback;
+        }
+
+        var fixedName = enc switch
+        {
+            WC7 wc => wc.Nickname,
+            WC6 wc => wc.Nickname,
+            PGF pgf => pgf.Nickname,
+            PCD pcd => pcd.Gift.PK.IsNicknamed ? pcd.Gift.PK.Nickname : null,
+            PGT pgt => pgt.PK.IsNicknamed ? pgt.PK.Nickname : null,
+            _ => null,
+        };
+        if (!string.IsNullOrWhiteSpace(fixedName))
+            return fixedName.Trim();
+
+        var lang2 = pk.Language > 0 && IsLanguageSupportedForFormat(pk.Language, pk.Format)
+            ? pk.Language
+            : ResolveNicknameLanguage(pk);
+        if (lang2 <= 0)
+            return null;
+
+        fixedName = enc switch
+        {
+            WC8 wc => wc.GetNickname(lang2),
+            WC9 wc => wc.GetNickname(lang2),
+            WB8 wb => wb.GetNickname(lang2),
+            WA8 wa => wa.GetNickname(lang2),
+            WA9 wa => wa.GetNickname(lang2),
+            WB7 wb => wb.GetNickname(lang2),
+            _ => null,
+        };
+        return string.IsNullOrWhiteSpace(fixedName) ? null : fixedName.Trim();
     }
 
     private static readonly GameVersion[] Gen5Versions =
@@ -773,6 +1044,8 @@ public partial class PkmEditorPage : ContentPage
         [GameVersion.UM]   = "究极之月",
         [GameVersion.GO]   = "GO",
         // VC / Gen1 / Gen2
+        [GameVersion.RBY]  = "红／绿／蓝／皮卡丘",
+        [GameVersion.GSC]  = "金／银／水晶",
         [GameVersion.RD]   = "红",
         [GameVersion.GN]   = "蓝［国际］／绿［日］",
         [GameVersion.BU]   = "蓝［日］",
@@ -833,13 +1106,18 @@ public partial class PkmEditorPage : ContentPage
     /// 先按 PKHeX 给的 <see cref="IEncounterable.Name"/> 归类（配信礼物在各世代叫法不同，
     /// 实体类名也不统一：WC6 / PCD / EncounterGift3 …），再按类型名前缀兜底。
     /// </summary>
-    private static string DescribeEncounterKind(IEncounterable enc)
+    private static string DescribeEncounterKind(IEncounterable enc, PKM pk)
     {
         if (enc is EncounterInvalid)
             return "未匹配到相遇";
 
         var typeName = enc.GetType().Name;
-        return $"{ClassifyEncounter(enc.Name, typeName)}（{typeName}）";
+        var label = ClassifyEncounter(enc.Name, typeName);
+        // 非蛋的宝可梦即使被遭遇枚举误配成蛋遭遇（如《金》《银》初始宝可梦），
+        // 也只按定点遭遇显示；真正的蛋（pk.IsEgg）仍显示“孵化”。
+        if (label == "孵化" && !pk.IsEgg)
+            label = "静默遭遇";
+        return $"{label}（{typeName}）";
     }
 
     private static string ClassifyEncounter(string name, string typeName)
@@ -897,56 +1175,14 @@ public partial class PkmEditorPage : ContentPage
         {
             foreach (var row in _legalityDetail)
             {
-                var line = new Label
+                // 复制/一键修改按钮只保留在上方问题列表，明细这里不再重复挂
+                LegalityDetailList.Children.Add(new Label
                 {
                     Text      = (row.Bad ? "✗ " : "✓ ") + row.Text,
                     TextColor = row.Bad ? Color.FromArgb("#FF5555") : Color.FromArgb("#7A88AA"),
                     FontSize  = 11,
                     Margin    = new Thickness(0, 1),
-                };
-
-                if (string.IsNullOrEmpty(row.Copy))
-                {
-                    LegalityDetailList.Children.Add(line);
-                    continue;
-                }
-
-                // 有可复制值（目前只有「应有的昵称」）：正文下面挂一个复制按钮，
-                // 玩家复制后贴进昵称框保存，就能把汉化导致的昵称非法一次改回合法。
-                var copy = row.Copy!;
-                var chipLabel = new Label
-                {
-                    Text      = $"复制「{copy}」",
-                    TextColor = Color.FromArgb("#8FB4FF"),
-                    FontSize  = 11,
-                };
-                var chip = new Border
-                {
-                    BackgroundColor = Color.FromArgb("#22304F"),
-                    StrokeThickness = 0,
-                    StrokeShape     = new Microsoft.Maui.Controls.Shapes.RoundRectangle
-                    {
-                        CornerRadius = new CornerRadius(4),
-                    },
-                    Padding         = new Thickness(6, 2),
-                    VerticalOptions = LayoutOptions.Start,
-                    Content         = chipLabel,
-                };
-                var tap = new TapGestureRecognizer();
-                tap.Tapped += async (_, _) =>
-                {
-                    try { await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(copy); }
-                    catch (Exception) { return; }
-                    chipLabel.Text = "已复制";
-                    await Task.Delay(1200);
-                    chipLabel.Text = $"复制「{copy}」";
-                };
-                chip.GestureRecognizers.Add(tap);
-
-                var rowLayout = new VerticalStackLayout { Spacing = 2 };
-                rowLayout.Add(line);
-                rowLayout.Add(chip);
-                LegalityDetailList.Children.Add(rowLayout);
+                });
             }
         }
 
@@ -954,6 +1190,559 @@ public partial class PkmEditorPage : ContentPage
         LegalityDetailToggleLabel.Text = _legalityDetailExpanded
             ? $"收起检测明细（{_legalityDetail.Count}）"
             : $"查看全部检测项（{_legalityDetail.Count}）";
+    }
+
+    /// <summary>生成「复制正确内容」小按钮；目前用于昵称错误时一键复制应有的默认昵称。</summary>
+    private static Border CreateCopyChip(string copy, double fontSize)
+    {
+        var chipLabel = new Label
+        {
+            Text      = $"复制「{copy}」",
+            TextColor = Color.FromArgb("#8FB4FF"),
+            FontSize  = fontSize,
+        };
+        var chip = new Border
+        {
+            BackgroundColor = Color.FromArgb("#22304F"),
+            StrokeThickness = 0,
+            StrokeShape     = new Microsoft.Maui.Controls.Shapes.RoundRectangle
+            {
+                CornerRadius = new CornerRadius(4),
+            },
+            Padding         = new Thickness(6, 2),
+            VerticalOptions = LayoutOptions.Start,
+            Content         = chipLabel,
+        };
+        var tap = new TapGestureRecognizer();
+        tap.Tapped += async (_, _) =>
+        {
+            try { await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(copy); }
+            catch (Exception) { return; }
+            chipLabel.Text = "已复制";
+            await Task.Delay(1200);
+            chipLabel.Text = $"复制「{copy}」";
+        };
+        chip.GestureRecognizers.Add(tap);
+        return chip;
+    }
+
+    /// <summary>
+    /// 生成修改按钮：普通昵称非法项改回该存档语言/世代的默认名；
+    /// 固定昵称配信/交换只恢复模板原始的固定昵称，不能用种类默认名。
+    /// </summary>
+    private Border CreateModifyNicknameChip(string expected, double fontSize, bool fixedNickname = false)
+    {
+        var chipLabel = new Label
+        {
+            Text      = fixedNickname ? "恢复固定昵称" : "一键修改",
+            TextColor = Color.FromArgb("#8FE0A0"),
+            FontSize  = fontSize,
+        };
+        var chip = new Border
+        {
+            BackgroundColor = Color.FromArgb("#1F3A2C"),
+            StrokeThickness = 0,
+            StrokeShape     = new Microsoft.Maui.Controls.Shapes.RoundRectangle
+            {
+                CornerRadius = new CornerRadius(4),
+            },
+            Padding         = new Thickness(6, 2),
+            VerticalOptions = LayoutOptions.Start,
+            Content         = chipLabel,
+        };
+        var tap = new TapGestureRecognizer();
+        tap.Tapped += (_, _) => ApplyNicknameFix(expected, fixedNickname);
+        chip.GestureRecognizers.Add(tap);
+        return chip;
+    }
+
+    private void ApplyNicknameFix(string expected, bool fixedNickname = false)
+    {
+        if (_pk is null)
+            return;
+
+        var pk = _pk;
+        if (fixedNickname)
+        {
+            // 固定昵称不是种类默认名：直接写回模板值，不能用 SetNotNicknamed（那会写回种类名）。
+            pk.SetNickname(expected);
+        }
+        else
+        {
+            var lang = ResolveNicknameLanguage(pk);
+
+            // Gen1/2 的 Nickname setter 依赖 pk.Language（空昵称时为 0），直接赋值可能写不进字库；
+            // 用 SetNotNicknamed(存档语言) 按指定语言写入该种类的默认名，同时清掉“已改名”状态。
+            if (pk.Format <= 2 && pk is GBPKM gb && lang > 0)
+                gb.SetNotNicknamed(lang);
+            else
+            {
+                pk.Nickname = expected;
+                // Gen4~9 的“已改名”是独立标志位，改回种类默认名时需同步清除，否则合法性仍会报非法。
+                if (pk.Format >= 3)
+                    pk.IsNicknamed = false;
+            }
+        }
+
+        var applied = string.IsNullOrWhiteSpace(pk.Nickname) ? expected : pk.Nickname;
+
+        _populating = true;
+        try { NicknameEntry.Text = applied; }
+        finally { _populating = false; }
+
+        MarkDirty();
+        Toast(fixedNickname
+            ? $"已恢复固定昵称「{applied}」，保存后写回存档"
+            : $"已改为「{applied}」，保存后写回存档");
+        _ = RunLegalityAsync();
+    }
+
+    // ──────────────────────────────────────────────
+    //  Unified self-drawn selection overlay (moves / held item / nature / ability / gender / language)
+    // ──────────────────────────────────────────────
+
+    private enum SelectTarget { Move, RelearnMove, MovePPUps, HeldItem, Nature, Ability, Gender, Language }
+
+    private bool _selectOverlayOpen;
+    private SelectTarget _selectTarget;
+    private int  _selectSlot;
+    private int  _selectCursor;
+    private bool _suppressSelectSearch;
+    private bool _selectShowSearch;
+    private List<EditorSelectEntry> _selectEntries = [];
+    private List<EditorSelectRow>   _selectVisible = [];
+
+    private sealed record EditorSelectEntry(int Id, string Display, string SearchText)
+    {
+        public EditorSelectRow? Row { get; set; }
+        public FormattedString? TrailingFormattedText { get; init; }
+    }
+
+    public sealed class EditorSelectRow : System.ComponentModel.INotifyPropertyChanged
+    {
+        public int Id { get; init; }
+        public string Display { get; init; } = "";
+        public FormattedString? TrailingFormattedText { get; init; }
+        public bool HasTrailing => TrailingFormattedText is not null;
+        private Color _background = Colors.Transparent;
+        private Color _stroke = Colors.Transparent;
+        private Color _text = Colors.White;
+        public Color BackgroundColor
+        {
+            get => _background;
+            set { if (_background != value) { _background = value; PropertyChanged?.Invoke(this, new(nameof(BackgroundColor))); } }
+        }
+        public Color StrokeColor
+        {
+            get => _stroke;
+            set { if (_stroke != value) { _stroke = value; PropertyChanged?.Invoke(this, new(nameof(StrokeColor))); } }
+        }
+        public Color TextColor
+        {
+            get => _text;
+            set { if (_text != value) { _text = value; PropertyChanged?.Invoke(this, new(nameof(TextColor))); } }
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+    }
+
+    private void OnSelectTargetTapped(object? sender, TappedEventArgs e)
+    {
+        if (sender == Move1Box) OpenMoveOverlay(0);
+        else if (sender == Move2Box) OpenMoveOverlay(1);
+        else if (sender == Move3Box) OpenMoveOverlay(2);
+        else if (sender == Move4Box) OpenMoveOverlay(3);
+        else if (sender == Move1PPUpsBox) OpenMovePPUpsOverlay(0);
+        else if (sender == Move2PPUpsBox) OpenMovePPUpsOverlay(1);
+        else if (sender == Move3PPUpsBox) OpenMovePPUpsOverlay(2);
+        else if (sender == Move4PPUpsBox) OpenMovePPUpsOverlay(3);
+        else if (sender == Relearn1Box) { if (!_relearnLocked) OpenRelearnOverlay(0); }
+        else if (sender == Relearn2Box) { if (!_relearnLocked) OpenRelearnOverlay(1); }
+        else if (sender == Relearn3Box) { if (!_relearnLocked) OpenRelearnOverlay(2); }
+        else if (sender == Relearn4Box) { if (!_relearnLocked) OpenRelearnOverlay(3); }
+        else if (sender == HeldItemBox) OpenHeldItemOverlay();
+        else if (sender == NatureBox) { if (!_natureLocked) OpenNatureOverlay(); }
+        else if (sender == AbilityBox) { if (!_abilityLocked) OpenAbilityOverlay(); }
+        else if (sender == GenderBox) { if (!_genderLocked) OpenGenderOverlay(); }
+        else if (sender == LanguageBox) OpenLanguageOverlay();
+    }
+
+    private List<EditorSelectEntry> GetMoveEntries()
+    {
+        if (_moveEntries is not null) return _moveEntries;
+
+        var zh = _strings.movelist;
+        var en = GameLang.English.movelist;
+        // Gen1/2 的招式 ID 是单字节存储：初代上限 165、二代 251。
+        // 不过滤会让用户选到后续世代招式，保存时被截断成另一个招式。
+        int max = _pk?.MaxMoveID ?? zh.Length - 1;
+        int last = Math.Min(max, zh.Length - 1);
+        var entries = new List<EditorSelectEntry>(last + 1);
+        for (int id = 0; id <= last; id++)
+        {
+            var name = string.IsNullOrWhiteSpace(zh[id]) ? (id == 0 ? "—" : $"#{id}") : zh[id];
+            var enName = id < en.Length ? en[id] : "";
+            entries.Add(new EditorSelectEntry(id, name, $"{name} {enName} {id}"));
+        }
+        // 兜底：当前已携带的越界招式（非法数据）仍要能显示出来，便于改成合法招式。
+        foreach (var id in _moveSelected)
+        {
+            if (id <= last || id >= zh.Length) continue;
+            if (entries.Exists(e => e.Id == id)) continue;
+            var name = string.IsNullOrWhiteSpace(zh[id]) ? $"#{id}" : zh[id];
+            var enName = id < en.Length ? en[id] : "";
+            entries.Add(new EditorSelectEntry(id, name + "（越界）", $"{name} {enName} {id}"));
+        }
+        _moveEntries = entries;
+        return entries;
+    }
+
+    private void OpenMoveOverlay(int slot)
+    {
+        if (_pk is null) return;
+        OpenSelectOverlay(SelectTarget.Move, $"选择招式 {slot + 1}", GetMoveEntries(), _moveSelected[slot],
+            showSearch: true, placeholder: "搜索招式名（中文 / 英文）", slot: slot);
+    }
+
+    private void OpenRelearnOverlay(int slot)
+    {
+        if (_pk is null || _relearnLocked || slot is < 0 or > 3) return;
+        OpenSelectOverlay(SelectTarget.RelearnMove, $"选择回忆招式 {slot + 1}", GetMoveEntries(), _relearnSelected[slot],
+            showSearch: true, placeholder: "搜索招式名（中文 / 英文）", slot: slot);
+    }
+
+    private void OpenMovePPUpsOverlay(int slot)
+    {
+        if (_pk is null || slot is < 0 or > 3) return;
+        if (!IsMovePPUpAllowed(slot)) return;
+        var entries = new List<EditorSelectEntry>(4);
+        for (int id = 0; id <= 3; id++)
+            entries.Add(new EditorSelectEntry(id, id.ToString(), id.ToString()));
+        OpenSelectOverlay(SelectTarget.MovePPUps, $"招式 {slot + 1} PP 提升", entries,
+            Math.Clamp(_movePPUps[slot], 0, 3), showSearch: false, placeholder: "", slot: slot);
+    }
+
+    private List<EditorSelectEntry> GetHeldItemEntries()
+    {
+        if (_heldItemEntries is not null) return _heldItemEntries;
+        var pk = _pk;
+        if (pk is null) return [];
+
+        var zh = _strings.GetItemStrings(pk.Context, pk.Version);
+        var en = GameLang.English.GetItemStrings(pk.Context, pk.Version);
+        var ids = new SortedSet<int> { 0 };
+
+        if (_session.ActiveSave is { } sav)
+        {
+            foreach (var item in sav.HeldItems)
+            {
+                if (item > 0) ids.Add(item);
+            }
+        }
+        // 当前值兜底：非法/跨代道具也要能看到并原样保留，不能被列表吞掉。
+        if (pk.HeldItem > 0) ids.Add(pk.HeldItem);
+
+        var entries = new List<EditorSelectEntry>(ids.Count);
+        foreach (var id in ids)
+        {
+            var name = id == 0 ? "无"
+                : (uint)id < (uint)zh.Length && !string.IsNullOrWhiteSpace(zh[id]) ? zh[id] : $"#{id}";
+            var enName = (uint)id < (uint)en.Length && !string.IsNullOrWhiteSpace(en[id]) ? en[id] : "";
+            entries.Add(new EditorSelectEntry(id, name, $"{name} {enName} {id}"));
+        }
+        _heldItemEntries = entries;
+        return entries;
+    }
+
+    private void OpenHeldItemOverlay()
+    {
+        if (_pk is null || _heldItemLocked) return;
+        OpenSelectOverlay(SelectTarget.HeldItem, "选择携带道具", GetHeldItemEntries(),
+            _heldItemSelected, showSearch: true, placeholder: "搜索道具名（中文 / 英文 / 编号）");
+    }
+
+    private void OpenNatureOverlay()
+    {
+        if (_pk is null || _natureLocked) return;
+        var names = _strings.natures;
+        var entries = new List<EditorSelectEntry>(names.Length);
+        var textColor = ThemeColor("ThTextPrimary", "#EDF0FF");
+        for (int id = 0; id < names.Length; id++)
+        {
+            if (string.IsNullOrWhiteSpace(names[id])) continue;
+            var effect = GetNatureEffectText(id);
+            entries.Add(new EditorSelectEntry(id, names[id], $"{names[id]} {effect}")
+            {
+                TrailingFormattedText = BuildNatureEffectFormatted(effect, textColor),
+            });
+        }
+        OpenSelectOverlay(SelectTarget.Nature, "选择性格", entries, _natureSelected,
+            showSearch: false, placeholder: "");
+    }
+
+    /// <summary>性格效果文本：提升箭头红色、下降箭头绿色，其余文字跟随主题主文本色。</summary>
+    private static FormattedString BuildNatureEffectFormatted(string effect, Color textColor)
+    {
+        var upColor = Color.FromArgb("#FF5555");
+        var downColor = Color.FromArgb("#4CAF50");
+        var formatted = new FormattedString();
+        foreach (var ch in effect)
+        {
+            var arrowColor = ch == '↑' ? upColor : ch == '↓' ? downColor : (Color?)null;
+            formatted.Spans.Add(new Span
+            {
+                Text = ch.ToString(),
+                TextColor = arrowColor ?? textColor,
+                FontAttributes = arrowColor is null ? FontAttributes.None : FontAttributes.Bold,
+            });
+        }
+        return formatted;
+    }
+
+    /// <summary>把性格效果转成简短文本，例如「攻击↑ 特攻↓」；平衡性格显示「无变化」。</summary>
+    private static string GetNatureEffectText(int id)
+    {
+        if (id < 0 || id >= 25) return "";
+        var amps = NatureAmp.GetAmps((Nature)id);
+        string up = "", down = "";
+        for (int i = 0; i < amps.Length && i < NatureStatNames.Length; i++)
+        {
+            if (amps[i] > 0) up = NatureStatNames[i];
+            else if (amps[i] < 0) down = NatureStatNames[i];
+        }
+        if (up.Length == 0 && down.Length == 0) return "无变化";
+        if (up.Length == 0) return $"{down}↓";
+        if (down.Length == 0) return $"{up}↑";
+        return $"{up}↑ {down}↓";
+    }
+
+    private void OpenAbilityOverlay()
+    {
+        if (_pk is null || _abilityLocked || _abilityOptions.Count == 0) return;
+        var entries = new List<EditorSelectEntry>(_abilityOptions.Count);
+        foreach (var option in _abilityOptions)
+            entries.Add(new EditorSelectEntry(option.Id, option.Display, option.Display));
+        OpenSelectOverlay(SelectTarget.Ability, "选择特性", entries, _abilitySelected,
+            showSearch: false, placeholder: "");
+    }
+
+    private void OpenGenderOverlay()
+    {
+        if (_pk is null || _genderLocked) return;
+        var entries = new List<EditorSelectEntry>(GenderNames.Length);
+        for (int id = 0; id < GenderNames.Length; id++)
+            entries.Add(new EditorSelectEntry(id, GenderNames[id], GenderNames[id]));
+        OpenSelectOverlay(SelectTarget.Gender, "选择性别", entries, _genderSelected,
+            showSearch: false, placeholder: "");
+    }
+
+    private void OpenLanguageOverlay()
+    {
+        if (_pk is null) return;
+        var allowed = GetAllowedLanguageIds(_pk);
+        var entries = new List<EditorSelectEntry>(allowed.Count);
+        foreach (var id in allowed)
+        {
+            if (id < 0 || id >= LanguageNames.Length) continue;
+            entries.Add(new EditorSelectEntry(id, LanguageNames[id], LanguageNames[id]));
+        }
+        OpenSelectOverlay(SelectTarget.Language, "选择语言", entries, _languageSelected,
+            showSearch: false, placeholder: "");
+    }
+
+    private void OpenSelectOverlay(SelectTarget target, string title, List<EditorSelectEntry> entries, int currentId,
+        bool showSearch, string placeholder, int slot = 0)
+    {
+        _selectTarget = target;
+        _selectSlot = slot;
+        _selectShowSearch = showSearch;
+        _selectEntries = entries.ToList();
+        foreach (var e in entries)
+            e.Row = new EditorSelectRow
+            {
+                Id = e.Id,
+                Display = e.Display,
+                TrailingFormattedText = e.TrailingFormattedText,
+            };
+
+        _selectOverlayOpen = true;
+        EditorSelectTitle.Text = title;
+        EditorSelectSearchBox.IsVisible = showSearch;
+        EditorSelectSearchEntry.Placeholder = placeholder;
+        _suppressSelectSearch = true;
+        EditorSelectSearchEntry.Text = "";
+        _suppressSelectSearch = false;
+
+        _selectVisible = _selectEntries.Select(e => e.Row!).ToList();
+        int currentIndex = _selectVisible.FindIndex(r => r.Id == currentId);
+        _selectCursor = currentIndex >= 0 ? currentIndex : 0;
+        EditorSelectList.ItemsSource = _selectVisible;
+        UpdateSelectRowColors();
+        EditorSelectCountLabel.Text = $"共 {_selectVisible.Count} 项";
+        ResizeSelectListToContent();
+
+        EditorSelectOverlay.Opacity = 0;
+        EditorSelectPanel.TranslationY = 48;
+        EditorSelectOverlay.IsVisible = true;
+        _ = EditorSelectOverlay.FadeToAsync(1, 150);
+        _ = EditorSelectPanel.TranslateToAsync(0, 0, 150, Easing.CubicOut);
+        if (_selectCursor > 0)
+            EditorSelectList.ScrollTo(_selectCursor, position: ScrollToPosition.Center, animate: false);
+    }
+
+    private void OnSelectSearchTextChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (_suppressSelectSearch || !_selectOverlayOpen) return;
+        ApplySelectFilter();
+    }
+
+    private void ApplySelectFilter()
+    {
+        var query = EditorSelectSearchEntry.Text?.Trim() ?? "";
+        if (query.Length == 0)
+        {
+            _selectVisible = _selectEntries.Select(e => e.Row!).ToList();
+        }
+        else
+        {
+            _selectVisible = _selectEntries
+                .Where(e => e.SearchText.Contains(query, StringComparison.OrdinalIgnoreCase))
+                .Select(e => e.Row!)
+                .ToList();
+        }
+        _selectCursor = 0;
+        EditorSelectList.ItemsSource = _selectVisible;
+        UpdateSelectRowColors();
+        EditorSelectCountLabel.Text = _selectVisible.Count > 0
+            ? $"共 {_selectVisible.Count} 项"
+            : "没有匹配的选项";
+        ResizeSelectListToContent();
+    }
+
+    /// <summary>
+    /// 选择浮层高度规则：少量选项按内容收缩，长列表（招式/道具等）到上限后内部滚动。
+    /// </summary>
+    private void ResizeSelectListToContent()
+    {
+        if (EditorSelectList is null) return;
+
+        const double itemHeight = 48;
+        const double maxListHeight = 360;
+        int count = _selectVisible.Count;
+        double contentHeight = count <= 0 ? 56 : count * itemHeight;
+
+        // 页面高度减去标题、搜索框、底部按钮、内外边距等固定占用，再与列表上限取较小值
+        double pageHeight = Height > 0 ? Height : 720;
+        double chrome = 146 + (_selectShowSearch ? 52 : 0);
+        double maxByScreen = Math.Max(144, pageHeight - chrome);
+        double maxHeight = Math.Min(maxListHeight, maxByScreen);
+
+        EditorSelectList.HeightRequest = Math.Min(contentHeight, maxHeight);
+    }
+
+    private void OnSelectRowTapped(object? sender, TappedEventArgs e)
+    {
+        if (sender is not Border { BindingContext: EditorSelectRow row }) return;
+        _selectCursor = _selectVisible.IndexOf(row);
+        if (_selectCursor >= 0) SelectCurrentRow();
+    }
+
+    private void SelectCurrentRow()
+    {
+        if (!_selectOverlayOpen || _selectCursor < 0 || _selectCursor >= _selectVisible.Count) return;
+        int id = _selectVisible[_selectCursor].Id;
+        switch (_selectTarget)
+        {
+            case SelectTarget.Move:
+                _moveSelected[_selectSlot] = id;
+                UpdateMoveLabel(_selectSlot);
+                ClampMovePPToMax(_selectSlot);
+                break;
+            case SelectTarget.RelearnMove:
+                _relearnSelected[_selectSlot] = id;
+                UpdateRelearnLabel(_selectSlot);
+                break;
+            case SelectTarget.MovePPUps:
+                SetMovePPUps(_selectSlot, id);
+                break;
+            case SelectTarget.HeldItem:
+                _heldItemSelected = id;
+                UpdateHeldItemLabel();
+                break;
+            case SelectTarget.Nature:
+                _natureSelected = id;
+                UpdateNatureValueLabel();
+                break;
+            case SelectTarget.Ability:
+                _abilitySelected = id;
+                UpdateAbilityValueLabel();
+                break;
+            case SelectTarget.Gender:
+                _genderSelected = id;
+                UpdateGenderValueLabel();
+                break;
+            case SelectTarget.Language:
+                _languageSelected = id;
+                UpdateLanguageLabel();
+                break;
+        }
+        CloseSelectOverlay();
+        RefreshDirtyNow();
+        if (_selectTarget is SelectTarget.Move or SelectTarget.MovePPUps or SelectTarget.RelearnMove)
+            ScheduleRelearnLegalityCheck();
+    }
+
+    private void MoveSelectCursor(int delta)
+    {
+        if (!_selectOverlayOpen || _selectVisible.Count == 0) return;
+        int next = Math.Clamp(_selectCursor + delta, 0, _selectVisible.Count - 1);
+        if (next == _selectCursor) return;
+        _selectCursor = next;
+        UpdateSelectRowColors();
+        EditorSelectList.ScrollTo(_selectCursor, position: ScrollToPosition.Center, animate: false);
+    }
+
+    private void UpdateSelectRowColors()
+    {
+        var normalBg     = ThemeColor("ThSettingsRow",      "#111827");
+        var normalStroke = ThemeColor("ThDivider",          "#2A3550");
+        var focusBg      = ThemeColor("ThSettingsRowFocus", "#182845");
+        var focusStroke  = ThemeColor("ThAccent",           "#3B8BFF");
+        var primaryText  = ThemeColor("ThTextPrimary",      "#EDF0FF");
+        for (int i = 0; i < _selectVisible.Count; i++)
+        {
+            var row = _selectVisible[i];
+            bool focus = i == _selectCursor;
+            row.BackgroundColor = focus ? focusBg : normalBg;
+            row.StrokeColor = focus ? focusStroke : normalStroke;
+            row.TextColor = primaryText;
+        }
+    }
+
+    private void HandleSelectOverlayKey(Android.Views.Keycode keyCode)
+    {
+        switch (keyCode)
+        {
+            case Android.Views.Keycode.DpadUp:   MoveSelectCursor(-1); break;
+            case Android.Views.Keycode.DpadDown: MoveSelectCursor(+1); break;
+            case Android.Views.Keycode.ButtonA:  SelectCurrentRow(); break;
+            case Android.Views.Keycode.ButtonB:  CloseSelectOverlay(); break;
+        }
+    }
+
+    private void OnSelectOverlayDismissTapped(object? sender, TappedEventArgs e) => CloseSelectOverlay();
+    private void OnSelectCancelTapped(object? sender, TappedEventArgs e) => CloseSelectOverlay();
+
+    private void CloseSelectOverlay()
+    {
+        _selectOverlayOpen = false;
+        if (EditorSelectOverlay is null) return;
+        EditorSelectOverlay.IsVisible = false;
+        EditorSelectOverlay.Opacity = 1;
+        EditorSelectPanel.TranslationY = 0;
+        EditorSelectList.ItemsSource = null;
+        EditorSelectList.HeightRequest = -1;
+        _selectVisible.Clear();
+        _selectEntries = [];
     }
 
     private void OnStepDec(object sender, EventArgs e)
@@ -991,52 +1780,89 @@ public partial class PkmEditorPage : ContentPage
         SpeciesLabel.Text = $"#{pk.Species:000} {speciesName}";
         SubtitleLabel.Text = $"Lv.{pk.CurrentLevel}" +
             (pk.IsShiny ? " ★" : "") +
-            $"  {_strings.natures[(int)pk.Nature]}";
+            $"  {GameLang.GetNatureName(pk, _strings.natures)}";
 
         // QR only supported for Gen 6 and Gen 7
         QRButton.IsEnabled = pk.Generation is 6 or 7;
 
         // Stats
+        _loadedIsNicknamed = pk.IsNicknamed;
+        _loadedNicknameTrash = Convert.ToHexString(pk.NicknameTrash);
         NicknameEntry.Text = pk.Nickname;
         LevelEntry.Text = pk.CurrentLevel.ToString();
-        NaturePicker.SelectedIndex = (int)pk.Nature < NaturePicker.Items.Count
+        _natureSelected = (int)pk.Nature >= 0 && (int)pk.Nature < _strings.natures.Length
             ? (int)pk.Nature : 0;
-        AbilityLabel.Text = pk.Ability < _strings.abilitylist.Length
-            ? _strings.abilitylist[pk.Ability] : pk.Ability.ToString();
-        GenderPicker.SelectedIndex = pk.Gender < 3 ? pk.Gender : 2;
+        _natureBaseline = _natureSelected;
+        UpdateNatureValueLabel();
+        LoadAbilityOptions(pk);
+        _genderSelected = pk.Gender < 3 ? pk.Gender : 2;
+        _genderBaseline = _genderSelected;
+        UpdateGenderValueLabel();
         ShinySwitch.IsToggled = pk.IsShiny;
 
-        IvHpEntry.Text  = pk.IV_HP.ToString();
-        IvAtkEntry.Text = pk.IV_ATK.ToString();
-        IvDefEntry.Text = pk.IV_DEF.ToString();
-        IvSpaEntry.Text = pk.IV_SPA.ToString();
-        IvSpdEntry.Text = pk.IV_SPD.ToString();
-        IvSpeEntry.Text = pk.IV_SPE.ToString();
+        // Gen1/2 无标准个体值/努力值，数值统一显示横杠（区块标题已标「该世代不支持」）。
+        string StatText(int v) => pk.Format <= 2 ? "—" : v.ToString();
+        IvHpEntry.Text  = StatText(pk.IV_HP);
+        IvAtkEntry.Text = StatText(pk.IV_ATK);
+        IvDefEntry.Text = StatText(pk.IV_DEF);
+        IvSpaEntry.Text = StatText(pk.IV_SPA);
+        IvSpdEntry.Text = StatText(pk.IV_SPD);
+        IvSpeEntry.Text = StatText(pk.IV_SPE);
 
-        EvHpEntry.Text  = pk.EV_HP.ToString();
-        EvAtkEntry.Text = pk.EV_ATK.ToString();
-        EvDefEntry.Text = pk.EV_DEF.ToString();
-        EvSpaEntry.Text = pk.EV_SPA.ToString();
-        EvSpdEntry.Text = pk.EV_SPD.ToString();
-        EvSpeEntry.Text = pk.EV_SPE.ToString();
+        EvHpEntry.Text  = StatText(pk.EV_HP);
+        EvAtkEntry.Text = StatText(pk.EV_ATK);
+        EvDefEntry.Text = StatText(pk.EV_DEF);
+        EvSpaEntry.Text = StatText(pk.EV_SPA);
+        EvSpdEntry.Text = StatText(pk.EV_SPD);
+        EvSpeEntry.Text = StatText(pk.EV_SPE);
 
         // Moves — deferred until Moves tab first opened
         // Met
-        MetLevelEntry.Text = pk.MetLevel.ToString();
-        BallLabel.Text = pk.Ball < _strings.balllist.Length
-            ? _strings.balllist[pk.Ball] : pk.Ball.ToString();
-        MetLocationLabel.Text = pk.MetLocation.ToString();
+        // 相遇等级：初代无此字段（PK1.MetLevel 恒 0）；二代只有水晶存 CaughtData，
+        // 金/银个体 CaughtData 恒 0，读出来也是 0 —— 都不是真值，显示横杠。
+        MetLevelEntry.Text = pk switch
+        {
+            { Format: <= 1 } => "—",
+            PK2 { HasOriginalMetLocation: false } => "—",
+            _ => pk.MetLevel.ToString(),
+        };
+        // 球种：初/二代 Ball 恒 0（结构里没有球种），取表第 0 项会显示「无」，与游戏页/银行页口径不一致。
+        BallLabel.Text = pk.Ball > 0 && pk.Ball < _strings.balllist.Length
+            ? _strings.balllist[pk.Ball] : "—";
+        // 相遇地点：初代不记录；二代仅水晶记捕获数据，编号按 Gen2 地名表显示。
+        MetLocationLabel.Text = pk switch
+        {
+            { Format: <= 1 } => "无记录（初代）",
+            PK2 { HasOriginalMetLocation: true } p2 when _strings.Gen2.GetLocationName(p2.MetLocation) is { Length: > 0 } loc2 => loc2,
+            { Format: 2 } => "无记录",
+            _ => pk.MetLocation.ToString(),
+        };
         OriginGameLabel.Text = VersionDisplay(pk.Version);
 
         // OT
         OTNameEntry.Text = pk.OriginalTrainerName;
         TIDEntry.Text = pk.TID16.ToString();
-        SIDEntry.Text = pk.SID16.ToString();
-        LanguagePicker.SelectedIndex = pk.Language < LanguagePicker.Items.Count
-            ? pk.Language : 0;
+        // 初/二代没有里 ID（GBPKM.SID16 恒 0），显示 0 会让人以为真有个里 ID。
+        SIDEntry.Text = pk.Format <= 2 ? "—" : pk.SID16.ToString();
+        var allowedLangs = GetAllowedLanguageIds(pk);
+        var initialLang = pk.Language;
+        if (!allowedLangs.Contains(initialLang))
+        {
+            // Gen1/2 空昵称时 pk.Language 反推为 0；选项默认改成当前存档语言
+            var saveLang = _session.ActiveSave?.Language ?? 0;
+            if (allowedLangs.Contains(saveLang))
+                initialLang = saveLang;
+            else if (allowedLangs.Count > 0)
+                initialLang = allowedLangs[0];
+        }
+        _languageSelected = initialLang >= 0 && initialLang < LanguageNames.Length
+            ? initialLang : 0;
+        _languageBaseline = _languageSelected;
+        UpdateLanguageLabel();
 
         // Misc
-        HappinessEntry.Text = pk.CurrentFriendship.ToString();
+        // 亲密度：初代 PK1.CurrentFriendship 恒 0（结构里没有），别显示成 0。
+        HappinessEntry.Text = pk.Format <= 1 ? "—" : pk.CurrentFriendship.ToString();
         _loadedPidText = pk.PID.ToString("X8");
         PIDEntry.Text  = _loadedPidText;
         if (pk is IAppliedMarkings7 m7)
@@ -1066,13 +1892,14 @@ public partial class PkmEditorPage : ContentPage
             MarkStar.IsChecked     = false;
             MarkDiamond.IsChecked  = false;
         }
-        // HeldItem picker is populated lazily on tab switch
-
-        // 招式 / 道具选择器是延迟填充的：选项只加一次，但选中项必须按当前这只重定位。
-        // 之前这份重定位只在「第一次打开该页签」时做，于是换到第二只宝可梦后，
-        // 选择器还停在上一只的招式上 —— 一保存就会把别人的招式写进去。
-        if (_movesPopulated) SetMoveSelection(pk);
-        if (_heldItemsPopulated) SetHeldItemSelection(pk);
+        // 招式 / 携带道具 / 语言都走自绘选择，选中值不依赖页签是否打开过。
+        _heldItemLocked = pk.Format <= 1;
+        _heldItemEntries = null;         // 按当前宝可梦的世代/本作合法表重建
+        _moveEntries = null;             // 招式表按本世代 MaxMoveID 重建（页面实例被复用）
+        _heldItemSelected = pk.HeldItem >= 0 ? pk.HeldItem : 0;
+        _heldItemBaseline = _heldItemSelected;
+        UpdateHeldItemLabel();
+        SetMoveSelection(pk);
 
         UpdateDerivedFieldLocks(pk);
         _populating = false;
@@ -1081,16 +1908,549 @@ public partial class PkmEditorPage : ContentPage
 
     private void SetMoveSelection(PKM pk)
     {
-        var count = Move1Picker.Items.Count;
-        Move1Picker.SelectedIndex = pk.Move1 < count ? pk.Move1 : 0;
-        Move2Picker.SelectedIndex = pk.Move2 < count ? pk.Move2 : 0;
-        Move3Picker.SelectedIndex = pk.Move3 < count ? pk.Move3 : 0;
-        Move4Picker.SelectedIndex = pk.Move4 < count ? pk.Move4 : 0;
+        var count = _strings.movelist.Length;
+        _moveSelected[0] = pk.Move1 < count ? pk.Move1 : 0;
+        _moveSelected[1] = pk.Move2 < count ? pk.Move2 : 0;
+        _moveSelected[2] = pk.Move3 < count ? pk.Move3 : 0;
+        _moveSelected[3] = pk.Move4 < count ? pk.Move4 : 0;
+        _movePPUps[0] = Math.Clamp(pk.Move1_PPUps, 0, 3);
+        _movePPUps[1] = Math.Clamp(pk.Move2_PPUps, 0, 3);
+        _movePPUps[2] = Math.Clamp(pk.Move3_PPUps, 0, 3);
+        _movePPUps[3] = Math.Clamp(pk.Move4_PPUps, 0, 3);
+        _movePPSelected[0] = pk.Move1_PP;
+        _movePPSelected[1] = pk.Move2_PP;
+        _movePPSelected[2] = pk.Move3_PP;
+        _movePPSelected[3] = pk.Move4_PP;
+        for (int i = 0; i < 4; i++)
+        {
+            if (!IsMovePPUpAllowed(i))
+                _movePPUps[i] = 0;
+        }
+        Array.Copy(_moveSelected, _moveBaseline, 4);
+        Array.Copy(_movePPUps, _movePPUpsBaseline, 4);
+        for (int i = 0; i < 4; i++)
+        {
+            _movePPSelected[i] = Math.Clamp(_movePPSelected[i], 0, GetMoveMaxPP(i));
+            UpdateMoveLabel(i);
+            UpdateMovePPUI(i);
+        }
+        Array.Copy(_movePPSelected, _movePPBaseline, 4);
+
+        _relearnLocked = pk.Format < 6;
+        if (_relearnLocked)
+        {
+            Array.Clear(_relearnSelected);
+        }
+        else
+        {
+            _relearnSelected[0] = pk.RelearnMove1;
+            _relearnSelected[1] = pk.RelearnMove2;
+            _relearnSelected[2] = pk.RelearnMove3;
+            _relearnSelected[3] = pk.RelearnMove4;
+        }
+        Array.Copy(_relearnSelected, _relearnBaseline, 4);
+        UpdateRelearnUI();
     }
 
-    private void SetHeldItemSelection(PKM pk)
+    private Entry GetMovePpEntry(int slot) => slot switch
     {
-        HeldItemPicker.SelectedIndex = pk.HeldItem < HeldItemPicker.Items.Count ? pk.HeldItem : 0;
+        0 => Move1PpEntry, 1 => Move2PpEntry, 2 => Move3PpEntry, _ => Move4PpEntry,
+    };
+
+    private Label GetMovePPUpsLabel(int slot) => slot switch
+    {
+        0 => Move1PPUpsLabel, 1 => Move2PPUpsLabel, 2 => Move3PPUpsLabel, _ => Move4PPUpsLabel,
+    };
+
+    private Border GetMovePPUpsBox(int slot) => slot switch
+    {
+        0 => Move1PPUpsBox, 1 => Move2PPUpsBox, 2 => Move3PPUpsBox, _ => Move4PPUpsBox,
+    };
+
+    /// <summary>该格式 / 招式是否允许 PP 提升（PA8/PA9、变身、复活祝福不允许）。</summary>
+    private bool IsMovePPUpAllowed(int slot)
+    {
+        if (_pk is null || slot is < 0 or > 3) return false;
+        int id = _moveSelected[slot];
+        if (id <= 0) return false;
+        return Legal.IsPPUpAvailable(_pk) && Legal.IsPPUpAvailable((ushort)id);
+    }
+
+    /// <summary>PA9 等格式的 PP 在游戏里不消耗，合法性要求默认满 PP，不允许随意改消耗值。</summary>
+    private bool IsMovePPUnused => _pk is not null && Legal.IsPPUnused(_pk);
+
+    /// <summary>招式在指定 PP 提升次数下允许的最大 PP；未选招式时为 0。</summary>
+    private int GetMoveAllowedPP(int slot, int ups)
+    {
+        if (_pk is null || slot is < 0 or > 3) return 0;
+        int id = _moveSelected[slot];
+        if (id <= 0) return 0;
+        int allowedUps = IsMovePPUpAllowed(slot) ? Math.Clamp(ups, 0, 3) : 0;
+        return Math.Max(0, _pk.GetMovePP((ushort)id, allowedUps));
+    }
+
+    /// <summary>PP 输入上限：可提升时按 3 次 PP 提升后的理论上限，不允许提升时按基础 PP。</summary>
+    private int GetMoveMaxPP(int slot) => GetMoveAllowedPP(slot, IsMovePPUpAllowed(slot) ? 3 : 0);
+
+    private void UpdateMovePPUI(int slot)
+    {
+        if (slot is < 0 or > 3) return;
+        if (!IsMovePPUpAllowed(slot))
+            _movePPUps[slot] = 0;
+        var entry = GetMovePpEntry(slot);
+        int max = GetMoveMaxPP(slot);
+        _suppressMovePpText = true;
+        try { entry.Text = _movePPSelected[slot].ToString(); }
+        finally { _suppressMovePpText = false; }
+        bool hasMove = _moveSelected[slot] > 0 && max > 0;
+        bool ppEnabled = hasMove && !IsMovePPUnused;
+        entry.IsEnabled = ppEnabled;
+        entry.Opacity = ppEnabled ? 1 : 0.45;
+        GetMovePPUpsLabel(slot).Text = IsMovePPUpAllowed(slot) ? Math.Clamp(_movePPUps[slot], 0, 3).ToString() : "0";
+        var upsBox = GetMovePPUpsBox(slot);
+        bool upsEnabled = hasMove && IsMovePPUpAllowed(slot);
+        upsBox.Opacity = upsEnabled ? 1 : 0.45;
+        upsBox.InputTransparent = !upsEnabled;
+    }
+
+    private void UpdateMovePPUpsUI(int slot)
+    {
+        if (slot is < 0 or > 3) return;
+        GetMovePPUpsLabel(slot).Text = IsMovePPUpAllowed(slot) ? Math.Clamp(_movePPUps[slot], 0, 3).ToString() : "0";
+    }
+
+    /// <summary>当前 PP 超过所选提升次数支持值时，自动抬高提升次数，避免保存出非法 PP。</summary>
+    private void EnsureMovePPUpsForPP(int slot)
+    {
+        if (_pk is null || slot is < 0 or > 3) return;
+        if (!IsMovePPUpAllowed(slot))
+        {
+            _movePPUps[slot] = 0;
+            return;
+        }
+        int needed = Math.Clamp(_movePPUps[slot], 0, 3);
+        while (needed < 3 && GetMoveAllowedPP(slot, needed) < _movePPSelected[slot])
+            needed++;
+        _movePPUps[slot] = needed;
+    }
+
+    private void ClampMovePPToMax(int slot)
+    {
+        if (slot is < 0 or > 3) return;
+        int max = GetMoveMaxPP(slot);
+        if (IsMovePPUnused)
+            _movePPSelected[slot] = max;
+        else
+            _movePPSelected[slot] = Math.Clamp(_movePPSelected[slot], 0, max);
+        if (_moveSelected[slot] <= 0)
+            _movePPUps[slot] = 0;
+        else
+            EnsureMovePPUpsForPP(slot);
+        UpdateMovePPUI(slot);
+    }
+
+    private void SetMovePPUps(int slot, int ups)
+    {
+        if (_pk is null || slot is < 0 or > 3) return;
+        int value = IsMovePPUpAllowed(slot) ? Math.Clamp(ups, 0, 3) : 0;
+        _movePPUps[slot] = value;
+        int allowed = GetMoveAllowedPP(slot, value);
+        _movePPSelected[slot] = IsMovePPUnused
+            ? allowed
+            : Math.Clamp(_movePPSelected[slot], 0, allowed);
+        UpdateMovePPUI(slot);
+    }
+
+    private int GetMovePpSlot(object? sender) =>
+        sender == Move1PpEntry ? 0 :
+        sender == Move2PpEntry ? 1 :
+        sender == Move3PpEntry ? 2 :
+        sender == Move4PpEntry ? 3 : -1;
+
+    private void OnMovePpTextChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (_suppressMovePpText || _populating || _pk is null) return;
+        int slot = GetMovePpSlot(sender);
+        if (slot < 0) return;
+        if (IsMovePPUnused) return;
+        int max = GetMoveMaxPP(slot);
+        var text = e.NewTextValue?.Trim() ?? "";
+        int value = int.TryParse(text, out var parsed) ? parsed : 0;
+        value = Math.Clamp(value, 0, max);
+        int raw = int.TryParse(text, out var rawParsed) ? rawParsed : value;
+        if (raw != value || raw < 0)
+        {
+            var entry = GetMovePpEntry(slot);
+            _suppressMovePpText = true;
+            try
+            {
+                entry.Text = value.ToString();
+                entry.CursorPosition = entry.Text.Length;
+            }
+            finally { _suppressMovePpText = false; }
+        }
+        _movePPSelected[slot] = value;
+        EnsureMovePPUpsForPP(slot);
+        UpdateMovePPUpsUI(slot);
+        RefreshDirtyNow();
+    }
+
+    private void OnMovePpUnfocused(object? sender, FocusEventArgs e)
+    {
+        int slot = GetMovePpSlot(sender);
+        if (slot < 0) return;
+        _movePPSelected[slot] = Math.Clamp(_movePPSelected[slot], 0, GetMoveMaxPP(slot));
+        EnsureMovePPUpsForPP(slot);
+        UpdateMovePPUpsUI(slot);
+        var entry = GetMovePpEntry(slot);
+        if (entry.Text == _movePPSelected[slot].ToString()) return;
+        _suppressMovePpText = true;
+        try { entry.Text = _movePPSelected[slot].ToString(); }
+        finally { _suppressMovePpText = false; }
+    }
+
+    private void UpdateMoveLabel(int slot)
+    {
+        var label = slot switch { 0 => Move1Label, 1 => Move2Label, 2 => Move3Label, _ => Move4Label };
+        int id = _moveSelected[slot];
+        label.Text = FormatMoveName(id);
+    }
+
+    private string FormatMoveName(int id)
+    {
+        var moves = _strings.movelist;
+        return id > 0 && id < moves.Length && !string.IsNullOrWhiteSpace(moves[id])
+            ? moves[id]
+            : id == 0 ? "—" : $"#{id}";
+    }
+
+    private void AdjustMove(int slot, int delta)
+    {
+        if (slot is < 0 or > 3 || _pk is null) return;
+        int max = _strings.movelist.Length - 1;
+        if (max <= 0) return;
+        int next = Math.Clamp(_moveSelected[slot] + delta, 0, max);
+        if (next == _moveSelected[slot]) return;
+        _moveSelected[slot] = next;
+        UpdateMoveLabel(slot);
+        ClampMovePPToMax(slot);
+        RefreshDirtyNow();
+        ScheduleRelearnLegalityCheck();
+    }
+
+    private Label GetRelearnLabel(int slot) => slot switch
+    {
+        0 => Relearn1Label, 1 => Relearn2Label, 2 => Relearn3Label, _ => Relearn4Label,
+    };
+
+    private Label GetRelearnBadge(int slot) => slot switch
+    {
+        0 => Relearn1Badge, 1 => Relearn2Badge, 2 => Relearn3Badge, _ => Relearn4Badge,
+    };
+
+    private void UpdateRelearnLabel(int slot)
+    {
+        if (slot is < 0 or > 3) return;
+        GetRelearnLabel(slot).Text = FormatMoveName(_relearnSelected[slot]);
+    }
+
+    private void UpdateRelearnUI()
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            UpdateRelearnLabel(i);
+            GetRelearnBadge(i).Text = "";
+        }
+        RelearnBadge.Text = "";
+        RelearnLockedHint.IsVisible = _relearnLocked;
+        double opacity = _relearnLocked ? 0.45 : 1;
+        Row_Relearn1.Opacity = opacity;
+        Row_Relearn2.Opacity = opacity;
+        Row_Relearn3.Opacity = opacity;
+        Row_Relearn4.Opacity = opacity;
+    }
+
+    /// <summary>
+    /// 按当前编辑中的招式 / 回忆招式跑一次 PKHeX 合法性分析，只取 Info.Relearn 四项给回忆招式行标红 ✗。
+    /// 不过滤候选、不阻止保存，只做和合法性页一致的提示。
+    /// </summary>
+    private void ScheduleRelearnLegalityCheck()
+    {
+        var pk = _pk;
+        if (pk is null) return;
+        if (pk.Format < 6)
+        {
+            _relearnCheckEpoch++;
+            ClearRelearnBadges();
+            return;
+        }
+
+        var moves = (int[])_moveSelected.Clone();
+        var pp = (int[])_movePPSelected.Clone();
+        var ups = (int[])_movePPUps.Clone();
+        var relearn = (int[])_relearnSelected.Clone();
+        int epoch = ++_relearnCheckEpoch;
+
+        _ = Task.Run(async () =>
+        {
+            try { await Task.Delay(120); }
+            catch (TaskCanceledException) { return; }
+            if (epoch != _relearnCheckEpoch) return;
+
+            bool[] bad = new bool[4];
+            bool any = false;
+            try
+            {
+                var candidate = pk.Clone();
+                ApplyMoveValues(candidate, moves, pp, ups, relearn);
+                var la = new LegalityAnalysis(candidate);
+                if (!la.Parsed) return;
+                for (int i = 0; i < 4; i++)
+                {
+                    bad[i] = !la.Info.Relearn[i].Valid;
+                    any |= bad[i];
+                }
+            }
+            catch (Exception)
+            {
+                return;
+            }
+            if (epoch != _relearnCheckEpoch) return;
+
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (epoch != _relearnCheckEpoch) return;
+                ApplyRelearnBadges(bad, any);
+            });
+        });
+    }
+
+    private void ClearRelearnBadges()
+    {
+        if (RelearnBadge is null) return;
+        RelearnBadge.Text = "";
+        for (int i = 0; i < 4; i++)
+            GetRelearnBadge(i).Text = "";
+    }
+
+    private void ApplyRelearnBadges(bool[] bad, bool any)
+    {
+        RelearnBadge.Text = any ? "✗" : "";
+        RelearnBadge.TextColor = Color.FromArgb("#FF5555");
+        for (int i = 0; i < 4; i++)
+        {
+            var badge = GetRelearnBadge(i);
+            badge.Text = bad[i] ? "✗" : "";
+            badge.TextColor = Color.FromArgb("#FF5555");
+        }
+    }
+
+    private static void ApplyMoveValues(PKM pk, ReadOnlySpan<int> moves, ReadOnlySpan<int> pp, ReadOnlySpan<int> ups, ReadOnlySpan<int> relearn)
+    {
+        pk.Move1 = (ushort)moves[0];
+        pk.Move2 = (ushort)moves[1];
+        pk.Move3 = (ushort)moves[2];
+        pk.Move4 = (ushort)moves[3];
+        int u0 = GetAllowedPPUps(pk, pk.Move1, ups[0]);
+        int u1 = GetAllowedPPUps(pk, pk.Move2, ups[1]);
+        int u2 = GetAllowedPPUps(pk, pk.Move3, ups[2]);
+        int u3 = GetAllowedPPUps(pk, pk.Move4, ups[3]);
+        pk.Move1_PPUps = u0;
+        pk.Move2_PPUps = u1;
+        pk.Move3_PPUps = u2;
+        pk.Move4_PPUps = u3;
+        pk.Move1_PP = Math.Clamp(pp[0], 0, pk.GetMovePP(pk.Move1, u0));
+        pk.Move2_PP = Math.Clamp(pp[1], 0, pk.GetMovePP(pk.Move2, u1));
+        pk.Move3_PP = Math.Clamp(pp[2], 0, pk.GetMovePP(pk.Move3, u2));
+        pk.Move4_PP = Math.Clamp(pp[3], 0, pk.GetMovePP(pk.Move4, u3));
+        pk.RelearnMove1 = (ushort)relearn[0];
+        pk.RelearnMove2 = (ushort)relearn[1];
+        pk.RelearnMove3 = (ushort)relearn[2];
+        pk.RelearnMove4 = (ushort)relearn[3];
+        // 与 PKHeX 官方 PreparePKx 一致：空招式前移补洞，空槽 PP/提升清零。
+        pk.FixMoves();
+    }
+
+    /// <summary>写回时按格式 / 招式兜底 PP 提升次数：不允许提升的对象一律写 0。</summary>
+    private static int GetAllowedPPUps(PKM pk, ushort move, int ups)
+        => move > 0 && Legal.IsPPUpAvailable(pk) && Legal.IsPPUpAvailable(move)
+            ? Math.Clamp(ups, 0, 3)
+            : 0;
+
+    private void LoadAbilityOptions(PKM pk)
+    {
+        _abilityOptions.Clear();
+
+        if (pk.Format < 3 || pk.Ability < 0)
+        {
+            _abilityLocked = true;
+            _abilitySelected = -1;
+            _abilityBaseline = -1;
+            UpdateAbilityValueLabel();
+            return;
+        }
+
+        _abilityLocked = false;
+        var pi = pk.PersonalInfo;
+        var seen = new HashSet<int>();
+        for (int i = 0; i < pi.AbilityCount; i++)
+        {
+            int id = pi.GetAbilityAtIndex(i);
+            if (id <= 0 || !seen.Add(id)) continue;
+            var name = id < _strings.abilitylist.Length ? _strings.abilitylist[id] : $"#{id}";
+            var suffix = i == 2 ? "（隐藏特性）" : $"（特性{i + 1}）";
+            _abilityOptions.Add(new AbilityOption(id, name, name + suffix));
+        }
+
+        // 非法/跨世代传来的特性也要能显示出来并允许改成合法特性
+        if (_abilityOptions.All(o => o.Id != pk.Ability))
+        {
+            var name = pk.Ability < _strings.abilitylist.Length ? _strings.abilitylist[pk.Ability] : $"#{pk.Ability}";
+            _abilityOptions.Insert(0, new AbilityOption(pk.Ability, name, name + "（当前）"));
+        }
+
+        _abilitySelected = pk.Ability;
+        _abilityBaseline = _abilitySelected;
+        UpdateAbilityValueLabel();
+    }
+
+    private void UpdateNatureValueLabel()
+    {
+        if (_pk is { Format: <= 2 })
+        {
+            NatureValueLabel.Text = "—";
+            return;
+        }
+        NatureValueLabel.Text = _natureSelected >= 0 && _natureSelected < _strings.natures.Length
+            ? _strings.natures[_natureSelected] : "—";
+    }
+
+    private void AdjustNature(int delta)
+    {
+        if (_natureLocked) return;
+        int max = _strings.natures.Length - 1;
+        if (max < 0) return;
+        int next = Math.Clamp(_natureSelected + delta, 0, max);
+        if (next == _natureSelected) return;
+        _natureSelected = next;
+        UpdateNatureValueLabel();
+        RefreshDirtyNow();
+    }
+
+    private void UpdateAbilityValueLabel()
+    {
+        if (_abilityLocked || _abilitySelected < 0)
+        {
+            AbilityValueLabel.Text = "—";
+            return;
+        }
+        var option = _abilityOptions.FirstOrDefault(o => o.Id == _abilitySelected);
+        AbilityValueLabel.Text = option?.Name ?? $"#{_abilitySelected}";
+    }
+
+    private void AdjustAbility(int delta)
+    {
+        if (_abilityLocked || _abilityOptions.Count == 0) return;
+        int index = _abilityOptions.FindIndex(o => o.Id == _abilitySelected);
+        if (index < 0) index = 0;
+        int next = Math.Clamp(index + delta, 0, _abilityOptions.Count - 1);
+        if (next == index && _abilityOptions[next].Id == _abilitySelected) return;
+        var id = _abilityOptions[next].Id;
+        if (id == _abilitySelected) return;
+        _abilitySelected = id;
+        UpdateAbilityValueLabel();
+        RefreshDirtyNow();
+    }
+
+    private void UpdateGenderValueLabel()
+    {
+        GenderValueLabel.Text = _genderSelected >= 0 && _genderSelected < GenderNames.Length
+            ? GenderNames[_genderSelected] : "—";
+    }
+
+    private void AdjustGender(int delta)
+    {
+        if (_genderLocked) return;
+        int next = Math.Clamp(_genderSelected + delta, 0, GenderNames.Length - 1);
+        if (next == _genderSelected) return;
+        _genderSelected = next;
+        UpdateGenderValueLabel();
+        RefreshDirtyNow();
+    }
+
+    private void UpdateHeldItemLabel()
+    {
+        if (_heldItemLocked)
+        {
+            // 初代结构里没有携带道具（PK1.HeldItem 恒 0），值位统一横杠。
+            HeldItemLabel.Text = "—";
+            return;
+        }
+        if (_pk is null)
+        {
+            HeldItemLabel.Text = "—";
+            return;
+        }
+        var items = _strings.GetItemStrings(_pk.Context, _pk.Version);
+        int id = _heldItemSelected;
+        HeldItemLabel.Text = id >= 0 && (uint)id < (uint)items.Length
+            ? (id == 0 ? "无" : string.IsNullOrWhiteSpace(items[id]) ? $"#{id}" : items[id])
+            : $"#{id}";
+    }
+
+    private void AdjustHeldItem(int delta)
+    {
+        if (_pk is null || _heldItemLocked) return;
+        var entries = GetHeldItemEntries();
+        if (entries.Count <= 1) return;
+        int index = entries.FindIndex(e => e.Id == _heldItemSelected);
+        if (index < 0) index = 0;
+        int next = Math.Clamp(index + delta, 0, entries.Count - 1);
+        int id = entries[next].Id;
+        if (id == _heldItemSelected) return;
+        _heldItemSelected = id;
+        UpdateHeldItemLabel();
+        RefreshDirtyNow();
+    }
+
+    private void UpdateLanguageLabel()
+    {
+        LanguageLabel.Text = _languageSelected >= 0 && _languageSelected < LanguageNames.Length
+            ? LanguageNames[_languageSelected] : "—";
+    }
+
+    private void AdjustLanguage(int delta)
+    {
+        if (_pk is null) return;
+        var allowed = GetAllowedLanguageIds(_pk);
+        if (allowed.Count == 0) return;
+        int index = allowed.IndexOf(_languageSelected);
+        if (index < 0) index = 0;
+        int next = Math.Clamp(index + delta, 0, allowed.Count - 1);
+        int nextId = allowed[next];
+        if (nextId == _languageSelected) return;
+        _languageSelected = nextId;
+        UpdateLanguageLabel();
+        RefreshDirtyNow();
+    }
+
+    /// <summary>
+    /// 当前 pk 实际可持久化的语言选项。Gen1/2 没有独立语言字段，日/韩版编码由存档本体固定，
+    /// 国际版只能从西文语种里选择；不展示「无（0）」避免保存后又回到 0。
+    /// </summary>
+    private static List<int> GetAllowedLanguageIds(PKM pk)
+    {
+        if (pk.Format <= 2 && pk is GBPKM gb)
+        {
+            if (gb.Japanese) return [(int)LanguageID.Japanese];
+            if (gb.Korean) return [(int)LanguageID.Korean];
+            return
+            [
+                (int)LanguageID.English, (int)LanguageID.French, (int)LanguageID.Italian,
+                (int)LanguageID.German, (int)LanguageID.Spanish,
+            ];
+        }
+        return Enumerable.Range(0, LanguageNames.Length).ToList();
     }
 
     /// <summary>
@@ -1099,12 +2459,68 @@ public partial class PkmEditorPage : ContentPage
     /// </summary>
     private void UpdateDerivedFieldLocks(PKM pk)
     {
-        var natureLocked = pk.Format is 1 or 2 or 3 or 4;
-        var genderLocked = pk.Format is 1 or 2 or 3;
-        NaturePicker.IsEnabled = !natureLocked;
-        GenderPicker.IsEnabled = !genderLocked;
-        NatureLabel.Text = natureLocked ? "性格（派生）" : "性格";
-        GenderLabel.Text = genderLocked ? "性别（派生）" : "性别";
+        _natureLocked = pk.Format is 1 or 2 or 3 or 4;
+        _genderLocked = pk.Format is 1 or 2 or 3;
+        _heldItemLocked = pk.Format <= 1;
+        _statsLocked = pk.Format <= 2;
+        var pidLocked = pk.Format <= 2;
+        NatureBox.IsEnabled = !_natureLocked;
+        NatureBox.Opacity = _natureLocked ? 0.45 : 1;
+        AbilityBox.IsEnabled = !_abilityLocked;
+        AbilityBox.Opacity = _abilityLocked ? 0.45 : 1;
+        GenderBox.IsEnabled = !_genderLocked;
+        GenderBox.Opacity = _genderLocked ? 0.45 : 1;
+        Row_HeldItem.IsEnabled = !_heldItemLocked;
+        Row_HeldItem.Opacity = _heldItemLocked ? 0.45 : 1;
+
+        // 初代/二代没有 IV/EV：显示只读的 DV / Stat EXP，禁止修改和写回。
+        Border[] statRows =
+        [
+            Row_IvHp, Row_IvAtk, Row_IvDef, Row_IvSpA, Row_IvSpD, Row_IvSpe,
+            Row_EvHp, Row_EvAtk, Row_EvDef, Row_EvSpA, Row_EvSpD, Row_EvSpe,
+        ];
+        foreach (var row in statRows)
+        {
+            row.IsEnabled = !_statsLocked;
+            row.InputTransparent = _statsLocked;
+            row.Opacity = _statsLocked ? 0.45 : 1;
+        }
+        Entry[] statEntries =
+        [
+            IvHpEntry, IvAtkEntry, IvDefEntry, IvSpaEntry, IvSpdEntry, IvSpeEntry,
+            EvHpEntry, EvAtkEntry, EvDefEntry, EvSpaEntry, EvSpdEntry, EvSpeEntry,
+        ];
+        foreach (var entry in statEntries)
+            entry.IsEnabled = !_statsLocked;
+        IvSectionLabel.Text = _statsLocked ? "个体值（该世代不支持）" : "个体值（0–31）";
+        EvSectionLabel.Text = _statsLocked ? "努力值（该世代不支持）" : "努力值（0–252）";
+        PIDEntry.IsEnabled = !pidLocked;
+        if (pidLocked)
+        {
+            _loadedPidText = "";
+            PIDEntry.Text = "";
+        }
+        PIDEntry.Placeholder = pidLocked ? "该世代无 PID" : "";
+        NatureLabel.Text = pk.Format <= 2 ? "性格"
+            : _natureLocked ? "性格（派生）" : "性格";
+        GenderLabel.Text = _genderLocked ? "性别（派生）" : "性别";
+
+        // 空 setter 字段置灰：Gen1/2 无里 ID；初代不记录相遇等级、无亲密度。
+        // 这些字段写回会被核心静默丢弃，不能让用户以为改成功了。
+        LockRow(Row_SID, SIDEntry, pk.Format <= 2);
+        LockRow(Row_MetLevel, MetLevelEntry, pk.Format <= 1);
+        LockRow(Row_Happiness, HappinessEntry, pk.Format <= 1);
+        SIDEntry.Placeholder = pk.Format <= 2 ? "该世代无里 ID" : "";
+        MetLevelEntry.Placeholder = pk.Format <= 1 ? "初代不记录" : "";
+        HappinessEntry.Placeholder = pk.Format <= 1 ? "初代无亲密度" : "";
+    }
+
+    private static void LockRow(Border row, Entry entry, bool locked)
+    {
+        row.IsEnabled = !locked;
+        row.InputTransparent = locked;
+        row.Opacity = locked ? 0.45 : 1;
+        entry.IsEnabled = !locked;
     }
 
     private void OnShinyToggled(object? sender, ToggledEventArgs e)
@@ -1112,62 +2528,7 @@ public partial class PkmEditorPage : ContentPage
         if (!_populating) _shinyTouched = true;
     }
 
-    private void EnsureMovesPopulated()
-    {
-        if (_movesPopulated) return;
-        _movesPopulated = true;
-
-        var hookedWas = _dirtyHooked;
-        _dirtyHooked = false;    // 填选项、定位选中项都不是用户改动
-        try
-        {
-            var moves = _strings.movelist;
-            foreach (var m in moves)
-            {
-                var name = string.IsNullOrWhiteSpace(m) ? "—" : m;
-                Move1Picker.Items.Add(name);
-                Move2Picker.Items.Add(name);
-                Move3Picker.Items.Add(name);
-                Move4Picker.Items.Add(name);
-            }
-
-            if (_pk is { } pk)
-                SetMoveSelection(pk);
-        }
-        finally
-        {
-            _dirtyHooked = hookedWas;
-        }
-
-        // 延迟填充前这 4 个选择器是空的（基线 -1），填完的选中项才是原始值。
-        RecaptureBaseline(Move1Picker, Move2Picker, Move3Picker, Move4Picker);
-    }
-
-    private void EnsureHeldItemsPopulated()
-    {
-        if (_heldItemsPopulated) return;
-        _heldItemsPopulated = true;
-
-        var hookedWas = _dirtyHooked;
-        _dirtyHooked = false;
-        try
-        {
-            HeldItemPicker.Items.Add("None");
-            var items = _strings.itemlist;
-            for (int i = 1; i < items.Length; i++)
-                HeldItemPicker.Items.Add(string.IsNullOrWhiteSpace(items[i]) ? $"#{i}" : items[i]);
-
-            if (_pk is { } pk)
-                SetHeldItemSelection(pk);
-        }
-        finally
-        {
-            _dirtyHooked = hookedWas;
-        }
-
-        RecaptureBaseline(HeldItemPicker);
-    }
-
+    
     private void OnSpritePaint(object sender, SKPaintSurfaceEventArgs e)
     {
         var canvas = e.Surface.Canvas;
@@ -1224,6 +2585,11 @@ public partial class PkmEditorPage : ContentPage
     /// <summary>系统返回 / 手势返回：与 B 一致 —— 有未保存改动就先问是否保存。</summary>
     private bool HandleBackAction()
     {
+        if (_selectOverlayOpen)
+        {
+            CloseSelectOverlay();
+            return true;
+        }
         RefreshDirtyNow();
         if (!_dirty) return false;
         _ = ConfirmLeaveAsync();
@@ -1262,10 +2628,32 @@ public partial class PkmEditorPage : ContentPage
         RefreshSaveButton();
     }
 
-    /// <summary>当前控件值是否真的与载入基线不同。</summary>
+    /// <summary>当前控件值或隐藏昵称状态是否真的与载入基线不同。</summary>
     private bool HasRealChanges()
     {
         if (_pk is null || _baseline.Count == 0) return false;
+
+        // 一键改昵称在 Gen4~9 会清 IsNicknamed、Gen1/2 可能只重写原始昵称字节；
+        // 显示文本没变时也必须算改动，否则保存按钮不亮、返回也不会提示保存。
+        if (_pk.IsNicknamed != _loadedIsNicknamed
+            || Convert.ToHexString(_pk.NicknameTrash) != _loadedNicknameTrash)
+            return true;
+
+        for (int i = 0; i < 4; i++)
+        {
+            if (_moveSelected[i] != _moveBaseline[i]
+                || _movePPSelected[i] != _movePPBaseline[i]
+                || _movePPUps[i] != _movePPUpsBaseline[i]
+                || _relearnSelected[i] != _relearnBaseline[i])
+                return true;
+        }
+        if (_heldItemSelected != _heldItemBaseline
+            || _languageSelected != _languageBaseline
+            || _natureSelected != _natureBaseline
+            || _abilitySelected != _abilityBaseline
+            || _genderSelected != _genderBaseline)
+            return true;
+
         var nodes = new Stack<IVisualTreeElement>();
         nodes.Push(this);
         while (nodes.Count > 0)
@@ -1386,6 +2774,20 @@ public partial class PkmEditorPage : ContentPage
             var slot     = _slotIndex;
             var edited   = _pk;
 
+            // 队伍槽带预计算战斗数值：改了等级/DV/Stat EXP 后旧值会残留
+            //（SetPartyValues 见 PartyStatsPresent 就跳过重算）。这里主动重算，
+            // 并保留当前损血与异常状态，避免保存顺手把宝可梦治好了。
+            if (isParty)
+            {
+                int hpLost = Math.Max(0, edited.Stat_HPMax - edited.Stat_HPCurrent);
+                bool fainted = edited.Stat_HPCurrent == 0;
+                int status = edited.Status_Condition;
+                edited.ResetPartyStats();
+                edited.Status_Condition = status;
+                edited.Stat_HPCurrent = fainted ? 0
+                    : Math.Clamp(edited.Stat_HPMax - hpLost, 1, edited.Stat_HPMax);
+            }
+
             // 安全写回：若游戏已在软件之后保存过，只把「修改这只」合并到最新存档，
             // 不会用软件里的旧快照覆盖玩家自己的进度。
             var result = await SaveSyncService.ApplyAndWriteAsync(_session, s =>
@@ -1456,6 +2858,7 @@ public partial class PkmEditorPage : ContentPage
 
         // 合法性结论已过期，当场重算（⚖ 页或「相遇」页正在看时）
         if (_currentTab is 2 or 5) _ = RunLegalityAsync();
+        if (_currentTab == 1) ScheduleRelearnLegalityCheck();
     }
 
     /// <summary>返回（含系统返回/滑动返回）：有未保存改动先问是否保存。</summary>
@@ -1476,6 +2879,11 @@ public partial class PkmEditorPage : ContentPage
 
     protected override bool OnBackButtonPressed()
     {
+        if (_selectOverlayOpen)
+        {
+            CloseSelectOverlay();
+            return true;
+        }
         RefreshDirtyNow();
         if (_dirty)
         {
@@ -1511,52 +2919,68 @@ public partial class PkmEditorPage : ContentPage
             pk.CurrentLevel = lvl;
 
         // Gen3/4 的性格由 PID 派生（PID % 25），条目已在载入时置灰；这里再兜一层。
-        if (NaturePicker.IsEnabled && NaturePicker.SelectedIndex >= 0)
-            pk.Nature = (Nature)NaturePicker.SelectedIndex;
+        if (!_natureLocked && _natureSelected >= 0 && _natureSelected < _strings.natures.Length)
+            pk.Nature = (Nature)_natureSelected;
 
         // Gen1-3 的性别由 PID / 个体值派生，条目已在载入时置灰。
-        if (GenderPicker.IsEnabled && GenderPicker.SelectedIndex >= 0)
-            pk.Gender = (byte)GenderPicker.SelectedIndex;
+        if (!_genderLocked && _genderSelected is >= 0 and <= 2)
+            pk.Gender = (byte)_genderSelected;
 
-        if (TryParseRange(IvHpEntry.Text,  0, 31, out var v)) pk.IV_HP  = v;
-        if (TryParseRange(IvAtkEntry.Text, 0, 31, out v))     pk.IV_ATK = v;
-        if (TryParseRange(IvDefEntry.Text, 0, 31, out v))     pk.IV_DEF = v;
-        if (TryParseRange(IvSpaEntry.Text, 0, 31, out v))     pk.IV_SPA = v;
-        if (TryParseRange(IvSpdEntry.Text, 0, 31, out v))     pk.IV_SPD = v;
-        if (TryParseRange(IvSpeEntry.Text, 0, 31, out v))     pk.IV_SPE = v;
-
-        if (TryParseRange(EvHpEntry.Text,  0, 252, out v)) pk.EV_HP  = v;
-        if (TryParseRange(EvAtkEntry.Text, 0, 252, out v)) pk.EV_ATK = v;
-        if (TryParseRange(EvDefEntry.Text, 0, 252, out v)) pk.EV_DEF = v;
-        if (TryParseRange(EvSpaEntry.Text, 0, 252, out v)) pk.EV_SPA = v;
-        if (TryParseRange(EvSpdEntry.Text, 0, 252, out v)) pk.EV_SPD = v;
-        if (TryParseRange(EvSpeEntry.Text, 0, 252, out v)) pk.EV_SPE = v;
-
-        if (_movesPopulated)
+        if (!_statsLocked)
         {
-            if (Move1Picker.SelectedIndex >= 0) pk.Move1 = (ushort)Move1Picker.SelectedIndex;
-            if (Move2Picker.SelectedIndex >= 0) pk.Move2 = (ushort)Move2Picker.SelectedIndex;
-            if (Move3Picker.SelectedIndex >= 0) pk.Move3 = (ushort)Move3Picker.SelectedIndex;
-            if (Move4Picker.SelectedIndex >= 0) pk.Move4 = (ushort)Move4Picker.SelectedIndex;
+            if (TryParseRange(IvHpEntry.Text,  0, 31, out var v)) pk.IV_HP  = v;
+            if (TryParseRange(IvAtkEntry.Text, 0, 31, out v))     pk.IV_ATK = v;
+            if (TryParseRange(IvDefEntry.Text, 0, 31, out v))     pk.IV_DEF = v;
+            if (TryParseRange(IvSpaEntry.Text, 0, 31, out v))     pk.IV_SPA = v;
+            if (TryParseRange(IvSpdEntry.Text, 0, 31, out v))     pk.IV_SPD = v;
+            if (TryParseRange(IvSpeEntry.Text, 0, 31, out v))     pk.IV_SPE = v;
+
+            if (TryParseRange(EvHpEntry.Text,  0, 252, out v)) pk.EV_HP  = v;
+            if (TryParseRange(EvAtkEntry.Text, 0, 252, out v)) pk.EV_ATK = v;
+            if (TryParseRange(EvDefEntry.Text, 0, 252, out v)) pk.EV_DEF = v;
+            if (TryParseRange(EvSpaEntry.Text, 0, 252, out v)) pk.EV_SPA = v;
+            if (TryParseRange(EvSpdEntry.Text, 0, 252, out v)) pk.EV_SPD = v;
+            if (TryParseRange(EvSpeEntry.Text, 0, 252, out v)) pk.EV_SPE = v;
         }
 
-        if (byte.TryParse(MetLevelEntry.Text, out var metLvl))
-            pk.MetLevel = metLvl;
+        ApplyMoveValues(pk, _moveSelected, _movePPSelected, _movePPUps, _relearnSelected);
+
+        // 相遇等级：初代不记录（setter 为空）；二代只有 6 位（0–63），超范围会被截断。
+        if (pk.Format > 1)
+        {
+            int metMax = pk.Format == 2 ? 63 : 100;
+            if (TryParseRange(MetLevelEntry.Text, 0, metMax, out var metLvl))
+                pk.MetLevel = (byte)metLvl;
+        }
 
         pk.OriginalTrainerName = OTNameEntry.Text ?? pk.OriginalTrainerName;
 
         if (ushort.TryParse(TIDEntry.Text, out var tid)) pk.TID16 = tid;
-        if (ushort.TryParse(SIDEntry.Text, out var sid)) pk.SID16 = sid;
+        // Gen1/2 没有里 ID（SID16 setter 为空），不写回。
+        if (pk.Format > 2 && ushort.TryParse(SIDEntry.Text, out var sid)) pk.SID16 = sid;
 
-        if (LanguagePicker.SelectedIndex >= 0)
-            pk.Language = LanguagePicker.SelectedIndex;
+        if (pk.Format <= 2 && pk is GBPKM gb)
+        {
+            // Gen1/2 没有独立语言字段，直接写 pk.Language 在已改名/日韩版上会被忽略。
+            // 用户主动切换语言时按所选语言重写默认种类名，重进页面即可反推出正确语言。
+            if (_languageSelected != _languageBaseline && _languageSelected > 0)
+            {
+                gb.SetNotNicknamed(_languageSelected);
+                if (!string.IsNullOrWhiteSpace(gb.Nickname))
+                    NicknameEntry.Text = gb.Nickname;
+            }
+        }
+        else
+        {
+            pk.Language = _languageSelected;
+        }
 
-        // Misc
-        if (TryParseRange(HappinessEntry.Text, 0, 255, out var happiness))
+        // Misc：初代没有亲密度（setter 为空），不写回。
+        if (pk.Format > 1 && TryParseRange(HappinessEntry.Text, 0, 255, out var happiness))
             pk.CurrentFriendship = (byte)happiness;
 
-        if (_heldItemsPopulated && HeldItemPicker.SelectedIndex >= 0)
-            pk.HeldItem = HeldItemPicker.SelectedIndex;
+        if (!_heldItemLocked)
+            pk.HeldItem = _heldItemSelected;
 
         // PID：只有用户真的改过这个文本框才写入。载入值不算改动 —— 否则会把
         // SetShiny() 刚算出的闪光 PID 又覆盖回旧值（1.2.0 里「闪光改不动」就是这么产生的）。
@@ -1571,6 +2995,16 @@ public partial class PkmEditorPage : ContentPage
         if (pidEdited)
             pk.PID = pid;
 
+        // 特性：只在用户真的改过时写入，避免无意义地重算 Gen3-5 的 PID。
+        if (!_abilityLocked
+            && _abilitySelected >= 0
+            && _abilityOptions.Any(o => o.Id == _abilitySelected))
+        {
+            var abilityId = _abilitySelected;
+            if (abilityId >= 0 && abilityId != pk.Ability)
+                pk.SetAbility(abilityId);
+        }
+
         // 闪光放在最后：它依赖 PID / TID / SID，Gen1-2 还依赖个体值 DV。
         // 只在用户亲手拨过开关时应用；手动改过 PID 时以 PID 为准，不重算，
         // 避免两个入口互相覆盖。
@@ -1582,8 +3016,21 @@ public partial class PkmEditorPage : ContentPage
                             + "闪光需要按性别重算 PID，这种组合算不出来，请先把性别改回 ♂ 或 ♀ 再保存。";
                 return false;
             }
-            if (ShinySwitch.IsToggled) pk.SetShiny();
-            else pk.SetUnshiny();
+            if (ShinySwitch.IsToggled)
+            {
+                pk.SetShiny();
+            }
+            else if (pk.Format <= 2)
+            {
+                // Gen1/2 的 PID setter 是空实现、闪光由 DV 决定：
+                // SetUnshiny() 的「重掷 PID 直到不闪」循环永远不会退出（卡死）。
+                // 闪光要求防御 DV 恰为 10，翻转最低位即可稳定去闪，且不影响性别（性别看攻击 DV）。
+                pk.IV_DEF ^= 1;
+            }
+            else
+            {
+                pk.SetUnshiny();
+            }
         }
 
         if (pk is IAppliedMarkings7 wm7)

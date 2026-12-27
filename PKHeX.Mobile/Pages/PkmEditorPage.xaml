@@ -76,340 +76,369 @@
 
                     <Border x:Name="Row_Nickname" StyleId="Text"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="90,*">
                             <Label Grid.Column="0" Text="昵称"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
-                            <Entry Grid.Column="1" x:Name="NicknameEntry"
-                                   BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
-                                   PlaceholderColor="{DynamicResource ThTextHint}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                            <Entry Grid.Column="1" x:Name="NicknameEntry" StyleId="PkmEditorNicknameEntry"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   PlaceholderColor="{DynamicResource ThTextHint}" HorizontalTextAlignment="Center" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_Level" StyleId="Step:Level"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="90,38,*,38">
                             <Label Grid.Column="0" Text="等级"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Step:Level"
                                     Clicked="OnStepDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                             <Entry Grid.Column="2" x:Name="LevelEntry" Keyboard="Numeric"
-                                   BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
                                    PlaceholderColor="{DynamicResource ThTextHint}" HorizontalTextAlignment="Center" />
                             <Button Grid.Column="3" Text="▶" StyleId="Step:Level"
                                     Clicked="OnStepInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_Nature" StyleId="Pick:Nature"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="44">
                         <Grid ColumnDefinitions="90,38,*,38">
                             <Label Grid.Column="0" x:Name="NatureLabel" Text="性格"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Pick:Nature"
                                     Clicked="OnPickerDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
-                            <Picker Grid.Column="2" x:Name="NaturePicker"
-                                    BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
+                            <Border Grid.Column="2" x:Name="NatureBox" HeightRequest="36" VerticalOptions="Center"
+                                    BackgroundColor="Transparent" StrokeThickness="0" Padding="4,0">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnSelectTargetTapped" />
+                                </Border.GestureRecognizers>
+                                <Label x:Name="NatureValueLabel" HeightRequest="36"
+                                       VerticalOptions="Center" VerticalTextAlignment="Center" HorizontalTextAlignment="Center"
+                                       TextColor="{DynamicResource ThTextPrimary}" FontSize="14" LineBreakMode="TailTruncation" />
+                            </Border>
                             <Button Grid.Column="3" Text="▶" StyleId="Pick:Nature"
                                     Clicked="OnPickerInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
-                    <Border x:Name="Row_Ability"
+                    <Border x:Name="Row_Ability" StyleId="Pick:Ability"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
-                        <Grid ColumnDefinitions="90,*">
-                            <Label Grid.Column="0" Text="特性"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
-                            <Label Grid.Column="1" x:Name="AbilityLabel"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextPrimary}" />
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="44">
+                        <Grid ColumnDefinitions="90,38,*,38">
+                            <Label Grid.Column="0" x:Name="AbilityRowLabel" Text="特性"
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                            <Button Grid.Column="1" Text="◀" StyleId="Pick:Ability"
+                                    Clicked="OnPickerDec"
+                                    BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
+                            <Border Grid.Column="2" x:Name="AbilityBox" HeightRequest="36" VerticalOptions="Center"
+                                    BackgroundColor="Transparent" StrokeThickness="0" Padding="4,0">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnSelectTargetTapped" />
+                                </Border.GestureRecognizers>
+                                <Label x:Name="AbilityValueLabel" HeightRequest="36"
+                                       VerticalOptions="Center" VerticalTextAlignment="Center" HorizontalTextAlignment="Center"
+                                       TextColor="{DynamicResource ThTextPrimary}" FontSize="14" LineBreakMode="TailTruncation" />
+                            </Border>
+                            <Button Grid.Column="3" Text="▶" StyleId="Pick:Ability"
+                                    Clicked="OnPickerInc"
+                                    BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_Gender" StyleId="Pick:Gender"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="44">
                         <Grid ColumnDefinitions="90,38,*,38">
                             <Label Grid.Column="0" x:Name="GenderLabel" Text="性别"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Pick:Gender"
                                     Clicked="OnPickerDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
-                            <Picker Grid.Column="2" x:Name="GenderPicker"
-                                    BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
+                            <Border Grid.Column="2" x:Name="GenderBox" HeightRequest="36" VerticalOptions="Center"
+                                    BackgroundColor="Transparent" StrokeThickness="0" Padding="4,0">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnSelectTargetTapped" />
+                                </Border.GestureRecognizers>
+                                <Label x:Name="GenderValueLabel" HeightRequest="36"
+                                       VerticalOptions="Center" VerticalTextAlignment="Center" HorizontalTextAlignment="Center"
+                                       TextColor="{DynamicResource ThTextPrimary}" FontSize="14" />
+                            </Border>
                             <Button Grid.Column="3" Text="▶" StyleId="Pick:Gender"
                                     Clicked="OnPickerInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_Shiny" StyleId="Toggle"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="90,*">
                             <Label Grid.Column="0" Text="闪光"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
-                            <Switch Grid.Column="1" x:Name="ShinySwitch" HorizontalOptions="Start" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                            <Switch Grid.Column="1" x:Name="ShinySwitch" HorizontalOptions="Center" VerticalOptions="Center" HeightRequest="36" />
                         </Grid>
                     </Border>
 
                     <!-- IVs -->
-                    <Label Text="个体值（0–31）" FontAttributes="Bold"
+                    <Label x:Name="IvSectionLabel" Text="个体值（0–31）" FontAttributes="Bold"
                            TextColor="{DynamicResource ThAccent}" Margin="0,8,0,0" />
 
                     <Border x:Name="Row_IvHp" StyleId="Step:IV_HP"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="90,38,*,38">
                             <Label Grid.Column="0" Text="体力"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Step:IV_HP"
                                     Clicked="OnStepDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                             <Entry Grid.Column="2" x:Name="IvHpEntry" Keyboard="Numeric"
-                                   BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
                                    PlaceholderColor="{DynamicResource ThTextHint}" HorizontalTextAlignment="Center" />
                             <Button Grid.Column="3" Text="▶" StyleId="Step:IV_HP"
                                     Clicked="OnStepInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_IvAtk" StyleId="Step:IV_ATK"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="90,38,*,38">
                             <Label Grid.Column="0" Text="攻击"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Step:IV_ATK"
                                     Clicked="OnStepDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                             <Entry Grid.Column="2" x:Name="IvAtkEntry" Keyboard="Numeric"
-                                   BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
                                    PlaceholderColor="{DynamicResource ThTextHint}" HorizontalTextAlignment="Center" />
                             <Button Grid.Column="3" Text="▶" StyleId="Step:IV_ATK"
                                     Clicked="OnStepInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_IvDef" StyleId="Step:IV_DEF"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="90,38,*,38">
                             <Label Grid.Column="0" Text="防御"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Step:IV_DEF"
                                     Clicked="OnStepDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                             <Entry Grid.Column="2" x:Name="IvDefEntry" Keyboard="Numeric"
-                                   BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
                                    PlaceholderColor="{DynamicResource ThTextHint}" HorizontalTextAlignment="Center" />
                             <Button Grid.Column="3" Text="▶" StyleId="Step:IV_DEF"
                                     Clicked="OnStepInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_IvSpA" StyleId="Step:IV_SPA"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="90,38,*,38">
                             <Label Grid.Column="0" Text="特攻"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Step:IV_SPA"
                                     Clicked="OnStepDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                             <Entry Grid.Column="2" x:Name="IvSpaEntry" Keyboard="Numeric"
-                                   BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
                                    PlaceholderColor="{DynamicResource ThTextHint}" HorizontalTextAlignment="Center" />
                             <Button Grid.Column="3" Text="▶" StyleId="Step:IV_SPA"
                                     Clicked="OnStepInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_IvSpD" StyleId="Step:IV_SPD"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="90,38,*,38">
                             <Label Grid.Column="0" Text="特防"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Step:IV_SPD"
                                     Clicked="OnStepDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                             <Entry Grid.Column="2" x:Name="IvSpdEntry" Keyboard="Numeric"
-                                   BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
                                    PlaceholderColor="{DynamicResource ThTextHint}" HorizontalTextAlignment="Center" />
                             <Button Grid.Column="3" Text="▶" StyleId="Step:IV_SPD"
                                     Clicked="OnStepInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_IvSpe" StyleId="Step:IV_SPE"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="90,38,*,38">
                             <Label Grid.Column="0" Text="速度"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Step:IV_SPE"
                                     Clicked="OnStepDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                             <Entry Grid.Column="2" x:Name="IvSpeEntry" Keyboard="Numeric"
-                                   BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
                                    PlaceholderColor="{DynamicResource ThTextHint}" HorizontalTextAlignment="Center" />
                             <Button Grid.Column="3" Text="▶" StyleId="Step:IV_SPE"
                                     Clicked="OnStepInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
                     <!-- EVs -->
-                    <Label Text="努力值（0–252）" FontAttributes="Bold"
+                    <Label x:Name="EvSectionLabel" Text="努力值（0–252）" FontAttributes="Bold"
                            TextColor="{DynamicResource ThAccent}" Margin="0,8,0,0" />
 
                     <Border x:Name="Row_EvHp" StyleId="Step:EV_HP"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="90,38,*,38">
                             <Label Grid.Column="0" Text="体力"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Step:EV_HP"
                                     Clicked="OnStepDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                             <Entry Grid.Column="2" x:Name="EvHpEntry" Keyboard="Numeric"
-                                   BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
                                    PlaceholderColor="{DynamicResource ThTextHint}" HorizontalTextAlignment="Center" />
                             <Button Grid.Column="3" Text="▶" StyleId="Step:EV_HP"
                                     Clicked="OnStepInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_EvAtk" StyleId="Step:EV_ATK"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="90,38,*,38">
                             <Label Grid.Column="0" Text="攻击"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Step:EV_ATK"
                                     Clicked="OnStepDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                             <Entry Grid.Column="2" x:Name="EvAtkEntry" Keyboard="Numeric"
-                                   BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
                                    PlaceholderColor="{DynamicResource ThTextHint}" HorizontalTextAlignment="Center" />
                             <Button Grid.Column="3" Text="▶" StyleId="Step:EV_ATK"
                                     Clicked="OnStepInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_EvDef" StyleId="Step:EV_DEF"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="90,38,*,38">
                             <Label Grid.Column="0" Text="防御"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Step:EV_DEF"
                                     Clicked="OnStepDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                             <Entry Grid.Column="2" x:Name="EvDefEntry" Keyboard="Numeric"
-                                   BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
                                    PlaceholderColor="{DynamicResource ThTextHint}" HorizontalTextAlignment="Center" />
                             <Button Grid.Column="3" Text="▶" StyleId="Step:EV_DEF"
                                     Clicked="OnStepInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_EvSpA" StyleId="Step:EV_SPA"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="90,38,*,38">
                             <Label Grid.Column="0" Text="特攻"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Step:EV_SPA"
                                     Clicked="OnStepDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                             <Entry Grid.Column="2" x:Name="EvSpaEntry" Keyboard="Numeric"
-                                   BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
                                    PlaceholderColor="{DynamicResource ThTextHint}" HorizontalTextAlignment="Center" />
                             <Button Grid.Column="3" Text="▶" StyleId="Step:EV_SPA"
                                     Clicked="OnStepInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_EvSpD" StyleId="Step:EV_SPD"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="90,38,*,38">
                             <Label Grid.Column="0" Text="特防"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Step:EV_SPD"
                                     Clicked="OnStepDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                             <Entry Grid.Column="2" x:Name="EvSpdEntry" Keyboard="Numeric"
-                                   BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
                                    PlaceholderColor="{DynamicResource ThTextHint}" HorizontalTextAlignment="Center" />
                             <Button Grid.Column="3" Text="▶" StyleId="Step:EV_SPD"
                                     Clicked="OnStepInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_EvSpe" StyleId="Step:EV_SPE"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="90,38,*,38">
                             <Label Grid.Column="0" Text="速度"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Step:EV_SPE"
                                     Clicked="OnStepDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                             <Entry Grid.Column="2" x:Name="EvSpeEntry" Keyboard="Numeric"
-                                   BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
                                    PlaceholderColor="{DynamicResource ThTextHint}" HorizontalTextAlignment="Center" />
                             <Button Grid.Column="3" Text="▶" StyleId="Step:EV_SPE"
                                     Clicked="OnStepInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
@@ -418,80 +447,288 @@
                 <!-- ── MOVES ── -->
                 <VerticalStackLayout x:Name="MovesPanel" IsVisible="False" Spacing="4">
 
+                    <Grid ColumnDefinitions="46,*,46,52" ColumnSpacing="4" Margin="8,0,8,0">
+                        <Label Grid.Column="1" Text="招式" FontSize="11" HorizontalOptions="Center"
+                               TextColor="{DynamicResource ThTextSecondary}" />
+                        <Label Grid.Column="2" Text="PP" FontSize="11" HorizontalOptions="Center"
+                               TextColor="{DynamicResource ThTextSecondary}" />
+                        <Label Grid.Column="3" Text="提升" FontSize="11" HorizontalOptions="Center"
+                               TextColor="{DynamicResource ThTextSecondary}" />
+                    </Grid>
+
                     <Border x:Name="Row_Move1" StyleId="Pick:Move1"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
-                        <Grid ColumnDefinitions="60,38,*,38">
-                            <Label Grid.Column="0" Text="招式 1"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
-                            <Button Grid.Column="1" Text="◀" StyleId="Pick:Move1"
-                                    Clicked="OnPickerDec"
-                                    BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
-                            <Picker Grid.Column="2" x:Name="Move1Picker"
-                                    BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}" />
-                            <Button Grid.Column="3" Text="▶" StyleId="Pick:Move1"
-                                    Clicked="OnPickerInc"
-                                    BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="46">
+                        <Grid ColumnDefinitions="46,*,46,52" ColumnSpacing="4">
+                            <Label Grid.Column="0" Text="招式 1" FontSize="12"
+                                   VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                            <Border Grid.Column="1" x:Name="Move1Box" HeightRequest="36" VerticalOptions="Center"
+                                    BackgroundColor="{DynamicResource ThSettingsBg}" Stroke="{DynamicResource ThDivider}"
+                                    StrokeThickness="1" StrokeShape="RoundRectangle 6" Padding="6,0">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnSelectTargetTapped" />
+                                </Border.GestureRecognizers>
+                                <Grid VerticalOptions="Center">
+                                    <Label x:Name="Move1Label"
+                                           HeightRequest="34" VerticalOptions="Center" VerticalTextAlignment="Center" HorizontalTextAlignment="Center"
+                                           TextColor="{DynamicResource ThTextPrimary}" LineBreakMode="TailTruncation" />
+                                    <Label Text="▾" HorizontalOptions="End" VerticalOptions="Center"
+                                           FontSize="11" TextColor="{DynamicResource ThTextSecondary}" />
+                                </Grid>
+                            </Border>
+                            <Entry Grid.Column="2" x:Name="Move1PpEntry" Keyboard="Numeric" MaxLength="3"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   FontSize="13" HorizontalTextAlignment="Center" VerticalTextAlignment="Center"
+                                   TextChanged="OnMovePpTextChanged" Unfocused="OnMovePpUnfocused" />
+                            <Border Grid.Column="3" x:Name="Move1PPUpsBox" HeightRequest="32" VerticalOptions="Center"
+                                    BackgroundColor="{DynamicResource ThSettingsBg}" Stroke="{DynamicResource ThDivider}"
+                                    StrokeThickness="1" StrokeShape="RoundRectangle 6" Padding="2,0">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnSelectTargetTapped" />
+                                </Border.GestureRecognizers>
+                                <Grid ColumnDefinitions="*,Auto" VerticalOptions="Center">
+                                    <Label x:Name="Move1PPUpsLabel" Grid.Column="0" Text="0" FontSize="12"
+                                           HorizontalTextAlignment="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextPrimary}" />
+                                    <Label Grid.Column="1" Text="▾" FontSize="10" VerticalOptions="Center"
+                                           TextColor="{DynamicResource ThTextSecondary}" />
+                                </Grid>
+                            </Border>
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_Move2" StyleId="Pick:Move2"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
-                        <Grid ColumnDefinitions="60,38,*,38">
-                            <Label Grid.Column="0" Text="招式 2"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
-                            <Button Grid.Column="1" Text="◀" StyleId="Pick:Move2"
-                                    Clicked="OnPickerDec"
-                                    BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
-                            <Picker Grid.Column="2" x:Name="Move2Picker"
-                                    BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}" />
-                            <Button Grid.Column="3" Text="▶" StyleId="Pick:Move2"
-                                    Clicked="OnPickerInc"
-                                    BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="46">
+                        <Grid ColumnDefinitions="46,*,46,52" ColumnSpacing="4">
+                            <Label Grid.Column="0" Text="招式 2" FontSize="12"
+                                   VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                            <Border Grid.Column="1" x:Name="Move2Box" HeightRequest="36" VerticalOptions="Center"
+                                    BackgroundColor="{DynamicResource ThSettingsBg}" Stroke="{DynamicResource ThDivider}"
+                                    StrokeThickness="1" StrokeShape="RoundRectangle 6" Padding="6,0">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnSelectTargetTapped" />
+                                </Border.GestureRecognizers>
+                                <Grid VerticalOptions="Center">
+                                    <Label x:Name="Move2Label"
+                                           HeightRequest="34" VerticalOptions="Center" VerticalTextAlignment="Center" HorizontalTextAlignment="Center"
+                                           TextColor="{DynamicResource ThTextPrimary}" LineBreakMode="TailTruncation" />
+                                    <Label Text="▾" HorizontalOptions="End" VerticalOptions="Center"
+                                           FontSize="11" TextColor="{DynamicResource ThTextSecondary}" />
+                                </Grid>
+                            </Border>
+                            <Entry Grid.Column="2" x:Name="Move2PpEntry" Keyboard="Numeric" MaxLength="3"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   FontSize="13" HorizontalTextAlignment="Center" VerticalTextAlignment="Center"
+                                   TextChanged="OnMovePpTextChanged" Unfocused="OnMovePpUnfocused" />
+                            <Border Grid.Column="3" x:Name="Move2PPUpsBox" HeightRequest="32" VerticalOptions="Center"
+                                    BackgroundColor="{DynamicResource ThSettingsBg}" Stroke="{DynamicResource ThDivider}"
+                                    StrokeThickness="1" StrokeShape="RoundRectangle 6" Padding="2,0">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnSelectTargetTapped" />
+                                </Border.GestureRecognizers>
+                                <Grid ColumnDefinitions="*,Auto" VerticalOptions="Center">
+                                    <Label x:Name="Move2PPUpsLabel" Grid.Column="0" Text="0" FontSize="12"
+                                           HorizontalTextAlignment="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextPrimary}" />
+                                    <Label Grid.Column="1" Text="▾" FontSize="10" VerticalOptions="Center"
+                                           TextColor="{DynamicResource ThTextSecondary}" />
+                                </Grid>
+                            </Border>
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_Move3" StyleId="Pick:Move3"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
-                        <Grid ColumnDefinitions="60,38,*,38">
-                            <Label Grid.Column="0" Text="招式 3"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
-                            <Button Grid.Column="1" Text="◀" StyleId="Pick:Move3"
-                                    Clicked="OnPickerDec"
-                                    BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
-                            <Picker Grid.Column="2" x:Name="Move3Picker"
-                                    BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}" />
-                            <Button Grid.Column="3" Text="▶" StyleId="Pick:Move3"
-                                    Clicked="OnPickerInc"
-                                    BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="46">
+                        <Grid ColumnDefinitions="46,*,46,52" ColumnSpacing="4">
+                            <Label Grid.Column="0" Text="招式 3" FontSize="12"
+                                   VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                            <Border Grid.Column="1" x:Name="Move3Box" HeightRequest="36" VerticalOptions="Center"
+                                    BackgroundColor="{DynamicResource ThSettingsBg}" Stroke="{DynamicResource ThDivider}"
+                                    StrokeThickness="1" StrokeShape="RoundRectangle 6" Padding="6,0">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnSelectTargetTapped" />
+                                </Border.GestureRecognizers>
+                                <Grid VerticalOptions="Center">
+                                    <Label x:Name="Move3Label"
+                                           HeightRequest="34" VerticalOptions="Center" VerticalTextAlignment="Center" HorizontalTextAlignment="Center"
+                                           TextColor="{DynamicResource ThTextPrimary}" LineBreakMode="TailTruncation" />
+                                    <Label Text="▾" HorizontalOptions="End" VerticalOptions="Center"
+                                           FontSize="11" TextColor="{DynamicResource ThTextSecondary}" />
+                                </Grid>
+                            </Border>
+                            <Entry Grid.Column="2" x:Name="Move3PpEntry" Keyboard="Numeric" MaxLength="3"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   FontSize="13" HorizontalTextAlignment="Center" VerticalTextAlignment="Center"
+                                   TextChanged="OnMovePpTextChanged" Unfocused="OnMovePpUnfocused" />
+                            <Border Grid.Column="3" x:Name="Move3PPUpsBox" HeightRequest="32" VerticalOptions="Center"
+                                    BackgroundColor="{DynamicResource ThSettingsBg}" Stroke="{DynamicResource ThDivider}"
+                                    StrokeThickness="1" StrokeShape="RoundRectangle 6" Padding="2,0">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnSelectTargetTapped" />
+                                </Border.GestureRecognizers>
+                                <Grid ColumnDefinitions="*,Auto" VerticalOptions="Center">
+                                    <Label x:Name="Move3PPUpsLabel" Grid.Column="0" Text="0" FontSize="12"
+                                           HorizontalTextAlignment="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextPrimary}" />
+                                    <Label Grid.Column="1" Text="▾" FontSize="10" VerticalOptions="Center"
+                                           TextColor="{DynamicResource ThTextSecondary}" />
+                                </Grid>
+                            </Border>
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_Move4" StyleId="Pick:Move4"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
-                        <Grid ColumnDefinitions="60,38,*,38">
-                            <Label Grid.Column="0" Text="招式 4"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
-                            <Button Grid.Column="1" Text="◀" StyleId="Pick:Move4"
-                                    Clicked="OnPickerDec"
-                                    BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
-                            <Picker Grid.Column="2" x:Name="Move4Picker"
-                                    BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}" />
-                            <Button Grid.Column="3" Text="▶" StyleId="Pick:Move4"
-                                    Clicked="OnPickerInc"
-                                    BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="46">
+                        <Grid ColumnDefinitions="46,*,46,52" ColumnSpacing="4">
+                            <Label Grid.Column="0" Text="招式 4" FontSize="12"
+                                   VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                            <Border Grid.Column="1" x:Name="Move4Box" HeightRequest="36" VerticalOptions="Center"
+                                    BackgroundColor="{DynamicResource ThSettingsBg}" Stroke="{DynamicResource ThDivider}"
+                                    StrokeThickness="1" StrokeShape="RoundRectangle 6" Padding="6,0">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnSelectTargetTapped" />
+                                </Border.GestureRecognizers>
+                                <Grid VerticalOptions="Center">
+                                    <Label x:Name="Move4Label"
+                                           HeightRequest="34" VerticalOptions="Center" VerticalTextAlignment="Center" HorizontalTextAlignment="Center"
+                                           TextColor="{DynamicResource ThTextPrimary}" LineBreakMode="TailTruncation" />
+                                    <Label Text="▾" HorizontalOptions="End" VerticalOptions="Center"
+                                           FontSize="11" TextColor="{DynamicResource ThTextSecondary}" />
+                                </Grid>
+                            </Border>
+                            <Entry Grid.Column="2" x:Name="Move4PpEntry" Keyboard="Numeric" MaxLength="3"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   FontSize="13" HorizontalTextAlignment="Center" VerticalTextAlignment="Center"
+                                   TextChanged="OnMovePpTextChanged" Unfocused="OnMovePpUnfocused" />
+                            <Border Grid.Column="3" x:Name="Move4PPUpsBox" HeightRequest="32" VerticalOptions="Center"
+                                    BackgroundColor="{DynamicResource ThSettingsBg}" Stroke="{DynamicResource ThDivider}"
+                                    StrokeThickness="1" StrokeShape="RoundRectangle 6" Padding="2,0">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnSelectTargetTapped" />
+                                </Border.GestureRecognizers>
+                                <Grid ColumnDefinitions="*,Auto" VerticalOptions="Center">
+                                    <Label x:Name="Move4PPUpsLabel" Grid.Column="0" Text="0" FontSize="12"
+                                           HorizontalTextAlignment="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextPrimary}" />
+                                    <Label Grid.Column="1" Text="▾" FontSize="10" VerticalOptions="Center"
+                                           TextColor="{DynamicResource ThTextSecondary}" />
+                                </Grid>
+                            </Border>
                         </Grid>
+                    </Border>
+
+                    <!-- 回忆招式：不过滤，行内按 PKHeX 合法性显示红色 ✗ -->
+                    <Border Margin="0,10,0,0" Padding="8" BackgroundColor="Transparent"
+                            Stroke="{DynamicResource ThDivider}" StrokeThickness="1" StrokeShape="RoundRectangle 8">
+                        <VerticalStackLayout Spacing="4">
+                            <Grid ColumnDefinitions="*,Auto" Margin="0,0,4,2">
+                                <Label Grid.Column="0" Text="回忆招式" FontSize="13" FontAttributes="Bold"
+                                       VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                <Label Grid.Column="1" x:Name="RelearnBadge" Text="" FontSize="14" FontAttributes="Bold"
+                                       TextColor="#FF5555" VerticalOptions="Center" />
+                            </Grid>
+                            <Label x:Name="RelearnLockedHint" Text="该世代没有回忆招式" FontSize="11"
+                                   IsVisible="False" HorizontalOptions="Center" TextColor="{DynamicResource ThTextDim}" />
+
+                            <Border x:Name="Row_Relearn1" StyleId="Relearn:1"
+                                    BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
+                                    StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="44">
+                                <Grid ColumnDefinitions="24,42,*" ColumnSpacing="4">
+                                    <Label Grid.Column="0" x:Name="Relearn1Badge" Text="" FontSize="14" FontAttributes="Bold"
+                                           HorizontalTextAlignment="Center" VerticalTextAlignment="Center" VerticalOptions="Center" TextColor="#FF5555" />
+                                    <Label Grid.Column="1" Text="回忆 1" FontSize="12"
+                                           VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                    <Border Grid.Column="2" x:Name="Relearn1Box" HeightRequest="34" VerticalOptions="Center"
+                                            BackgroundColor="{DynamicResource ThSettingsBg}" Stroke="{DynamicResource ThDivider}"
+                                            StrokeThickness="1" StrokeShape="RoundRectangle 6" Padding="6,0">
+                                        <Border.GestureRecognizers>
+                                            <TapGestureRecognizer Tapped="OnSelectTargetTapped" />
+                                        </Border.GestureRecognizers>
+                                        <Grid VerticalOptions="Center">
+                                            <Label x:Name="Relearn1Label" HeightRequest="32" VerticalOptions="Center"
+                                                   VerticalTextAlignment="Center" HorizontalTextAlignment="Center"
+                                                   TextColor="{DynamicResource ThTextPrimary}" LineBreakMode="TailTruncation" />
+                                            <Label Text="▾" HorizontalOptions="End" VerticalOptions="Center"
+                                                   FontSize="11" TextColor="{DynamicResource ThTextSecondary}" />
+                                        </Grid>
+                                    </Border>
+                                </Grid>
+                            </Border>
+
+                            <Border x:Name="Row_Relearn2" StyleId="Relearn:2"
+                                    BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
+                                    StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="44">
+                                <Grid ColumnDefinitions="24,42,*" ColumnSpacing="4">
+                                    <Label Grid.Column="0" x:Name="Relearn2Badge" Text="" FontSize="14" FontAttributes="Bold"
+                                           HorizontalTextAlignment="Center" VerticalTextAlignment="Center" VerticalOptions="Center" TextColor="#FF5555" />
+                                    <Label Grid.Column="1" Text="回忆 2" FontSize="12"
+                                           VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                    <Border Grid.Column="2" x:Name="Relearn2Box" HeightRequest="34" VerticalOptions="Center"
+                                            BackgroundColor="{DynamicResource ThSettingsBg}" Stroke="{DynamicResource ThDivider}"
+                                            StrokeThickness="1" StrokeShape="RoundRectangle 6" Padding="6,0">
+                                        <Border.GestureRecognizers>
+                                            <TapGestureRecognizer Tapped="OnSelectTargetTapped" />
+                                        </Border.GestureRecognizers>
+                                        <Grid VerticalOptions="Center">
+                                            <Label x:Name="Relearn2Label" HeightRequest="32" VerticalOptions="Center"
+                                                   VerticalTextAlignment="Center" HorizontalTextAlignment="Center"
+                                                   TextColor="{DynamicResource ThTextPrimary}" LineBreakMode="TailTruncation" />
+                                            <Label Text="▾" HorizontalOptions="End" VerticalOptions="Center"
+                                                   FontSize="11" TextColor="{DynamicResource ThTextSecondary}" />
+                                        </Grid>
+                                    </Border>
+                                </Grid>
+                            </Border>
+
+                            <Border x:Name="Row_Relearn3" StyleId="Relearn:3"
+                                    BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
+                                    StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="44">
+                                <Grid ColumnDefinitions="24,42,*" ColumnSpacing="4">
+                                    <Label Grid.Column="0" x:Name="Relearn3Badge" Text="" FontSize="14" FontAttributes="Bold"
+                                           HorizontalTextAlignment="Center" VerticalTextAlignment="Center" VerticalOptions="Center" TextColor="#FF5555" />
+                                    <Label Grid.Column="1" Text="回忆 3" FontSize="12"
+                                           VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                    <Border Grid.Column="2" x:Name="Relearn3Box" HeightRequest="34" VerticalOptions="Center"
+                                            BackgroundColor="{DynamicResource ThSettingsBg}" Stroke="{DynamicResource ThDivider}"
+                                            StrokeThickness="1" StrokeShape="RoundRectangle 6" Padding="6,0">
+                                        <Border.GestureRecognizers>
+                                            <TapGestureRecognizer Tapped="OnSelectTargetTapped" />
+                                        </Border.GestureRecognizers>
+                                        <Grid VerticalOptions="Center">
+                                            <Label x:Name="Relearn3Label" HeightRequest="32" VerticalOptions="Center"
+                                                   VerticalTextAlignment="Center" HorizontalTextAlignment="Center"
+                                                   TextColor="{DynamicResource ThTextPrimary}" LineBreakMode="TailTruncation" />
+                                            <Label Text="▾" HorizontalOptions="End" VerticalOptions="Center"
+                                                   FontSize="11" TextColor="{DynamicResource ThTextSecondary}" />
+                                        </Grid>
+                                    </Border>
+                                </Grid>
+                            </Border>
+
+                            <Border x:Name="Row_Relearn4" StyleId="Relearn:4"
+                                    BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
+                                    StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="44">
+                                <Grid ColumnDefinitions="24,42,*" ColumnSpacing="4">
+                                    <Label Grid.Column="0" x:Name="Relearn4Badge" Text="" FontSize="14" FontAttributes="Bold"
+                                           HorizontalTextAlignment="Center" VerticalTextAlignment="Center" VerticalOptions="Center" TextColor="#FF5555" />
+                                    <Label Grid.Column="1" Text="回忆 4" FontSize="12"
+                                           VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                    <Border Grid.Column="2" x:Name="Relearn4Box" HeightRequest="34" VerticalOptions="Center"
+                                            BackgroundColor="{DynamicResource ThSettingsBg}" Stroke="{DynamicResource ThDivider}"
+                                            StrokeThickness="1" StrokeShape="RoundRectangle 6" Padding="6,0">
+                                        <Border.GestureRecognizers>
+                                            <TapGestureRecognizer Tapped="OnSelectTargetTapped" />
+                                        </Border.GestureRecognizers>
+                                        <Grid VerticalOptions="Center">
+                                            <Label x:Name="Relearn4Label" HeightRequest="32" VerticalOptions="Center"
+                                                   VerticalTextAlignment="Center" HorizontalTextAlignment="Center"
+                                                   TextColor="{DynamicResource ThTextPrimary}" LineBreakMode="TailTruncation" />
+                                            <Label Text="▾" HorizontalOptions="End" VerticalOptions="Center"
+                                                   FontSize="11" TextColor="{DynamicResource ThTextSecondary}" />
+                                        </Grid>
+                                    </Border>
+                                </Grid>
+                            </Border>
+                        </VerticalStackLayout>
                     </Border>
 
                 </VerticalStackLayout>
@@ -502,65 +739,65 @@
                     <!-- 相遇方式：由合法性判定算出（PKHeX 里不是可写字段），只读展示 -->
                     <Border x:Name="Row_EncounterType"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="110,*">
                             <Label Grid.Column="0" Text="相遇方式"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Label Grid.Column="1" x:Name="EncounterTypeLabel" Text="—"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextPrimary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" HorizontalTextAlignment="Center" TextColor="{DynamicResource ThTextPrimary}" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_MetLevel" StyleId="Step:MetLevel"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="110,38,*,38">
                             <Label Grid.Column="0" Text="相遇等级"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Step:MetLevel"
                                     Clicked="OnStepDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                             <Entry Grid.Column="2" x:Name="MetLevelEntry" Keyboard="Numeric"
-                                   BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
                                    PlaceholderColor="{DynamicResource ThTextHint}" HorizontalTextAlignment="Center" />
                             <Button Grid.Column="3" Text="▶" StyleId="Step:MetLevel"
                                     Clicked="OnStepInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_Ball"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="110,*">
                             <Label Grid.Column="0" Text="球种"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Label Grid.Column="1" x:Name="BallLabel"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextPrimary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" HorizontalTextAlignment="Center" TextColor="{DynamicResource ThTextPrimary}" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_MetLoc"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="110,*">
                             <Label Grid.Column="0" Text="相遇地点"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Label Grid.Column="1" x:Name="MetLocationLabel"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextPrimary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" HorizontalTextAlignment="Center" TextColor="{DynamicResource ThTextPrimary}" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_OriginGame"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="110,*">
                             <Label Grid.Column="0" Text="来源游戏"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Label Grid.Column="1" x:Name="OriginGameLabel"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextPrimary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" HorizontalTextAlignment="Center" TextColor="{DynamicResource ThTextPrimary}" />
                         </Grid>
                     </Border>
 
@@ -571,72 +808,79 @@
 
                     <Border x:Name="Row_OTName" StyleId="Text"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="100,*">
                             <Label Grid.Column="0" Text="初训家名称"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Entry Grid.Column="1" x:Name="OTNameEntry"
-                                   BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
-                                   PlaceholderColor="{DynamicResource ThTextHint}" />
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   PlaceholderColor="{DynamicResource ThTextHint}" HorizontalTextAlignment="Center" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_TID" StyleId="Step:TID"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="100,38,*,38">
                             <Label Grid.Column="0" Text="训练家 ID"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Step:TID"
                                     Clicked="OnStepDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                             <Entry Grid.Column="2" x:Name="TIDEntry" Keyboard="Numeric"
-                                   BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
                                    PlaceholderColor="{DynamicResource ThTextHint}" HorizontalTextAlignment="Center" />
                             <Button Grid.Column="3" Text="▶" StyleId="Step:TID"
                                     Clicked="OnStepInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_SID" StyleId="Step:SID"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="100,38,*,38">
                             <Label Grid.Column="0" Text="表里 ID"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Step:SID"
                                     Clicked="OnStepDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                             <Entry Grid.Column="2" x:Name="SIDEntry" Keyboard="Numeric"
-                                   BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}"
                                    PlaceholderColor="{DynamicResource ThTextHint}" HorizontalTextAlignment="Center" />
                             <Button Grid.Column="3" Text="▶" StyleId="Step:SID"
                                     Clicked="OnStepInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_Language" StyleId="Pick:Language"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="100,38,*,38">
                             <Label Grid.Column="0" Text="语言"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Button Grid.Column="1" Text="◀" StyleId="Pick:Language"
                                     Clicked="OnPickerDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
-                            <Picker Grid.Column="2" x:Name="LanguagePicker"
-                                    BackgroundColor="Transparent" TextColor="{DynamicResource ThTextPrimary}" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
+                            <Border Grid.Column="2" x:Name="LanguageBox"
+                                    HeightRequest="28" VerticalOptions="Center" BackgroundColor="Transparent" Padding="4,0">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnSelectTargetTapped" />
+                                </Border.GestureRecognizers>
+                                <Label x:Name="LanguageLabel"
+                                       HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" HorizontalTextAlignment="Center"
+                                       TextColor="{DynamicResource ThTextPrimary}" LineBreakMode="TailTruncation" />
+                            </Border>
                             <Button Grid.Column="3" Text="▶" StyleId="Pick:Language"
                                     Clicked="OnPickerInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThTextPrimary}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
@@ -647,62 +891,80 @@
 
                     <Border x:Name="Row_Happiness" StyleId="Step:Happiness"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <Grid ColumnDefinitions="90,*,Auto,Auto">
                             <Label Grid.Column="0" Text="亲密度"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
                             <Entry Grid.Column="1" x:Name="HappinessEntry"
-                                   Keyboard="Numeric" BackgroundColor="Transparent"
-                                   TextColor="{DynamicResource ThTextPrimary}" />
+                                   Keyboard="Numeric" HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent"
+                                   TextColor="{DynamicResource ThTextPrimary}" HorizontalTextAlignment="Center" />
                             <Button Grid.Column="2" Text="−" StyleId="Step:Happiness"
                                     Clicked="OnStepDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThAccentLight}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                             <Button Grid.Column="3" Text="+" StyleId="Step:Happiness"
                                     Clicked="OnStepInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThAccentLight}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_HeldItem" StyleId="Pick:HeldItem"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
-                        <Grid ColumnDefinitions="90,*,Auto,Auto">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
+                        <Grid ColumnDefinitions="90,38,*,38">
                             <Label Grid.Column="0" Text="携带道具"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
-                            <Picker Grid.Column="1" x:Name="HeldItemPicker"
-                                    BackgroundColor="Transparent"
-                                    TextColor="{DynamicResource ThTextPrimary}" />
-                            <Button Grid.Column="2" Text="−" StyleId="Pick:HeldItem"
+                                   HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                            <Button Grid.Column="1" Text="◀" StyleId="Pick:HeldItem"
                                     Clicked="OnPickerDec"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThAccentLight}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
-                            <Button Grid.Column="3" Text="+" StyleId="Pick:HeldItem"
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
+                            <Border Grid.Column="2" x:Name="HeldItemBox"
+                                    HeightRequest="28" VerticalOptions="Center" BackgroundColor="Transparent" Padding="4,0">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnSelectTargetTapped" />
+                                </Border.GestureRecognizers>
+                                <Grid VerticalOptions="Center">
+                                    <Label x:Name="HeldItemLabel"
+                                           HeightRequest="28" VerticalOptions="Center" VerticalTextAlignment="Center" HorizontalTextAlignment="Center"
+                                           TextColor="{DynamicResource ThTextPrimary}" LineBreakMode="TailTruncation" />
+                                    <Label Text="搜索" HorizontalOptions="End" VerticalOptions="Center"
+                                           FontSize="10" TextColor="{DynamicResource ThAccentLight}" />
+                                </Grid>
+                            </Border>
+                            <Button Grid.Column="3" Text="▶" StyleId="Pick:HeldItem"
                                     Clicked="OnPickerInc"
                                     BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThAccentLight}"
-                                    FontSize="12" Padding="0" WidthRequest="38" />
+                                    FontSize="12" Padding="0" WidthRequest="38" HeightRequest="28" VerticalOptions="Center" CornerRadius="6" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_PID" StyleId="Text"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
-                        <Grid ColumnDefinitions="90,*">
-                            <Label Grid.Column="0" Text="PID（十六进制）"
-                                   VerticalOptions="Center" TextColor="{DynamicResource ThTextSecondary}" />
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
+                        <Grid ColumnDefinitions="100,*">
+                            <Label Grid.Column="0"
+                                   VerticalOptions="Center" VerticalTextAlignment="Center">
+                                <Label.FormattedText>
+                                    <FormattedString>
+                                        <Span Text="PID" FontSize="14" TextColor="{DynamicResource ThTextSecondary}" />
+                                        <Span Text="（十六进制）" FontSize="10" TextColor="{DynamicResource ThTextSecondary}" />
+                                    </FormattedString>
+                                </Label.FormattedText>
+                            </Label>
                             <Entry Grid.Column="1" x:Name="PIDEntry"
-                                   BackgroundColor="Transparent"
-                                   TextColor="{DynamicResource ThTextPrimary}" />
+                                   HeightRequest="36" VerticalOptions="Center" BackgroundColor="Transparent"
+                                   TextColor="{DynamicResource ThTextPrimary}" HorizontalTextAlignment="Center"
+                                   PlaceholderColor="{DynamicResource ThTextHint}" />
                         </Grid>
                     </Border>
 
                     <Border x:Name="Row_Markings" StyleId="Text"
                             BackgroundColor="{DynamicResource ThSettingsRow}" Stroke="Transparent"
-                            StrokeShape="RoundRectangle 6" Padding="8,6">
+                            StrokeShape="RoundRectangle 6" Padding="8,2" MinimumHeightRequest="40">
                         <VerticalStackLayout Spacing="6">
                             <Label Text="标记" TextColor="{DynamicResource ThTextSecondary}" />
-                            <HorizontalStackLayout Spacing="12">
+                            <HorizontalStackLayout Spacing="12" HorizontalOptions="Center">
                                 <CheckBox x:Name="MarkCircle"   Color="{DynamicResource ThAccentLight}" />
                                 <Label Text="●" VerticalOptions="Center" TextColor="{DynamicResource ThTextPrimary}" />
                                 <CheckBox x:Name="MarkTriangle" Color="{DynamicResource ThAccentLight}" />
@@ -767,6 +1029,86 @@
                        FontSize="13" FontFamily="NunitoBold"
                        HorizontalOptions="Center" VerticalOptions="Center"
                        TextColor="{DynamicResource ThExportMenuText}" />
+            </Border>
+        </Grid>
+
+        <!-- 统一自绘选择浮层：招式 / 携带道具 / 性格 / 特性 / 性别 / 语言共用，不用系统 Picker / 原生弹窗 -->
+        <Grid x:Name="EditorSelectOverlay"
+              Grid.Row="0" Grid.RowSpan="4" ZIndex="100"
+              IsVisible="False"
+              BackgroundColor="{DynamicResource ThActionMenuOverlay}">
+            <Grid.GestureRecognizers>
+                <TapGestureRecognizer Tapped="OnSelectOverlayDismissTapped" />
+            </Grid.GestureRecognizers>
+            <Border x:Name="EditorSelectPanel"
+                    HorizontalOptions="Fill" VerticalOptions="Center" Margin="20,24"
+                    BackgroundColor="{DynamicResource ThActionMenuPanel}"
+                    Stroke="{DynamicResource ThActionMenuStroke}"
+                    StrokeThickness="1"
+                    StrokeShape="RoundRectangle 14" Padding="12">
+                <Grid RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="8">
+                    <Label x:Name="EditorSelectTitle" Grid.Row="0" Text="选择"
+                           TextColor="{DynamicResource ThActionMenuTitle}"
+                           FontSize="13" FontAttributes="Bold"
+                           HorizontalOptions="Center" Margin="0,2" />
+
+                    <Border x:Name="EditorSelectSearchBox" Grid.Row="1"
+                            BackgroundColor="{DynamicResource ThSettingsRow}"
+                            Stroke="{DynamicResource ThDivider}" StrokeThickness="1"
+                            StrokeShape="RoundRectangle 8" Padding="8,0">
+                        <Entry x:Name="EditorSelectSearchEntry"
+                               Placeholder="搜索招式名（中文 / 英文）"
+                               PlaceholderColor="{DynamicResource ThTextHint}"
+                               TextColor="{DynamicResource ThTextPrimary}"
+                               BackgroundColor="Transparent"
+                               TextChanged="OnSelectSearchTextChanged"
+                               ClearButtonVisibility="WhileEditing" />
+                    </Border>
+
+                    <CollectionView x:Name="EditorSelectList" Grid.Row="2"
+                                    SelectionMode="None"
+                                    VerticalScrollBarVisibility="Always">
+                        <CollectionView.ItemTemplate>
+                            <DataTemplate>
+                                <Border BackgroundColor="{Binding BackgroundColor}"
+                                        Stroke="{Binding StrokeColor}" StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 8"
+                                        Padding="12,10" Margin="0,0,0,6">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnSelectRowTapped" />
+                                    </Border.GestureRecognizers>
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                        <Label Grid.Column="0" Text="{Binding Display}"
+                                               TextColor="{Binding TextColor}"
+                                               FontSize="14" LineBreakMode="TailTruncation"
+                                               HorizontalOptions="Start" VerticalOptions="Center" />
+                                        <Label Grid.Column="1" FormattedText="{Binding TrailingFormattedText}"
+                                               IsVisible="{Binding HasTrailing}"
+                                               FontSize="13" HorizontalOptions="End" VerticalOptions="Center"
+                                               HorizontalTextAlignment="End" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </CollectionView.ItemTemplate>
+                    </CollectionView>
+
+                    <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <Label x:Name="EditorSelectCountLabel" Grid.Column="0"
+                               VerticalOptions="Center" FontSize="11"
+                               TextColor="{DynamicResource ThTextDim}" />
+                        <Border x:Name="EditorSelectCancelBtn" Grid.Column="1"
+                                BackgroundColor="{DynamicResource ThSettingsRow}"
+                                Stroke="{DynamicResource ThDivider}" StrokeThickness="1"
+                                StrokeShape="RoundRectangle 8" Padding="18,8">
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnSelectCancelTapped" />
+                            </Border.GestureRecognizers>
+                            <Label Text="取消" FontSize="13"
+                                   TextColor="{DynamicResource ThTextPrimary}"
+                                   HorizontalOptions="Center" />
+                        </Border>
+                    </Grid>
+                </Grid>
             </Border>
         </Grid>
 

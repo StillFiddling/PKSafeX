@@ -68,6 +68,22 @@ public sealed class SAV1 : SaveFile, ILangDeviantSave, IEventFlagArray, IEventWo
                 Version = Data[Offsets.PikaFriendship] != 0 ? GameVersion.YW : GameVersion.RB;
         }
 
+        LoadBuffers();
+    }
+
+    /// <summary>
+    /// 按当前 Data 重新解包内存中的箱子/队伍/寄养缓冲区（PKSafeX 1.3.3）：
+    /// Gen1/2 写盘时会把箱子压缩重排，写成功后调用本方法可让内存槽位立即与磁盘一致。
+    /// 只读 Data、不修改存档字节或标记。
+    /// </summary>
+    public void ReloadFromData()
+    {
+        Reserved.Span.Clear();
+        LoadBuffers();
+    }
+
+    private void LoadBuffers()
+    {
         Box = 0;
         Party = GetPartyOffset(0);
 
@@ -135,6 +151,7 @@ public sealed class SAV1 : SaveFile, ILangDeviantSave, IEventFlagArray, IEventWo
         var boxSlotCount = BoxSlotCount;
         bool boxInitialized = BoxesInitialized;
         var current = CurrentBox;
+        var currentBeforeReset = current; // PKSafeX 1.3.3：记下重置前的当前箱号（下面清空守卫用）
         if (!boxInitialized)
         {
             // Check if any box has content in it.
@@ -161,7 +178,15 @@ public sealed class SAV1 : SaveFile, ILangDeviantSave, IEventFlagArray, IEventWo
             if (written) // Data is good; mirror it.
                 dest.CopyTo(currentBox);
             else // Data was already empty/uninitialized. Try again with the current box buffer.
-                PokeList1.MergeSingles(src, currentBox, StringLength, boxSlotCount, false, boxInitialized);
+            {
+                // PKSafeX 1.3.3：BoxesInitialized=false 的存档（玩家从没换过箱子，游戏语义下当前箱必为 0 号箱），
+                // 当前箱内容只保存在 CurrentBox 区。把箱里最后一只清掉后缓冲区变空，MergeSingles(..., isDestInitialized: false)
+                // 会判定「目标没初始化不用写」直接返回 false，CurrentBox 区的旧列表原样保留 → 重启后那只又回到箱子里。
+                // 只有「原本就是 0 号箱」（src 才是真实当前箱缓冲）且 CurrentBox 区还有非零字节时才允许覆盖写入空列表；
+                // 其它情况（BoxesInitialized=true，或外部工具造出的 flag=false 且 CurrentBox≠0）保持原行为。
+                bool forceClear = !boxInitialized && currentBeforeReset == 0 && currentBox.ContainsAnyExcept<byte>(0);
+                PokeList1.MergeSingles(src, currentBox, StringLength, boxSlotCount, false, boxInitialized || forceClear);
+            }
         }
 
         // Write Party
@@ -524,10 +549,30 @@ public sealed class SAV1 : SaveFile, ILangDeviantSave, IEventFlagArray, IEventWo
 
     protected override void WriteSlotStored(PKM pk, Span<byte> data)
     {
+        // PKSafeX 1.3.3：清空槽必须整格清零。BlankPKM 的昵称/初训家残留字段是 0x50 终止符，
+        // 若写进空槽会被 MergeSingles 抄进磁盘尾部空槽，导致重解析后字节不一致、误判 stale。
+        if (pk.Species == 0)
+        {
+            data[..SIZE_STORED].Clear();   // SetBoxSlot 传入的是「从该槽到缓冲末尾」的长切片，只能清本槽
+            return;
+        }
         // pk that have never been boxed have yet to save the 'current level' for box indication
         // set this value at this time
         ((PK1)pk).Stat_LevelBox = pk.CurrentLevel;
         base.WriteSlotStored(pk, data);
+    }
+
+    protected override void WriteSlotParty(PKM pk, Span<byte> data)
+    {
+        // PKSafeX 1.3.3：SetPartySlotAtIndex 走 WriteSlotParty，且空槽前会先 ResetPartyStats；
+        // 清格必须无条件整格清零，否则 BlankPKM 的 0x50 残留和重置后的队伍能力值会被
+        // MergeSingles 抄进队伍列表尾部空槽，导致重解析后字节不一致、误判 stale。
+        if (pk.Species == 0)
+        {
+            data[..SIZE_STORED].Clear();
+            return;
+        }
+        base.WriteSlotParty(pk, data);
     }
 
     private const int SpawnFlagCount = 0xF0;
