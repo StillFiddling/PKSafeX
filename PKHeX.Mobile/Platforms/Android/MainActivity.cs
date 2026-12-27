@@ -231,8 +231,8 @@ public class MainActivity : MauiAppCompatActivity
 
             // 必须按「整个 source 位」精确判定，不能用 != 0。
             // Keyboard(0x101) 与 Gamepad(0x401) 共用低位 0x01，!= 0 会把纯键盘事件判成手柄：
-            // 掌机自带键盘/外接键盘投递的数字、退格被 GamepadRouter 按「有订阅即吞」吃掉，
-            // 输入框永远收不到（索尔双屏掌机：键盘弹出但数字删不掉也改不了）。
+            // 掌机自带软键盘/外接键盘投递的数字、退格被 GamepadRouter 按「订阅即吞」吃掉，
+            // 输入框永远收不到（索尔双屏掌机反馈：键盘弹出但数字删不掉也改不了）。
             // src=0x101 & 0x401 = 0x001 ≠ 0x401 → 不再命中；Gamepad(0x401)、Gamepad|Keyboard(0x501) 仍命中。
             if ((e.Source & InputSourceType.Gamepad) == InputSourceType.Gamepad
                 || (e.Source & InputSourceType.Joystick) == InputSourceType.Joystick)
