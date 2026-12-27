@@ -35,8 +35,11 @@ public partial class GamePage
         bool commit;
         if (_itemsTabActive && _itemsDirty && !discard)
         {
-            bool save = await DisplayAlertAsync("道具改动尚未保存",
-                "当前道具页的修改还没写入存档文件。是否保存？", "保存", "不保存");
+            var choice = await Controls.ThDialog.ConfirmChoiceAsync(this, "道具改动尚未保存",
+                "当前道具页的修改还没写入存档文件。是否保存？", "保存", "不保存", defaultAccept: true);
+            // B 只关浮层：留在道具页，改动不丢
+            if (choice == Controls.ThConfirmResult.Dismissed) return false;
+            bool save = choice == Controls.ThConfirmResult.Accepted;
             if (save && !await SaveItemsAsync())
                 return false;   // 保存失败就留在道具页，避免改动悄悄丢掉
             commit = save;

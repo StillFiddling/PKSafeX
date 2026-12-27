@@ -48,7 +48,35 @@ public class MainActivity : MauiAppCompatActivity
 
         // 真双屏：副屏窗口要在主屏首帧之前拉起来（晚了主屏会停在启动图不刷新）。
         // 没副屏时 Show 内部自己判空返回，所以这里不需要前置条件。
-        Window?.DecorView?.Post(() => Services.BottomScreen.Show());
+        Window?.DecorView?.Post(() =>
+        {
+            Services.BottomScreen.Show();
+            ApplyImeTargetPolicy();
+        });
+    }
+
+    /// <summary>
+    /// 双屏时上屏窗口永远不做输入法目标（FLAG_ALT_FOCUSABLE_IM）。
+    ///
+    /// 为什么必须这样做：Android 输入法只服务「当前 IME 客户端窗口」。上屏窗口只要拿到
+    /// 窗口焦点（哪怕整棵视图树没有任何可聚焦输入框），根视图就会被注册成输入法客户端
+    /// （dumpsys 里 mServedView=上屏根视图、mCurTokenDisplayId=0），此后下屏无论怎么
+    /// Focus/ShowSoftInput 都弹不出键盘。把 Entry 设为不可聚焦只能防「控件抢焦点」，
+    /// 防不了「窗口抢 IME 客户端」。加上这个标志后上屏窗口不参与输入法交互，
+    /// IME 客户端固定留在下屏，键盘（含中文候选栏）只会出现在下屏。
+    /// 单屏时清掉标志，系统键盘行为完全不变。
+    /// </summary>
+    internal void ApplyImeTargetPolicy()
+    {
+        try
+        {
+            if (Window is null) return;
+            if (Services.BottomScreen.IsRealDual)
+                Window.AddFlags(WindowManagerFlags.AltFocusableIm);
+            else
+                Window.ClearFlags(WindowManagerFlags.AltFocusableIm);
+        }
+        catch { }
     }
 
     protected override void OnStop()
@@ -107,6 +135,8 @@ public class MainActivity : MauiAppCompatActivity
         base.OnWindowFocusChanged(hasFocus);
         if (!hasFocus) return;
         SetImmersiveMode();
+        // 副屏可能比主屏晚就绪：每次拿焦点都按当前双屏状态补一次 IME 目标策略
+        ApplyImeTargetPolicy();
         // Re-run every time the window gains focus so RecyclerViews created
         // after navigation (lazy page inflation) are also caught.
         DisableRecyclerViewFocusHighlight();
@@ -199,7 +229,13 @@ public class MainActivity : MauiAppCompatActivity
                 return base.DispatchKeyEvent(e);
             }
 
-            if ((e.Source & (InputSourceType.Gamepad | InputSourceType.Joystick)) != 0)
+            // 必须按「整个 source 位」精确判定，不能用 != 0。
+            // Keyboard(0x101) 与 Gamepad(0x401) 共用低位 0x01，!= 0 会把纯键盘事件判成手柄：
+            // 掌机自带键盘/外接键盘投递的数字、退格被 GamepadRouter 按「有订阅即吞」吃掉，
+            // 输入框永远收不到（索尔双屏掌机：键盘弹出但数字删不掉也改不了）。
+            // src=0x101 & 0x401 = 0x001 ≠ 0x401 → 不再命中；Gamepad(0x401)、Gamepad|Keyboard(0x501) 仍命中。
+            if ((e.Source & InputSourceType.Gamepad) == InputSourceType.Gamepad
+                || (e.Source & InputSourceType.Joystick) == InputSourceType.Joystick)
             {
                 // 记下这只手柄会不会自己报 L2/R2 键码：会报的就不合成虚拟键，避免双触发
                 if (e.KeyCode == Keycode.ButtonL2) { _lastL2KeyTick = Environment.TickCount64; _l2KeySeen = true; }
@@ -328,12 +364,14 @@ public class MainActivity : MauiAppCompatActivity
         // 不吞事件，继续走下面的逻辑交给系统做自己的清理。
         if (e is not null
             && e.Action == MotionEventActions.Cancel
-            && (e.Source & (InputSourceType.Joystick | InputSourceType.Gamepad)) != 0)
+            && ((e.Source & InputSourceType.Joystick) == InputSourceType.Joystick
+                || (e.Source & InputSourceType.Gamepad) == InputSourceType.Gamepad))
             ReleaseStickRepeat();
 
         if (e is not null
             && e.Action == MotionEventActions.Move
-            && (e.Source & (InputSourceType.Joystick | InputSourceType.Gamepad)) != 0)
+            && ((e.Source & InputSourceType.Joystick) == InputSourceType.Joystick
+                || (e.Source & InputSourceType.Gamepad) == InputSourceType.Gamepad))
         {
             // D-pad HAT axis (most gamepads, including many built-in gamepad buttons)
             FireAxis(e.GetAxisValue(Axis.HatX), ref _prevHatX, Keycode.DpadLeft, Keycode.DpadRight);

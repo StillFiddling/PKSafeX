@@ -45,7 +45,11 @@ public class BottomDisplayActivity : MauiAppCompatActivity
                 return true;   // Down/Up 都吞掉，绝不 finish 副屏
             }
 
-            if ((e.Source & (Android.Views.InputSourceType.Gamepad | Android.Views.InputSourceType.Joystick)) != 0)
+            // 与主屏同一口径：按「整个 source 位」精确判定，不能用 != 0。
+            // Keyboard(0x101) 与 Gamepad(0x401) 共用低位 0x01，!= 0 会把键盘按键判成手柄。
+            // 1.4 的编辑器嵌在下屏打开，按键走的就是这条路径，判错等于输入框收不到字符。
+            if ((e.Source & Android.Views.InputSourceType.Gamepad) == Android.Views.InputSourceType.Gamepad
+                || (e.Source & Android.Views.InputSourceType.Joystick) == Android.Views.InputSourceType.Joystick)
             {
                 if (e.Action == Android.Views.KeyEventActions.Down && e.RepeatCount > 0)
                     return true;   // 长按重复只放行第一次，与主屏一致

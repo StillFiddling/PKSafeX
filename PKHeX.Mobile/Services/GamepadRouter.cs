@@ -22,12 +22,15 @@ public static class GamepadRouter
     /// </summary>
     public static bool HorizontalRepeatPermitted { get; set; } = true;
 
+    /// <summary>
+    /// 模态浮层拦截器：自绘确认 / 输入浮层打开时装上，返回 true 表示这个键已被浮层吃掉，
+    /// 不再分发给页面（避免按 B 变成返回上一页）。浮层关闭后必须置回 null。
+    /// </summary>
+    public static Func<Keycode, KeyEventActions, bool>? ModalInterceptor { get; set; }
+
     /// <summary>Called by MainActivity for digital button/key events.</summary>
     public static bool Dispatch(Keycode keyCode, KeyEventActions action)
     {
-        if (KeyReceived is null)
-            return false;
-
         // Normalise common aliases so pages only handle canonical codes
         keyCode = keyCode switch
         {
@@ -35,6 +38,13 @@ public static class GamepadRouter
             Keycode.ButtonThumbl => Keycode.ButtonA,  // left-stick click = A on some pads
             _ => keyCode,
         };
+
+        // 模态浮层优先：打开期间所有键先给浮层，页面收不到
+        if (ModalInterceptor is { } modal && modal(keyCode, action))
+            return true;
+
+        if (KeyReceived is null)
+            return false;
 
         KeyReceived.Invoke(keyCode, action);
         return true;

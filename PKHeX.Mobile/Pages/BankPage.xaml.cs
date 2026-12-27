@@ -440,8 +440,9 @@ public partial class BankPage : ContentPage
         BottomScreenState.ToSheet(new BottomSheetModel
         {
             Title = "切换存档",
-            Note  = UiText.BankSwitchNote,
-            Rows  = rows,
+            Note   = UiText.BankSwitchNote,
+            Cursor = 0,
+            Rows   = rows,
             OnPick = i =>
             {
                 PushBottomBank(newSlots: false, refreshInfo: true);   // 先把下屏还原成银行格子
@@ -459,7 +460,7 @@ public partial class BankPage : ContentPage
         var err = await SaveSwitchService.SwitchAsync(_session, entry);
         if (err is not null)
         {
-            await DisplayAlertAsync("切换失败", err, "OK");
+            await DisplayAlertAsync("切换失败", err, "确定");
             return;
         }
 
@@ -510,7 +511,7 @@ public partial class BankPage : ContentPage
         if (backupPath is not null)
             await DisplayAlertAsync("银行数据已损坏",
                 $"Your bank file was unreadable and has been reset. A backup was saved to:\n{backupPath}",
-                "OK");
+                "确定");
 
         UpdateModeBanner();
         FillSaveHeader();
@@ -739,7 +740,17 @@ public partial class BankPage : ContentPage
 
     // ── 双屏 1.4 详情：上屏左右 1/2 分栏 + 下屏动作区 ────────────────────
 
-    private int _dualBankDetailCursor;
+    /// <summary>银行详情动作区当前高亮行；-1 = 还没手动挪过，打开时落到「A」主操作那一项。</summary>
+    private int _dualBankDetailCursor = -1;
+
+    /// <summary>打开详情时的高亮行：没挪过就落「A」键那一项（取出到箱子），挪过就保持上次位置。</summary>
+    private int ResolveDualBankDetailCursor(BottomDetailAction[] actions)
+    {
+        if (_dualBankDetailCursor >= 0) return Math.Clamp(_dualBankDetailCursor, 0, actions.Length - 1);
+        for (int i = 0; i < actions.Length; i++)
+            if (actions[i].Key == "A") return i;
+        return 0;
+    }
 
     private void ApplyDualBankDetailLayout(bool on)
     {
@@ -878,7 +889,7 @@ public partial class BankPage : ContentPage
             Title    = $"{speciesName}{(pk.IsShiny ? "  ✦" : "")}  Lv.{pk.CurrentLevel}",
             Subtitle = $"{boxName} · 第 {_detailSlot + 1} 格 · {natureName}",
             Actions  = actions,
-            Cursor   = Math.Clamp(_dualBankDetailCursor, 0, actions.Length - 1),
+            Cursor   = ResolveDualBankDetailCursor(actions),
             // 详情态底部徽章：左 L1（上一只） / 中 B（返回） / 右 R1（下一只）
             Hints    = new[]
             {
@@ -900,7 +911,7 @@ public partial class BankPage : ContentPage
             if (_bankHits.Count == 0) return;
             int next = ((_cursorSlot + delta) % _bankHits.Count + _bankHits.Count) % _bankHits.Count;
             _cursorSlot = next;
-            _dualBankDetailCursor = 0;
+            _dualBankDetailCursor = -1;
             _ = NavigateToBankHitAsync(next);
             return;
         }
@@ -912,7 +923,7 @@ public partial class BankPage : ContentPage
             var pk = _currentSlots[idx];
             if (pk is null || pk.Species == 0) continue;
             _cursorSlot = idx; _selectedSlot = idx;
-            _dualBankDetailCursor = 0;
+            _dualBankDetailCursor = -1;
             BankCanvas.InvalidateSurface();
             UpdateHoverLabel();
             _ = ShowDetailAsync(pk);
@@ -1426,12 +1437,16 @@ public partial class BankPage : ContentPage
             switch (keyCode)
             {
                 case Android.Views.Keycode.DpadUp:
-                    if (_menuCursor > 0) { _menuCursor--; UpdateBankMenuHighlight(); Haptic(); }
+                    // Cursor = -1 表示打开时不落任何行：第一次按方向键才落到末行/首行
+                    if (_menuCursor < 0) { _menuCursor = 4; UpdateBankMenuHighlight(); Haptic(); }
+                    else if (_menuCursor > 0) { _menuCursor--; UpdateBankMenuHighlight(); Haptic(); }
                     return;
                 case Android.Views.Keycode.DpadDown:
-                    if (_menuCursor < 4) { _menuCursor++; UpdateBankMenuHighlight(); Haptic(); }
+                    if (_menuCursor < 0) { _menuCursor = 0; UpdateBankMenuHighlight(); Haptic(); }
+                    else if (_menuCursor < 4) { _menuCursor++; UpdateBankMenuHighlight(); Haptic(); }
                     return;
                 case Android.Views.Keycode.ButtonA:
+                    if (_menuCursor < 0) return;   // 还没落行：A 不执行任何一项
                     _ = ActivateBankMenuItemAsync();
                     return;
                 case Android.Views.Keycode.ButtonB:
@@ -1696,7 +1711,7 @@ public partial class BankPage : ContentPage
         bool ok;
         try
         {
-            ok = await DisplayAlertAsync("确认存入？", msg, "确认存入", "取消存入");
+            ok = await Controls.ThDialog.ConfirmAsync(this, "确认存入？", msg, "确认存入", "取消存入", defaultAccept: true);
         }
         finally
         {
@@ -1827,7 +1842,7 @@ public partial class BankPage : ContentPage
             var reason = string.IsNullOrWhiteSpace(ex.Message) ? "" : $"\n\n原因：{ex.Message}";
             await DisplayAlertAsync("存入失败",
                 $"软件的宝可梦仓库（bank.json）没能写入磁盘，宝可梦仍留在箱子里，存档没有任何改动。{reason}\n\n请确认手机存储空间充足后重试。",
-                "OK");
+                "确定");
 
             RefreshCanvasAfterDialog();
         }
@@ -1852,7 +1867,7 @@ public partial class BankPage : ContentPage
             LoadBox(_boxIndex);
 
             await DisplayAlertAsync("存入失败，已回退",
-                $"写回存档失败，宝可梦仍留在箱子里，银行未做改动。\n\n{ex.Message}", "OK");
+                $"写回存档失败，宝可梦仍留在箱子里，银行未做改动。\n\n{ex.Message}", "确定");
 
             RefreshCanvasAfterDialog();
         }
@@ -2208,7 +2223,7 @@ public partial class BankPage : ContentPage
         if (_menuOpen) return;
 
         _menuOpen   = true;
-        _menuCursor = 0;
+        _menuCursor = -1;   // 打开时不落任何行（与双屏下屏浮层默认「不落行」一致），方向键按了才落
 
         // 真双屏：管理菜单定稿落「下屏」—— 在上屏不可见（下屏是独立窗口），
         // 所以在下屏窗口按下屏数据重建一份，五项顺序/点击处理与上屏完全一致。
@@ -2413,20 +2428,20 @@ public partial class BankPage : ContentPage
 
         if (confirmLines.Count > 0)
         {
-            bool okConvert = await DisplayAlertAsync("整箱取出需确认",
+            bool okConvert = await Controls.ThDialog.ConfirmAsync(this, "整箱取出需确认",
                 string.Join("\n", confirmLines)
               + "\n\n确认后：按上述方式处理后整箱取出。\n取消后：银行与存档都不做改动。",
-                "按提示处理并取出", "取消");
+                "按提示处理并取出", "取消", defaultAccept: true);
             if (!okConvert) return;
         }
 
         string bankName = _boxIndex < _bank.Boxes.Count ? _bank.Boxes[_boxIndex].Name : $"银行 {_boxIndex + 1}";
 
-        bool ok = await DisplayAlertAsync("整箱取出到游戏箱？",
+        bool ok = await Controls.ThDialog.ConfirmAsync(this, "整箱取出到游戏箱？",
             $"{bankName} 的 {targets.Count} 只将取出到箱子 {targetBox + 1}（该箱当前为空）。\n\n"
           + "确认后：先写回存档，成功后才清空银行这批格子。\n"
           + "取消后：银行与存档都不做改动。",
-            "确认取出", "取消");
+            "确认取出", "取消", defaultAccept: true);
         if (!ok) return;
 
         _session.SaveWriteBusy = true;
@@ -2463,7 +2478,7 @@ public partial class BankPage : ContentPage
                 // 存档已经拿到这批宝可梦，bank.json 没落盘只会留下副本，不会丢数据
                 await DisplayAlertAsync("银行清理未落盘",
                     $"宝可梦已写进箱子 {targetBox + 1}，但 bank.json 没能写入磁盘，银行里可能还留着这批副本（不会丢失）。\n请稍后再操作一次或重启 APP 后再清。",
-                    "OK");
+                    "确定");
             }
 
             RefreshCanvasAfterDialog();
@@ -2477,7 +2492,7 @@ public partial class BankPage : ContentPage
                 saveWritten
                     ? $"存档已写入但后续步骤出错，请回首页重新加载存档后确认。\n\n{ex.Message}"
                     : $"写回存档失败，银行与存档都没有改动。\n\n{ex.Message}",
-                "OK");
+                "确定");
             RefreshCanvasAfterDialog();
         }
         finally
@@ -2536,7 +2551,7 @@ public partial class BankPage : ContentPage
             return;
         }
 
-        bool ok = await DisplayAlertAsync("从银行移除",
+        bool ok = await Controls.ThDialog.ConfirmAsync(this, "从银行移除",
             $"移除「{SpeciesNameOf(pk)} Lv.{pk.CurrentLevel}」？\n\n只从银行删除，不改动游戏存档；此操作不可恢复。",
             "移除", "取消");
         if (!ok) return;
@@ -2554,7 +2569,7 @@ public partial class BankPage : ContentPage
     {
         if (_bank.Boxes.Count <= 1)
         {
-            await DisplayAlertAsync("无法删除", "至少要保留一个箱子。", "OK");
+            await DisplayAlertAsync("无法删除", "至少要保留一个箱子。", "确定");
             return;
         }
 
@@ -2563,9 +2578,9 @@ public partial class BankPage : ContentPage
 
         if (!isEmpty)
         {
-            bool confirmed = await DisplayAlertAsync(
+            bool confirmed = await Controls.ThDialog.ConfirmAsync(this,
                 "删除箱子",
-                $"\"{boxName}\" contains Pokémon. They will be permanently deleted. Continue?",
+                $"「{boxName}」里有宝可梦，删除箱子会连带永久删除它们，确定继续吗？",
                 "删除", "取消");
             if (!confirmed) return;
         }
@@ -2578,7 +2593,7 @@ public partial class BankPage : ContentPage
     private async Task PromptRenameBox()
     {
         var current = _boxIndex < _bank.Boxes.Count ? _bank.Boxes[_boxIndex].Name : "";
-        var name = await DisplayPromptAsync("重命名箱子", "输入新箱子名称：", initialValue: current, maxLength: 24);
+        var name = await Controls.ThDialog.PromptAsync(this, "重命名箱子", "输入新箱子名称：", current, 24);
         if (name is null) return;
         _bank.RenameBox(_boxIndex, name.Trim().Length > 0 ? name.Trim() : current);
         BankNameLabel.Text = _bank.Boxes[_boxIndex].Name;

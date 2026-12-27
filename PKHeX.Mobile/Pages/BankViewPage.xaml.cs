@@ -100,8 +100,8 @@ public partial class BankViewPage : ContentPage
         var backupPath = BankService.TakeCorruptionWarning();
         if (backupPath is not null)
             await DisplayAlertAsync("银行数据已损坏",
-                $"Your bank file was unreadable and has been reset. A backup was saved to:\n{backupPath}",
-                "OK");
+                $"银行文件读不出来，已重置。原文件备份在：\n{backupPath}",
+                "确定");
 
         await LoadBoxAsync(_boxIndex, resetCursor: false);
     }
@@ -529,9 +529,9 @@ public partial class BankViewPage : ContentPage
             };
             var statusText = status switch
             {
-                CompatStatus.Green  => "Direct",
-                CompatStatus.Yellow => "Transfer",
-                _                   => "Incompatible",
+                CompatStatus.Green  => "直接",
+                CompatStatus.Yellow => "转移",
+                _                   => "不兼容",
             };
 
             var row = new Grid
@@ -699,7 +699,7 @@ public partial class BankViewPage : ContentPage
             {
                 case "rename":
                     var current = _boxIndex < _bank.Boxes.Count ? _bank.Boxes[_boxIndex].Name : "";
-                    var newName = await DisplayPromptAsync("Rename Box", "输入新箱子名称：", initialValue: current, maxLength: 24);
+                    var newName = await Controls.ThDialog.PromptAsync(this, "重命名箱子", "输入新箱子名称：", current, 24);
                     if (newName is null) break;
                     _bank.RenameBox(_boxIndex, newName.Trim().Length > 0 ? newName.Trim() : current);
                     await LoadBoxAsync(_boxIndex, resetCursor: false);
@@ -713,15 +713,15 @@ public partial class BankViewPage : ContentPage
                 case "remove":
                     if (_bank.Boxes.Count <= 1)
                     {
-                        await DisplayAlertAsync("无法移除", "至少要保留一个箱子。", "OK");
+                        await DisplayAlertAsync("无法移除", "至少要保留一个箱子。", "确定");
                         break;
                     }
                     if (!_bank.IsBoxEmpty(_boxIndex))
                     {
-                        bool confirmed = await DisplayAlertAsync(
-                            "Remove Box",
-                            $"\"{_bank.Boxes[_boxIndex].Name}\" contains Pokémon. They will be permanently deleted. Continue?",
-                            "Remove", "Cancel");
+                        bool confirmed = await Controls.ThDialog.ConfirmAsync(this,
+                            "删除箱子",
+                            $"「{_bank.Boxes[_boxIndex].Name}」里有宝可梦，删除箱子会连带永久删除它们，确定继续吗？",
+                            "删除", "取消");
                         if (!confirmed) break;
                     }
                     _bank.RemoveBox(_boxIndex);
@@ -738,7 +738,7 @@ public partial class BankViewPage : ContentPage
         var name = _previewPk?.Species > 0 && _previewPk.Species < _strings.specieslist.Length
             ? _strings.specieslist[_previewPk.Species]
             : "这只宝可梦";
-        bool ok = await DisplayAlertAsync("从银行移除", $"确认把{name}从银行移除？", "移除", "取消");
+        bool ok = await Controls.ThDialog.ConfirmAsync(this, "从银行移除", $"确认把{name}从银行移除？", "移除", "取消");
         if (!ok) return;
         _bank.ClearSlot(_boxIndex, _cursorSlot);
         await _bank.SaveAsync();

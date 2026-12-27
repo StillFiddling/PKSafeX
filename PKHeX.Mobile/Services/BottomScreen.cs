@@ -28,6 +28,13 @@ public static partial class BottomScreen
     /// <summary>收起下屏窗口（没有副屏、或退出双屏时调用）。</summary>
     public static void Hide() => HideCore();
 
+    /// <summary>
+    /// 把下屏窗口提到前台拿窗口焦点。软键盘的输入连接只有在「窗口有焦点」时才建立
+    /// （view 焦点不够），上屏被触摸过之后焦点在主屏，必须显式把下屏 Activity 提
+    /// 到前台，代理框才绑得上输入法。单屏无操作。
+    /// </summary>
+    internal static void FocusWindow() => FocusWindowCore();
+
     /// <summary>副屏窗口的根页面。内容由各页面通过 <see cref="BottomScreenState"/> 驱动，这里先给骨架。</summary>
     public static Page BuildPage() => new PKHeX.Mobile.Pages.BottomScreenPage();
 
@@ -35,9 +42,11 @@ public static partial class BottomScreen
     public static partial bool IsOpenCore();
     static partial void ShowCore();
     static partial void HideCore();
+    static partial void FocusWindowCore();
 #else
     static bool IsOpenCore() => false;
     static void ShowCore() { }
     static void HideCore() { }
+    static void FocusWindowCore() { }
 #endif
 }

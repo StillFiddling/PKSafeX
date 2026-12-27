@@ -101,12 +101,12 @@ public partial class GamePage
             ? $"队伍第 {_cursorSlot + 1} 位"
             : $"箱子 {_boxIndex + 1} 第 {_cursorSlot + 1} 格";
 
-        var first = await DisplayAlertAsync("放生确认",
+        var first = await Controls.ThDialog.ConfirmAsync(this, "放生确认",
             $"{name} Lv.{pk.CurrentLevel}（{place}）即将放生。\n放生会清空这一格，并立刻写入存档文件。",
             "继续", "取消");
         if (!first) return;
 
-        var second = await DisplayAlertAsync("再次确认",
+        var second = await Controls.ThDialog.ConfirmAsync(this, "再次确认",
             $"{name} 放生后无法恢复，确定放生吗？\n若只是清掉神秘礼物导入的非法宝可梦，建议先备份存档。",
             "确认放生", "取消");
         if (!second) return;
@@ -163,7 +163,7 @@ public partial class GamePage
                 new BottomSheetRow { Text = confirmText, Tag = "A" },
                 new BottomSheetRow { Text = "取消",       Tag = "B" },
             ],
-            Cursor = 0,
+            Cursor = 1,   // 默认停在「取消」那一行（A 执行高亮行）
             OnPick = i => { if (!tcs.Task.IsCompleted) tcs.TrySetResult(i == 0); },
             OnDismiss = () => { if (!tcs.Task.IsCompleted) tcs.TrySetResult(false); },
         });
@@ -205,7 +205,7 @@ public partial class GamePage
             // 同上：回滚换了 SaveFile 实例，_sav 要重新指向会话里那份
             _sav = _session.ActiveSave ?? _sav;
             LoadBox(_boxIndex);
-            await DisplayAlertAsync("放生失败，存档未改动", ex.Message, "OK");
+            await DisplayAlertAsync("放生失败，存档未改动", ex.Message, "确定");
             RefreshCanvasAfterDialog();
         }
     }

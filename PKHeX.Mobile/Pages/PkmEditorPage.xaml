@@ -31,7 +31,7 @@
             </VerticalStackLayout>
             <VerticalStackLayout Grid.Column="2" VerticalOptions="Center"
                                   Spacing="4" Margin="0,0,4,0">
-                <Button Text="← 返回"
+                <Button x:Name="BackButton" Text="← 返回"
                         Clicked="OnBackClicked"
                         BackgroundColor="{DynamicResource ThNavBtnBg}" TextColor="{DynamicResource ThAccentLight}"
                         FontSize="13" Padding="14,8" />
@@ -39,7 +39,7 @@
         </Grid>
 
         <!-- Row 1: Tab bar -->
-        <Grid Grid.Row="1" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="0"
+        <Grid x:Name="TabBar" Grid.Row="1" ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="0"
               BackgroundColor="{DynamicResource ThSettingsBg}">
             <Button x:Name="TabStats"  Grid.Column="0" Text="数值"
                     Clicked="OnTabClicked"

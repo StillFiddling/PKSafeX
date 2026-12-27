@@ -33,6 +33,12 @@ public sealed class BottomScreenPage : ContentPage
     private const double K = 0.8;
 
     private readonly Grid _root;
+    /// <summary>下屏输入代理：上屏任何输入框要打字时由它抢焦点，软键盘就在下屏弹出来。</summary>
+    private readonly Entry _imeProxy;
+    /// <summary>代理输入条（字段名 + 当前值 + 回车完成）。空闲时几乎透明、不挡触摸。</summary>
+    private readonly Border _imeBar;
+    private readonly Label _imeFieldLabel;
+    private bool _imeSettingText;   // 正在给代理框塞文字：别把这次变化当成用户输入上抛
     private MainPage? _bound;
 
     /// <summary>格子视图独立持有渲染器：箱子/银行切换时只换数据，不重建控件。</summary>
@@ -97,13 +103,247 @@ public sealed class BottomScreenPage : ContentPage
             Padding = new Thickness(12, 8, 12, 8),
         };
 
-        Content = _root;
+        // 输入代理条：常驻在 host 层（_root 每页都会重建，代理必须独立于它）。
+        // 空闲时整条几乎透明、且不接收触摸，等于不存在；一旦上屏要输入，它显形：
+        // 左「字段名」、中「当前值」、右「回车完成」。软键盘的落点就是这条里的 Entry，
+        // 所以键盘连中文候选栏都出现在下屏，上屏页面/浮层完全不动。
+        _imeFieldLabel = new Label
+        {
+            FontFamily            = "NunitoBold",
+            FontSize              = 11,
+            VerticalTextAlignment = TextAlignment.Center,
+            Margin                = new Thickness(0, 0, 8, 0),
+        };
+        _imeFieldLabel.SetDynamicResource(Label.TextColorProperty, "ThTextDim");
+
+        _imeProxy = new Entry
+        {
+            HeightRequest           = 36,
+            FontFamily              = "Nunito",
+            FontSize                = 13,
+            BackgroundColor         = Colors.Transparent,
+            ReturnType              = ReturnType.Done,
+            IsSpellCheckEnabled     = false,
+            IsTextPredictionEnabled = false,
+            VerticalOptions         = LayoutOptions.Center,
+            HorizontalOptions       = LayoutOptions.Fill,
+        };
+        _imeProxy.SetDynamicResource(Entry.TextColorProperty, "ThTextPrimary");
+        _imeProxy.SetDynamicResource(Entry.PlaceholderColorProperty, "ThTextHint");
+        _imeProxy.TextChanged += (_, e) =>
+        {
+            if (_imeSettingText) return;   // 我们自己塞进去的不算用户输入
+            BottomScreenInput.RaiseText(e.NewTextValue ?? string.Empty);
+        };
+        _imeProxy.Completed += (_, _) => BottomScreenInput.RaiseDone();
+
+        var imeHint = new Label
+        {
+            Text                  = "回车完成",
+            FontFamily            = "Nunito",
+            FontSize              = 10,
+            VerticalTextAlignment = TextAlignment.Center,
+            Margin                = new Thickness(8, 0, 0, 0),
+        };
+        imeHint.SetDynamicResource(Label.TextColorProperty, "ThTextDim");
+
+        var imeRow = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitionCollection
+            {
+                new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto),
+            },
+        };
+        imeRow.Add(_imeFieldLabel, 0, 0);
+        imeRow.Add(_imeProxy,      1, 0);
+        imeRow.Add(imeHint,        2, 0);
+
+        _imeBar = new Border
+        {
+            StrokeShape      = new RoundRectangle { CornerRadius = 10 },
+            StrokeThickness  = 1,
+            Padding          = new Thickness(10, 0),
+            HeightRequest    = 44,
+            Margin           = new Thickness(12, 8, 12, 0),
+            VerticalOptions  = LayoutOptions.Start,
+            HorizontalOptions = LayoutOptions.Fill,
+            Content          = imeRow,
+            Opacity          = 0.01,   // 空闲：看不见但仍在布局里（不可见控件拿不到焦点，所以用透明度）
+            InputTransparent = true,   // 空闲：别挡住下屏页首部的触摸
+        };
+        _imeBar.SetDynamicResource(VisualElement.BackgroundColorProperty, "ThActionMenuPanel");
+        _imeBar.SetDynamicResource(Border.StrokeProperty, "ThActionMenuStroke");
+
+        // 代理挂在 _root 之外单独一层：_root 会被页面重建 Clear，代理必须常驻
+        var host = new Grid();
+        host.Add(_root);
+        host.Add(_imeBar);
+        Content = host;
+
+        BottomScreenInput.Requested += OnProxyInputRequested;
+        BottomScreenInput.StopRequested += OnProxyStopRequested;
+        BottomScreenInput.PrimeRequested += OnProxyPrimeRequested;
 
         Loaded += (_, _) => BindMain();
-        Unloaded += (_, _) => { UnbindMain(); BottomScreenState.Changed -= OnStateChanged; };
+        Unloaded += (_, _) =>
+        {
+            UnbindMain();
+            BottomScreenState.Changed -= OnStateChanged;
+            BottomScreenInput.Requested -= OnProxyInputRequested;
+            BottomScreenInput.StopRequested -= OnProxyStopRequested;
+            BottomScreenInput.PrimeRequested -= OnProxyPrimeRequested;
+        };
         SizeChanged += (_, _) => ApplyDesignScale(Width, Height);
 
         BottomScreenState.Changed += OnStateChanged;
+    }
+
+    /// <summary>
+    /// 上屏要打字了：输入条显形、填上预填值并聚焦，软键盘在下屏弹出。
+    /// 延迟一点再聚焦，等上屏那一侧画完（太早焦点会被重建吃掉）。
+    /// </summary>
+    private void OnProxyInputRequested(BottomScreenInput.Request req)
+    {
+        _imeProxy.MaxLength = req.MaxLength > 0 ? req.MaxLength : int.MaxValue;
+        _imeProxy.Keyboard  = req.Numeric ? Keyboard.Numeric : Keyboard.Default;
+        SetProxyText(req.Initial);
+
+        _imeFieldLabel.Text      = string.IsNullOrEmpty(req.Label) ? "输入" : req.Label;
+        _imeFieldLabel.IsVisible = !string.IsNullOrEmpty(req.Label);
+
+        _imeBar.Opacity          = 1;
+        _imeBar.InputTransparent = false;
+
+#if ANDROID
+        // 输入连接只有在「窗口有焦点」时才会建立（IMM 的硬门槛，view 焦点不够）。
+        // 上屏被触摸过之后窗口焦点在主屏：把下屏 Activity 提到前台，系统就会把
+        // 窗口焦点给下屏（与冷启动时下屏拿焦点是同一条路）。手柄不受影响：
+        // 下屏 Activity 把按键转发到同一个 GamepadRouter。
+        // 注意不能给上屏加 NotFocusable：那样 WMS 会把焦点停在主屏空转（两屏都 null），
+        // 反而谁都拿不到。上屏防抢输入法靠 AltFocusableIm（见 MainActivity）。
+        Services.BottomScreen.FocusWindow();
+#endif
+
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(120), () =>
+        {
+            try { _imeProxy.Focus(); } catch { /* 页面已切走 */ }
+            ShowProxyKeyboard();
+        });
+
+        // 程序化聚焦偶尔不会自动带出键盘（触摸聚焦才会），再补两次更稳：
+        // 窗口焦点刚从上屏让出来时，第一次请求可能被输入法丢掉
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(520), () =>
+        {
+            if (BottomScreenInput.Active) ShowProxyKeyboard();
+        });
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(950), () =>
+        {
+            if (BottomScreenInput.Active) ShowProxyKeyboard();
+        });
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(1500), () =>
+        {
+            if (BottomScreenInput.Active) ShowProxyKeyboard();
+        });
+    }
+
+    /// <summary>
+    /// 显式请求下屏软键盘。代理框是代码聚焦的，Android 往往不会自动弹键盘
+    /// （触摸聚焦才弹），所以这里直接调 InputMethodManager 请求一次。
+    /// </summary>
+    private void ShowProxyKeyboard()
+    {
+#if ANDROID
+        try
+        {
+            if (_imeProxy.Handler?.PlatformView is not Android.Widget.EditText et) return;
+
+            // 激活输入的那次按键，它的 UP 事件会把窗口焦点又拉回上屏
+            // （WMS：按键 targeting 哪块屏就把哪块屏提到顶）。所以每次重试都要检查：
+            // 下屏还没拿到窗口焦点就再提一次前台，直到焦点真的落在下屏。
+            if (!et.HasWindowFocus) Services.BottomScreen.FocusWindow();
+
+            // 下屏这块显示的窗口必须先拿到焦点，输入法才会把键盘画在这块屏上
+            // （只看控件焦点不够：副屏窗口没焦点时 dumpsys 里 mCurrentFocus=null，
+            //  这时任何 ShowSoftInput 都会被丢掉）
+            try
+            {
+                var ctx = (Android.Content.Context?)et.Context;
+                while (ctx is Android.Content.ContextWrapper wrapper && ctx is not Android.App.Activity)
+                    ctx = wrapper.BaseContext;
+                if (ctx is Android.App.Activity act)
+                {
+                    act.Window?.DecorView?.RequestFocus();
+                }
+            }
+            catch { }
+
+            // 代码聚焦不算「触摸聚焦」，Android 不会自动带出键盘；先走一遍触摸聚焦语义
+            try { et.RequestFocusFromTouch(); } catch { }
+
+            var imm = et.Context?.GetSystemService(Android.Content.Context.InputMethodService)
+                      as Android.Views.InputMethods.InputMethodManager;
+            if (imm is null) return;
+
+            // 下屏窗口没有窗口焦点时，Focus() 不会触发 startInput，输入连接还挂在
+            // 根视图上（dumpsys 里 mServedView=DecorView），ShowSoftInput 会被丢掉。
+            // RestartInput 显式把输入连接重建到代理框上，不依赖窗口焦点。
+            try { imm.RestartInput(et); } catch { }
+
+            imm.ShowSoftInput(et, (Android.Views.InputMethods.ShowFlags)0);
+            Android.Util.Log.Info("PKSAFE_IME",
+                $"show req focused={et.IsFocused} winFocus={et.HasWindowFocus} active={imm.IsActive} accepting={imm.IsAcceptingText}");
+        }
+        catch { }
+#endif
+    }
+
+    /// <summary>输入结束：放掉焦点，软键盘跟着收起，输入条重新隐身。</summary>
+    private void OnProxyStopRequested()
+    {
+#if ANDROID
+        try
+        {
+            if (_imeProxy.Handler?.PlatformView is Android.Widget.EditText et)
+            {
+                var imm = et.Context?.GetSystemService(Android.Content.Context.InputMethodService)
+                          as Android.Views.InputMethods.InputMethodManager;
+                imm?.HideSoftInputFromWindow(et.WindowToken, Android.Views.InputMethods.HideSoftInputFlags.None);
+            }
+        }
+        catch { }
+        // 按双屏状态重新套「上屏永不做输入法目标」策略（幂等）
+        try { MainActivity.Current?.ApplyImeTargetPolicy(); } catch { }
+#endif
+        try { _imeProxy.Unfocus(); } catch { /* 页面已切走 */ }
+
+        _imeBar.Opacity          = 0.01;
+        _imeBar.InputTransparent = true;
+    }
+
+    /// <summary>上屏控件被别处改了值（手柄左右步进等）：同步到代理框，别让下一次敲字覆盖掉。</summary>
+    private void OnProxyPrimeRequested(string text) => SetProxyText(text);
+
+    /// <summary>给代理框塞文字（不算用户输入，不上抛）。</summary>
+    private void SetProxyText(string text)
+    {
+        text ??= string.Empty;
+        if (string.Equals(_imeProxy.Text, text, StringComparison.Ordinal)) return;
+
+        _imeSettingText = true;
+        try
+        {
+            _imeProxy.Text = text;
+            try
+            {
+                _imeProxy.CursorPosition  = text.Length;
+                _imeProxy.SelectionLength = 0;
+            }
+            catch { }
+        }
+        finally
+        {
+            _imeSettingText = false;
+        }
     }
 
     /// <summary>
@@ -140,7 +380,7 @@ public sealed class BottomScreenPage : ContentPage
             _bound.BottomRefreshNeeded += OnMainChanged;
 
         Rebuild();
-        DiagLog.Add($"[BOTTOM] page bound main={(_bound is null ? "null" : "ok")}");
+        DiagLog.Add($"[BOTTOM] page bound main={(_bound is null ? "null" : "确定")}");
     }
 
     private void UnbindMain()
@@ -277,6 +517,9 @@ public sealed class BottomScreenPage : ContentPage
                 break;
             case BottomKind.Settings:
                 BuildMenu();
+                break;
+            case BottomKind.Editor:
+                BuildEditor();
                 break;
             default:
                 BuildHome();
@@ -1847,6 +2090,177 @@ public sealed class BottomScreenPage : ContentPage
         {
             new BottomHint { Spec = new HintSpec("B", HintPalette.AccentCancel, UiText.HintBack, () => m.OnBack?.Invoke()) },
         }), 0, 2);
+    }
+
+    // ── 编辑器（真双屏 1.4）：合法性报告 +「返回 · 保存」 ────────────────────
+
+    private void BuildEditor()
+    {
+        if (_buildObj is not BottomEditorModel m) { BuildHome(); return; }
+
+        _root.RowDefinitions = new RowDefinitionCollection
+        {
+            new(GridLength.Auto),   // 标题：名字 · Lv. + 当前标签
+            new(GridLength.Star),   // 合法性报告（可滚动）
+            new(GridLength.Auto),   // 底部一行：左返回 / 右保存
+        };
+
+        var header = new VerticalStackLayout { Spacing = 2, HorizontalOptions = LayoutOptions.Center };
+        header.Add(new Label
+        {
+            Text = m.Title,
+            FontFamily = "QuicksandExtraBold",
+            FontSize = 15,
+            TextColor = Res("ThTextPrimary", Color.FromArgb("#EDF0FF")),
+            HorizontalTextAlignment = TextAlignment.Center,
+            MaxLines = 1,
+            LineBreakMode = LineBreakMode.TailTruncation,
+        });
+        if (!string.IsNullOrEmpty(m.Subtitle))
+        {
+            header.Add(new Label
+            {
+                Text = m.Subtitle,
+                FontFamily = "Nunito",
+                FontSize = 10,
+                TextColor = Res("ThTextSecondary", Color.FromArgb("#8892B5")),
+                HorizontalTextAlignment = TextAlignment.Center,
+            });
+        }
+        _root.Add(header, 0, 0);
+
+        var body = new VerticalStackLayout { Spacing = 6, Padding = new Thickness(2, 6) };
+
+        body.Add(new Label
+        {
+            Text = m.VerdictText,
+            FontFamily = "QuicksandExtraBold",
+            FontSize = 22,
+            TextColor = Color.FromArgb(m.VerdictColorHex),
+            HorizontalOptions = LayoutOptions.Center,
+            Margin = new Thickness(0, 4, 0, 8),
+        });
+
+        foreach (var line in m.IssueLines)
+            body.Add(EditorLineLabel(line));
+
+        if (!string.IsNullOrEmpty(m.EncounterText))
+        {
+            body.Add(new Label
+            {
+                Text = m.EncounterText,
+                FontFamily = "Nunito",
+                FontSize = 11,
+                TextColor = Res("ThTextSecondary", Color.FromArgb("#8892B5")),
+                Margin = new Thickness(0, 8, 0, 0),
+            });
+        }
+
+        if (m.AllLines.Count > 0 && m.OnToggleAll is not null)
+        {
+            var toggle = new Border
+            {
+                StrokeShape = new RoundRectangle { CornerRadius = 8 },
+                BackgroundColor = Res("ThCardBg", Color.FromArgb("#131B35")),
+                Stroke = Res("ThNavBtnStroke", Color.FromArgb("#1E2A4A")),
+                StrokeThickness = 1,
+                Padding = new Thickness(12, 8),
+                Margin = new Thickness(0, 8, 0, 0),
+                Content = new Label
+                {
+                    Text = m.AllExpanded
+                        ? $"X 收起检测项（{m.AllLines.Count}）"
+                        : $"X 查看全部检测项（{m.AllLines.Count}）",
+                    FontFamily = "NunitoBold",
+                    FontSize = 12,
+                    TextColor = Res("ThAccentLight", Color.FromArgb("#8FB7FF")),
+                    HorizontalOptions = LayoutOptions.Center,
+                },
+            };
+            toggle.GestureRecognizers.Add(new TapGestureRecognizer
+            {
+                Command = new Command(() => m.OnToggleAll?.Invoke()),
+            });
+            body.Add(toggle);
+
+            if (m.AllExpanded)
+                foreach (var line in m.AllLines)
+                    body.Add(EditorLineLabel(line));
+        }
+
+        _root.Add(new ScrollView
+        {
+            Content = body,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Always,
+        }, 0, 1);
+
+        var bar = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitionCollection { new(GridLength.Star), new(GridLength.Star) },
+            ColumnSpacing = 10,
+            Margin = new Thickness(0, 8, 0, 0),
+        };
+        bar.Add(EditorBarButton("B", "返回", "#FF9AA8", false, m.OnBack), 0, 0);
+        bar.Add(EditorBarButton("Start", m.Dirty ? "保存改动" : "已保存", "#8FB7FF", m.Dirty, m.OnSave), 1, 0);
+        _root.Add(bar, 0, 2);
+    }
+
+    private static Label EditorLineLabel(BottomEditorLine line) => new()
+    {
+        Text = line.Text,
+        FontFamily = "Nunito",
+        FontSize = 12,
+        TextColor = Color.FromArgb(line.ColorHex),
+        LineBreakMode = LineBreakMode.WordWrap,
+    };
+
+    /// <summary>下屏底部一颗按钮：左边键位标记、右边中文；触屏点它等于按那颗键。</summary>
+    private static View EditorBarButton(string key, string text, string colorHex, bool highlight, Action? onTap)
+    {
+        var color = Color.FromArgb(colorHex);
+        var line = new HorizontalStackLayout
+        {
+            Spacing = 8,
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.Center,
+        };
+        line.Add(new Border
+        {
+            StrokeShape = new RoundRectangle { CornerRadius = 6 },
+            BackgroundColor = color.WithAlpha(0.14f),
+            Stroke = color.WithAlpha(0.55f),
+            StrokeThickness = 1,
+            Padding = new Thickness(8, 3),
+            VerticalOptions = LayoutOptions.Center,
+            Content = new Label
+            {
+                Text = key,
+                FontFamily = "NunitoBold",
+                FontSize = 11,
+                TextColor = color,
+            },
+        });
+        line.Add(new Label
+        {
+            Text = text,
+            FontFamily = "NunitoBold",
+            FontSize = 13,
+            TextColor = highlight ? Color.FromArgb("#8FB7FF") : Color.FromArgb("#EDF0FF"),
+            VerticalOptions = LayoutOptions.Center,
+        });
+
+        var btn = new Border
+        {
+            StrokeShape = new RoundRectangle { CornerRadius = 10 },
+            BackgroundColor = highlight ? Color.FromArgb("#1B3560") : Color.FromArgb("#111827"),
+            Stroke = highlight ? Color.FromArgb("#3B8BFF") : Color.FromArgb("#1E2A4A"),
+            StrokeThickness = 1,
+            Padding = new Thickness(12, 10),
+            HeightRequest = 46,
+            Content = line,
+        };
+        btn.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(() => onTap?.Invoke()) });
+        return btn;
     }
 
     // ── 通用小件 ────────────────────────────────────────────────────────

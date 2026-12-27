@@ -161,7 +161,12 @@ public partial class SettingsPage : ContentPage
             Items  = items.ToArray(),
             Cursor = -1,
             OnPick = _ => { },
-            OnBack = () => _ = Shell.Current.GoToAsync(".."),
+            // 下屏这层「设置」只代表设置页自己：上屏已经进了二级页（文件夹管理 / 立绘来源）时，
+            // 这里不能替它们退页 —— 否则下屏写着「设置」，按下去退的却是二级页。
+            OnBack = () =>
+            {
+                if (Shell.Current?.CurrentPage is SettingsPage) _ = Shell.Current.GoToAsync("..");
+            },
         });
     }
 
@@ -439,7 +444,7 @@ public partial class SettingsPage : ContentPage
         }
 
         // 有备份时多给一个导出入口：把最近一份复制到用户选中的公共目录
-        bool export = await DisplayAlertAsync("存档备份", body + "\n\n可以复制最近一份到你自己选的文件夹。",
+        bool export = await Controls.ThDialog.ConfirmAsync(this, "存档备份", body + "\n\n可以复制最近一份到你自己选的文件夹。",
             "导出最近一份", "不用了");
         if (export) await ExportLatestBackupAsync();
     }
@@ -646,11 +651,11 @@ public partial class SettingsPage : ContentPage
             return;
         }
 
-        bool go = await DisplayAlertAsync(
+        bool go = await Controls.ThDialog.ConfirmAsync(this,
             "还需要一个权限",
             "自动扫描需要「所有文件访问权限」，否则读不到 Android/data 里的模拟器存档。\n\n"
             + "不想授权的话，把这个开关关掉，改用「新增存档」逐个添加即可。",
-            "去授权", "先算了");
+            "去授权", "先算了", defaultAccept: true);
         if (go) AllFilesAccess.OpenSettings();
         else
         {
@@ -674,7 +679,7 @@ public partial class SettingsPage : ContentPage
         if (_loading) return;
         ThemeService.Apply(e.Value ? PkTheme.Light : PkTheme.Dark);
         UpdateHighlight();
-        await DisplayAlertAsync("主题已更改", "重启应用后完全生效。", "OK");
+        await DisplayAlertAsync("主题已更改", "重启应用后完全生效。", "确定");
     }
 
     // ── 存档文件夹入口，有多少个模拟器就点多少次）────────────────────────

@@ -54,6 +54,8 @@ public partial class MysteryGiftDBPage : ContentPage
 #endif
         // 系统返回/手势返回与手柄 B 走同一个出口：浮层开着先关浮层
         BackCoordinator.Bind(HandleBackAction);
+        // 真双屏：礼物搜索框也统一「键盘在下屏」（重复调用是幂等的）
+        Services.EntryImeProxy.Attach(SearchEntry, "搜索礼物");
         MysteryGiftLibraryService.EnsureLoaded();
         UpdateLibraryBar();
         SyncSaveChips();
@@ -192,7 +194,7 @@ public partial class MysteryGiftDBPage : ContentPage
         var (ok, message) = await MysteryGiftLibraryService.ImportAsync(uri);
         if (!ok)
         {
-            await DisplayAlertAsync("未导入", message, "OK");
+            await DisplayAlertAsync("未导入", message, "确定");
             UpdateLibraryBar();
             return;
         }
@@ -203,7 +205,7 @@ public partial class MysteryGiftDBPage : ContentPage
         ApplyFilter();
         StartShinySpriteTopUps();
 
-        await DisplayAlertAsync("已导入", $"{message}。当前自备卡 {MysteryGiftLibraryService.CountFiles()} 张。", "OK");
+        await DisplayAlertAsync("已导入", $"{message}。当前自备卡 {MysteryGiftLibraryService.CountFiles()} 张。", "确定");
 #endif
     }
 
@@ -464,8 +466,9 @@ public partial class MysteryGiftDBPage : ContentPage
         BottomScreenState.ToSheet(new BottomSheetModel
         {
             Title = "切换存档",
-            Note  = UiText.GiftSwitchNote,
-            Rows  = rows,
+            Note   = UiText.GiftSwitchNote,
+            Cursor = 0,
+            Rows   = rows,
             OnPick = i =>
             {
                 PushBottomGift();   // 先把下屏还原成礼物库
@@ -484,7 +487,7 @@ public partial class MysteryGiftDBPage : ContentPage
         var err = await SaveSwitchService.SwitchAsync(_session, entry);
         if (err is not null)
         {
-            await DisplayAlertAsync("切换失败", err, "OK");
+            await DisplayAlertAsync("切换失败", err, "确定");
             return;
         }
 
@@ -612,6 +615,8 @@ public partial class MysteryGiftDBPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        // 搜索框的下屏代理输入还挂着就收掉
+        Services.EntryImeProxy.EndActive();
         // 作废还没跑完的转屏延迟回调，别在已离场的页面上动列表
         _orientToken++;
         // 补图任务随页面退出取消，别再往已离场的行上写数据
@@ -627,6 +632,9 @@ public partial class MysteryGiftDBPage : ContentPage
     /// <summary>系统返回 / 预测性返回：浮层开着先关浮层（返回 true 表示已消费），空闲时交回默认返回。</summary>
     private bool HandleBackAction()
     {
+        // 搜索框的下屏代理输入进行中：返回先收输入，不动页面
+        if (Services.EntryImeProxy.TryEndActive()) return true;
+
         if (GiftDetailOverlay.IsVisible)   // 自绘详情面板开着先关它
         {
             _giftDetailTcs?.TrySetResult(false);
@@ -1082,13 +1090,13 @@ public partial class MysteryGiftDBPage : ContentPage
         var sav = _session.ActiveSave;
         if (sav is null)
         {
-            await DisplayAlertAsync("没有存档", "请先在首页加载一个存档。", "OK");
+            await DisplayAlertAsync("没有存档", "请先在首页加载一个存档。", "确定");
             return;
         }
 
         if (!TryGetStorage(sav, out var storage, out var error))
         {
-            await DisplayAlertAsync("暂不支持", error, "OK");
+            await DisplayAlertAsync("暂不支持", error, "确定");
             return;
         }
 
@@ -1252,7 +1260,7 @@ public partial class MysteryGiftDBPage : ContentPage
         if (card.IsEmpty) return;
 
         var name = card is MysteryGift m ? m.CardHeader : $"第 {index + 1} 格";
-        if (!await DisplayAlertAsync("删除礼物卡",
+        if (!await Controls.ThDialog.ConfirmAsync(this, "删除礼物卡",
             $"{name}\n删除后回游戏里就领不到这张卡了，确定删除吗？", "删除", "取消"))
             return;
 
@@ -1273,12 +1281,12 @@ public partial class MysteryGiftDBPage : ContentPage
                 await DisplayAlertAsync("删除失败，存档未改动",
                     result == SaveWriteResult.NoUri
                         ? "找不到原存档文件位置，请改用「导出」。"
-                        : "存档已被游戏更新且无法解析，请回首页重新加载存档后再试。", "OK");
+                        : "存档已被游戏更新且无法解析，请回首页重新加载存档后再试。", "确定");
             }
         }
         catch (Exception ex)
         {
-            await DisplayAlertAsync("删除失败，存档未改动", ex.Message, "OK");
+            await DisplayAlertAsync("删除失败，存档未改动", ex.Message, "确定");
         }
 
         var latest = _session.ActiveSave;

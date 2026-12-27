@@ -70,6 +70,35 @@ public static partial class BottomScreen
         finally
         {
             Activity = null;
+            // 下屏关了就不再是双屏：把上屏的「永不做输入法目标」标志清掉，恢复系统键盘
+            try { MainActivity.Current?.ApplyImeTargetPolicy(); } catch { }
+        }
+    }
+
+    /// <summary>
+    /// 把下屏 Activity 提到前台，让它的窗口拿到窗口焦点（输入连接建立的前提）。
+    /// SingleInstance：再次 StartActivity 不会重建实例，只走 onNewIntent 并把任务提到前台，
+    /// 下屏页面内容原样保留。启动自己的 Activity 不需要任何额外权限。
+    /// </summary>
+    static partial void FocusWindowCore()
+    {
+        try
+        {
+            var main = MainActivity.Current;
+            if (main is null || !IsOpenCore()) return;
+            var display = SecondaryDisplayBridge.ResolveSecondaryDisplay();
+            if (display is null) return;
+
+            var intent = new Intent(main, typeof(BottomDisplayActivity));
+            intent.AddFlags(ActivityFlags.NewTask | ActivityFlags.MultipleTask | ActivityFlags.NoAnimation);
+            var options = ActivityOptions.MakeBasic();
+            options.SetLaunchDisplayId(display.DisplayId);
+            main.StartActivity(intent, options.ToBundle());
+            DiagLog.Add("[BOTTOM] focus request");
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Add("[BOTTOM] focus failed: " + ex.Message);
         }
     }
 }

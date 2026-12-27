@@ -256,6 +256,9 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
 #endif
         ItemRow.Changed -= OnItemChanged;
         ItemRow.Changed += OnItemChanged;
+        // 真双屏：页面上的搜索框也统一「键盘在下屏」（重复调用是幂等的）
+        EntryImeProxy.Attach(SearchEntry,     "搜索种类");
+        EntryImeProxy.Attach(ItemSearchEntry, "搜索道具");
         BackCoordinator.Bind(HandleBackAction);
         var sav = _session.ActiveSave;
         if (sav is null) return;
@@ -411,6 +414,9 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
     /// </summary>
     private bool HandleBackAction()
     {
+        // 搜索框的下屏代理输入进行中：返回先收输入（已敲的字保留），不动页面
+        if (EntryImeProxy.TryEndActive()) return true;
+
         // 存档浮层开着：系统返回只关浮层（它是最上层模态），不许 pop 回首页
         if (_saveSwitcher is { IsOpen: true })
         {
@@ -453,6 +459,9 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+
+        // 搜索框的下屏代理输入还挂着就收掉（键盘/输入条不许跟去别的页面）
+        EntryImeProxy.EndActive();
 
         // 页面正在消失：这条路径不允许弹窗（用户可能根本看不到）。
         // 有未落盘整理时先把快照落进 journal 保命，再尽力静默写回；
@@ -894,8 +903,9 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
 
         BottomScreenState.ToSheet(new BottomSheetModel
         {
-            Title = "切换存档",
-            Rows  = rows,
+            Title  = "切换存档",
+            Cursor = 0,
+            Rows   = rows,
             OnPick = i =>
             {
                 PushBottomBox(newSlots: false, refreshInfo: true);   // 先把下屏还原成格子页
@@ -914,7 +924,7 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
         var err = await SaveSwitchService.SwitchAsync(_session, entry);
         if (err is not null)
         {
-            await DisplayAlertAsync("切换失败", err, "OK");
+            await DisplayAlertAsync("切换失败", err, "确定");
             return;
         }
 
@@ -2361,6 +2371,14 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
 
     private void OnGamepadKey(Android.Views.Keycode keyCode, Android.Views.KeyEventActions action)
     {
+        // 搜索框的下屏代理输入进行中：B＝收掉本次输入（已敲的字保留），不落到「返回上一页」
+        if (EntryImeProxy.HasActive && keyCode == Android.Views.Keycode.ButtonB)
+        {
+            if (action == Android.Views.KeyEventActions.Down)
+                MainThread.BeginInvokeOnMainThread(() => EntryImeProxy.TryEndActive());
+            return;
+        }
+
         // 真双屏：下屏浮层（切换存档 / Start 编辑菜单）开着时它是模态 —— 十字选、A 执行、B 关闭，其余键全吃。
         // 不拦的话按键会穿透到底下的箱子页（B 直接回上一页、A/十字操作底下的格子）。
         // 单屏的存档浮层分支在双屏下不会命中（双屏走 TryPushSaveSwitcherSheet 推下屏），所以互不干扰。
@@ -2492,11 +2510,16 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
             {
                 case Android.Views.Keycode.DpadUp:
                 case Android.Views.Keycode.DpadLeft:
-                    _menuCursor = Math.Max(0, _menuCursor - 1); UpdateMenuHighlight(); break;
+                    // Cursor = -1 表示打开时不落任何行：第一次按方向键才落到末行/首行
+                    _menuCursor = _menuCursor < 0 ? 2 : Math.Max(0, _menuCursor - 1);
+                    UpdateMenuHighlight(); break;
                 case Android.Views.Keycode.DpadDown:
                 case Android.Views.Keycode.DpadRight:
-                    _menuCursor = Math.Min(2, _menuCursor + 1); UpdateMenuHighlight(); break;
+                    _menuCursor = _menuCursor < 0 ? 0 : Math.Min(2, _menuCursor + 1);
+                    UpdateMenuHighlight(); break;
                 case Android.Views.Keycode.ButtonA:
+                    // 还没落行：A 不执行任何一项（与下屏浮层的 Cursor = -1 一致）
+                    if (_menuCursor < 0) break;
                     if (_menuCursor == 0)      { OnExportClicked(this, EventArgs.Empty); CloseActionMenu(); }
                     else if (_menuCursor == 1) { OnItemsMenuClicked(this, EventArgs.Empty); CloseActionMenu(); }
                     else                       { OnDepositBoxClicked(null, EventArgs.Empty); }
@@ -2702,7 +2725,7 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
     private void OpenActionMenu()
     {
         _menuOpen   = true;
-        _menuCursor = 0;
+        _menuCursor = -1;   // 打开时不落任何行（与双屏下屏浮层默认「不落行」一致），方向键按了才落
 
         // 真双屏：Start 操作菜单定稿落「下屏」。下屏是独立窗口，视图搬不过去，
         // 所以在下屏窗口按下屏数据重建一份浮层（与主屏同一套三项、同一批点击处理）。
@@ -2838,11 +2861,11 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
             ? $"新建的银行箱 {planned + 1}"
             : $"银行箱 {targetBox + 1}（{bank.Boxes[targetBox].Name}）";
 
-        bool ok = await DisplayAlertAsync("整箱存入银行？",
+        bool ok = await Controls.ThDialog.ConfirmAsync(this, "整箱存入银行？",
             $"箱子 {_boxIndex + 1} 的 {moves.Count} 只将存入{targetName}。\n\n"
           + "确认后：写入银行并落盘 → 清空箱子这些格并写回存档。\n"
           + "取消后：银行与存档都不做改动。",
-            "确认存入", "取消");
+            "确认存入", "取消", defaultAccept: true);
         if (!ok) return;
 
         if (needCreate)
@@ -2879,7 +2902,7 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
             RefreshCanvasAfterDialog();
 
             await DisplayAlertAsync("整箱存入完成",
-                $"{moves.Count} 只已存入{targetName}；箱子 {_boxIndex + 1} 已清空并写回存档。", "OK");
+                $"{moves.Count} 只已存入{targetName}；箱子 {_boxIndex + 1} 已清空并写回存档。", "确定");
         }
         catch (BankSaveFailedException ex)
         {
@@ -2888,7 +2911,7 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
             var reason = string.IsNullOrWhiteSpace(ex.Message) ? "" : $"\n\n原因：{ex.Message}";
             await DisplayAlertAsync("整箱存入失败",
                 $"bank.json 没能写入磁盘，宝可梦仍留在箱子里，存档没有任何改动。{reason}\n\n请确认手机存储空间充足后重试。",
-                "OK");
+                "确定");
             RefreshCanvasAfterDialog();
         }
         catch (Exception ex)
@@ -2898,7 +2921,7 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
 
             LoadBox(_boxIndex);
             await DisplayAlertAsync("整箱存入失败，已回退",
-                $"写回存档失败，宝可梦仍留在箱子里，银行未做改动。\n\n{ex.Message}", "OK");
+                $"写回存档失败，宝可梦仍留在箱子里，银行未做改动。\n\n{ex.Message}", "确定");
             RefreshCanvasAfterDialog();
         }
         finally
@@ -3307,7 +3330,7 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
             Title    = $"{speciesName}{(pk.IsShiny ? "  ✦" : "")}  Lv.{pk.CurrentLevel}",
             Subtitle = $"{boxName} · 第 {_cursorSlot + 1} 格 · {natureName}",
             Actions  = actions,
-            Cursor   = Math.Clamp(_dualDetailCursor, 0, actions.Length - 1),
+            Cursor   = ResolveDualDetailCursor(actions),
             // 详情态底部徽章：左 L1（上一只） / 中 B（返回） / 右 R1（下一只）
             Hints    = new[]
             {
@@ -3319,7 +3342,17 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
         BottomScreenState.ToDetail(model);
     }
 
-    private int _dualDetailCursor;
+    /// <summary>详情动作区当前高亮行；-1 = 还没手动挪过，打开时落到「A」主操作那一项。</summary>
+    private int _dualDetailCursor = -1;
+
+    /// <summary>打开详情时的高亮行：没挪过就落「A」键那一项（编辑宝可梦），挪过就保持上次位置。</summary>
+    private int ResolveDualDetailCursor(BottomDetailAction[] actions)
+    {
+        if (_dualDetailCursor >= 0) return Math.Clamp(_dualDetailCursor, 0, actions.Length - 1);
+        for (int i = 0; i < actions.Length; i++)
+            if (actions[i].Key == "A") return i;
+        return 0;
+    }
 
     private void SyncDualDetailCursor()
         => _dualDetailCursor = (BottomScreenState.Payload as BottomDetailModel)?.Cursor ?? _dualDetailCursor;
@@ -3337,7 +3370,7 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
 
             _cursorSlot   = idx;
             _selectedSlot = idx;
-            _dualDetailCursor = 0;
+            _dualDetailCursor = -1;
             UpdateTopPanel();
             UpdateInfoBar();
             BoxCanvas.InvalidateSurface();
@@ -4095,20 +4128,26 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
             return;
         }
 
-        var choice = await DisplayActionSheetAsync(
-            $"存档已在游戏内更新，箱内还有未保存的整理（{PendingSaveJournal.TimeOf(meta):HH:mm}）",
-            "取消（稍后再处理）",
-            "放弃本次整理，保留游戏进度",
-            "用箱内整理覆盖（会丢失游戏进度）");
+        // 三选一改自绘浮层（原来弹系统 ActionSheet，手柄键落不到上面）：
+        // 打开时不落任何行，方向键先落行、A 才执行，B 只关浮层什么都不做。
+        int pick = await Controls.ThDialog.ChooseAsync(this,
+            "存档已在游戏内更新",
+            $"箱内还有未保存的整理（{PendingSaveJournal.TimeOf(meta):HH:mm}）。磁盘上的存档比软件内的新，选一项：",
+            new[]
+            {
+                "取消（稍后再处理）",
+                "放弃本次整理，保留游戏进度",
+                "用箱内整理覆盖（会丢失游戏进度）",
+            });
 
-        if (choice == "用箱内整理覆盖（会丢失游戏进度）")
+        if (pick == 2)
         {
-            // 用户已经在弹窗里做过决定，不再追加提示
+            // 用户已经在浮层里做过决定，不再追加提示
             await WriteSnapshotBackAsync(snap, meta, announce: false);
             return;
         }
 
-        if (choice == "放弃本次整理，保留游戏进度")
+        if (pick == 1)
         {
             if (await SaveSyncService.ReloadFromDiskAsync(_session))
             {
@@ -4122,8 +4161,12 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
             return;
         }
 
-        // 取消：快照与 dirty 都保留，等用户主动写盘；同一份快照本进程内不再追问
-        _journalMutedTicks = meta.TimeUtcTicks;
+        if (pick == 0)
+        {
+            // 取消：快照与 dirty 都保留，等用户主动写盘；同一份快照本进程内不再追问
+            _journalMutedTicks = meta.TimeUtcTicks;
+        }
+        // pick == -1（B / 点遮罩关浮层）：什么都不做，快照继续留着，下次进页面再问
     }
 
     /// <summary>
@@ -4266,7 +4309,7 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
         if (_sav is null) return false;
         if (string.IsNullOrEmpty(_session.ActiveSaveFileUri))
         {
-            await DisplayAlertAsync("保存失败", "找不到原文件位置，请改用「导出存档」。", "OK");
+            await DisplayAlertAsync("保存失败", "找不到原文件位置，请改用「导出存档」。", "确定");
             return false;
         }
         try
@@ -4274,35 +4317,40 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
             // 写回前先判断磁盘存档是否比内存新（玩家可能刚在游戏里存过档）
             if (await SaveSyncService.IsStaleAsync(_session))
             {
-                var choice = await DisplayActionSheetAsync(
+                // 三选一改自绘浮层（原来弹系统 ActionSheet）：打开时不落任何行，B 只关浮层不写盘
+                int pick = await Controls.ThDialog.ChooseAsync(this,
                     "存档已在游戏内更新",
-                    "取消",
-                    "强制覆盖（会丢失游戏进度）",
-                    "重新加载最新存档");
+                    "磁盘上的存档比软件内的新，选一项：",
+                    new[]
+                    {
+                        "取消",
+                        "强制覆盖（会丢失游戏进度）",
+                        "重新加载最新存档",
+                    });
 
-                if (choice == "重新加载最新存档")
+                if (pick == 2)
                 {
                     if (await SaveSyncService.ReloadFromDiskAsync(_session))
                     {
                         _sav = _session.ActiveSave!;
                         LoadBox(_boxIndex);
                         UpdateTopPanel();
-                        await DisplayAlertAsync("已重新加载", "已读取磁盘上的最新存档，软件内未保存的改动已放弃。", "OK");
+                        await DisplayAlertAsync("已重新加载", "已读取磁盘上的最新存档，软件内未保存的改动已放弃。", "确定");
                     }
                     else
                     {
-                        await DisplayAlertAsync("重新加载失败", "磁盘上的存档无法解析，未做任何写入。", "OK");
+                        await DisplayAlertAsync("重新加载失败", "磁盘上的存档无法解析，未做任何写入。", "确定");
                     }
                     return false;
                 }
 
-                if (choice != "强制覆盖（会丢失游戏进度）")
-                    return false;
+                if (pick != 1)
+                    return false;   // 取消 / B 关浮层：都没写盘
             }
 
             await SaveSyncService.ForceWriteAsync(_session);
             if (announce)
-                await DisplayAlertAsync("已保存", $"已写回 {_session.ActiveSaveFileName}。", "OK");
+                await DisplayAlertAsync("已保存", $"已写回 {_session.ActiveSaveFileName}。", "确定");
             else
                 Toast("已写回存档文件");
             return true;
@@ -4317,7 +4365,7 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
                 msg = "系统拒绝了这次写入。请到「文件夹管理」重新添加这张存档（或改用「添加文件夹」），"
                     + "并确认首页顶部「所有文件访问」已授权。\n\n" + ex.Message;
 #endif
-            await DisplayAlertAsync("保存失败", msg, "OK");
+            await DisplayAlertAsync("保存失败", msg, "确定");
             return false;
         }
     }
@@ -4349,7 +4397,7 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
         if (_session.PromptedStaleFingerprint == fp) return;
         _session.PromptedStaleFingerprint = fp;
 
-        bool reload = await DisplayAlertAsync("存档已被更新",
+        bool reload = await Controls.ThDialog.ConfirmAsync(this, "存档已被更新",
             "磁盘上的存档比软件里加载的更新（可能是你在游戏里保存过）。\n\n是否重新加载最新进度？\n\n"
             + "先不重新加载也可以继续操作：之后的存入 / 取出只会把「这一格」的改动合并到最新存档上，不会覆盖你在游戏里的进度。",
             "重新加载", "稍后");
@@ -4364,7 +4412,7 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
         }
         else
         {
-            await DisplayAlertAsync("重新加载失败", "磁盘上的存档无法解析，仍使用软件内已加载的版本。", "OK");
+            await DisplayAlertAsync("重新加载失败", "磁盘上的存档无法解析，仍使用软件内已加载的版本。", "确定");
         }
     }
 
@@ -4378,7 +4426,7 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
         }
         catch (Exception ex)
         {
-            await DisplayAlertAsync("导出失败", ex.Message, "OK");
+            await DisplayAlertAsync("导出失败", ex.Message, "确定");
         }
     }
 }

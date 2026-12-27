@@ -151,7 +151,7 @@ public partial class GamePage
         var title  = eggOnly ? "这是一颗蛋" : movesOnly ? "有时光胶囊无法传回的招式" : "取出前需确认";
         var accept = eggOnly ? "孵化后传入" : movesOnly ? "清除招式后传入" : "按提示处理并传入";
 
-        return await DisplayAlertAsync(title, msg, accept, "取消");
+        return await Controls.ThDialog.ConfirmAsync(this, title, msg, accept, "取消");
     }
 
     private async Task ExecuteBankWithdrawAsync()
@@ -164,7 +164,7 @@ public partial class GamePage
         var plan = BankService.PlanWithdrawConvert(pk, _sav!);
         if (plan.Error is not null)
         {
-            await DisplayAlertAsync("无法取出", plan.Error, "OK");
+            await DisplayAlertAsync("无法取出", plan.Error, "确定");
             CancelMoveMode();
             return;
         }
@@ -211,7 +211,7 @@ public partial class GamePage
 
         msg += "\n\n确认后：先写回存档，成功后才清空银行原格。\n取消后：宝可梦原样留在银行，不做任何改动。";
 
-        bool ok = await DisplayAlertAsync("确认取出？", msg, "确认取出", "取消");
+        bool ok = await Controls.ThDialog.ConfirmAsync(this, "确认取出？", msg, "确认取出", "取消", defaultAccept: true);
         if (!ok)
         {
             // 取消：宝可梦仍在银行（内存与磁盘都没动）
@@ -315,7 +315,7 @@ public partial class GamePage
             LoadBox(_boxIndex);
 
             await DisplayAlertAsync("取出失败，已回退",
-                $"写回存档失败，宝可梦仍留在银行，箱子没有变化。\n\n{ex.Message}", "OK");
+                $"写回存档失败，宝可梦仍留在银行，箱子没有变化。\n\n{ex.Message}", "确定");
             RefreshCanvasAfterDialog();
             return;
         }
@@ -336,7 +336,7 @@ public partial class GamePage
                 $"宝可梦已写入{destName}，存档写回成功。\n\n"
                 + "软件仓库（bank.json）保存失败，银行原格仍留着同一只的副本。"
                 + "请到银行页把那一格删掉，避免重复。",
-                "OK");
+                "确定");
             RefreshCanvasAfterDialog();
             return;
         }

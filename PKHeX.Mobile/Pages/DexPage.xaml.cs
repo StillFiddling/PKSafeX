@@ -1662,7 +1662,7 @@ public partial class DexPage : ContentPage
         StopFling(requestPreload: true); // 弹窗前先停滑，别让列表在对话框底下继续跑
         if (_viewSav is null || _progress is null)
         {
-            _ = DisplayAlertAsync("无存档", "请先在图鉴页选择一个存档。", "OK");
+            _ = DisplayAlertAsync("无存档", "请先在图鉴页选择一个存档。", "确定");
             return;
         }
         int newly = _dex.Rescan(_progress, _viewSav);
@@ -1674,7 +1674,7 @@ public partial class DexPage : ContentPage
         string msg = newly > 0
             ? $"新解锁 {newly} 只宝可梦。"
             : "这个存档里没有新的宝可梦。";
-        _ = DisplayAlertAsync("扫描完成", msg, "OK");
+        _ = DisplayAlertAsync("扫描完成", msg, "确定");
     }
 
     // ── UI helpers ─────────────────────────────────────────────────────────────
@@ -1931,7 +1931,7 @@ string meta = $"{sav.Version} · {Services.SaveDirectoryService.FormatTrainerId(
 
         if (_viewSav is null && _session.LoadedSaves.Count == 0)
         {
-            _ = DisplayAlertAsync("没有存档", "请先回首页扫描存档，或加载一个存档。", "OK");
+            _ = DisplayAlertAsync("没有存档", "请先回首页扫描存档，或加载一个存档。", "确定");
             return;
         }
 
@@ -1973,8 +1973,9 @@ string meta = $"{sav.Version} · {Services.SaveDirectoryService.FormatTrainerId(
         BottomScreenState.ToSheet(new BottomSheetModel
         {
             Title = "切换存档",
-            Note  = UiText.DexSwitchNote,
-            Rows  = rows,
+            Note   = UiText.DexSwitchNote,
+            Cursor = 0,
+            Rows   = rows,
             OnPick = i =>
             {
                 PushBottomDex();   // 先把下屏还原成图鉴页（浮层底下那一页）
@@ -2013,7 +2014,7 @@ string meta = $"{sav.Version} · {Services.SaveDirectoryService.FormatTrainerId(
 
         if (sav is null)
         {
-            await DisplayAlertAsync("读取失败", "这个存档解析不出来，请回首页重新扫描。", "OK");
+            await DisplayAlertAsync("读取失败", "这个存档解析不出来，请回首页重新扫描。", "确定");
             return;
         }
 

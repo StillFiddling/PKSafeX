@@ -26,6 +26,19 @@ public static class BackCoordinator
     /// <returns>true = 已被当前页面消费，调用方不要再 pop。</returns>
     public static bool TryHandle()
     {
+        // ① 最上层模态：上屏自绘浮层（确认 / 输入 / 多行选择）。
+        //    手柄键走 GamepadRouter.ModalInterceptor，但返回手势 / 系统返回不走 KeyEvent，
+        //    不在这里先关掉的话会被当成「关详情 / 返回上一页」，浮层反而留在屏幕上。
+        if (Controls.ThDialog.CloseCurrent()) return true;
+
+        // ② 次上层：真双屏的下屏浮层（放生确认 / Start 菜单 / 管理银行 / 切换存档 / 我接收的礼物）。
+        //    返回只关浮层，浮层自己的 OnDismiss 会把下屏还原成它下面的详情或格子。
+        if (BottomScreenState.Kind == BottomKind.Sheet)
+        {
+            BottomScreenState.DismissSheet();
+            return true;
+        }
+
         try { return _handler?.Invoke() ?? false; }
         catch { return false; }
     }

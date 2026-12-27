@@ -35,6 +35,8 @@ public partial class SpriteSourcePage : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        // 返回手势 / 系统返回走统一入口（与手柄 B 同一套阶梯）
+        BackCoordinator.Bind(HandleBackAction);
         ActivateCore();
     }
 
@@ -90,7 +92,21 @@ public partial class SpriteSourcePage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        BackCoordinator.Unbind(HandleBackAction);
         DeactivateCore();
+    }
+
+    /// <summary>
+    /// 返回阶梯的唯一实现：手柄 B、页面返回按钮、返回手势都走这里。
+    /// 托管在下屏时只摘掉下屏那一层（不 pop 导航栈）；否则退回上一页。
+    /// </summary>
+    private bool HandleBackAction()
+    {
+        if (_hostedClose is not null) { _hostedClose(); return true; }
+
+        try { _ = Shell.Current.GoToAsync(".."); }
+        catch (Exception ex) { CrashLog.Write("SpriteSourcePage.HandleBackAction", ex); }
+        return true;
     }
 
     private void DeactivateCore()
@@ -264,7 +280,7 @@ public partial class SpriteSourcePage : ContentPage
     {
         if (_importing)
         {
-            await DisplayAlertAsync("正在导入", "上一个导入还没结束，请稍候。", "OK");
+            await DisplayAlertAsync("正在导入", "上一个导入还没结束，请稍候。", "确定");
             return;
         }
 
@@ -303,7 +319,7 @@ public partial class SpriteSourcePage : ContentPage
             {
                 string detail = string.Join("\n", result.Errors.Take(8));
                 await DisplayAlertAsync("导入完成（有部分失败）",
-                    $"{result.Summary()}\n\n{detail}", "OK");
+                    $"{result.Summary()}\n\n{detail}", "确定");
             }
         }
         catch (Exception ex)
@@ -404,13 +420,7 @@ public partial class SpriteSourcePage : ContentPage
         OnImportTapped(this, EventArgs.Empty);
     }
 
-    private async void OnBackClicked(object sender, EventArgs e)
-    {
-        if (_hostedClose is not null) { _hostedClose(); return; }   // 托管在下屏：只摘掉下屏那层
-
-        try { await Shell.Current.GoToAsync(".."); }
-        catch (Exception ex) { CrashLog.Write("SpriteSourcePage.OnBackClicked", ex); }
-    }
+    private void OnBackClicked(object sender, EventArgs e) => HandleBackAction();
 
 #if ANDROID
     private void OnGamepadKey(Android.Views.Keycode keyCode, Android.Views.KeyEventActions action)
@@ -424,8 +434,7 @@ public partial class SpriteSourcePage : ContentPage
         switch (keyCode)
         {
             case Android.Views.Keycode.ButtonB:
-                if (_hostedClose is not null) { _hostedClose(); break; }   // 托管在下屏：只摘掉下屏那层
-                OnBackClicked(this, EventArgs.Empty); break;
+                HandleBackAction(); break;
 
             case Android.Views.Keycode.DpadUp:
                 MoveFocus(-1); break;

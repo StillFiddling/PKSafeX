@@ -509,12 +509,13 @@ public partial class MainPage : ContentPage
             if (CrashLog.AlertedThisRun) return;
 
             // 对外测试版：不把原始堆栈糊到玩家脸上，只说明已记录、怎么反馈。
-            bool clear = await DisplayAlertAsync(
+            var choice = await Controls.ThDialog.ConfirmChoiceAsync(this,
                 "上次退出不太正常",
                 "上次运行可能异常结束，相关信息已记录下来（不影响存档）。\n\n"
                 + "如果之后遇到卡顿或闪退，可以在设置里打开「诊断记录」，再点「导出日志」发给作者。",
-                "知道了", "清除这条记录");
-            if (clear) CrashLog.Clear();
+                "知道了", "清除这条记录", defaultAccept: true);
+            // 只有明确选了「清除这条记录」才清；A 停在「知道了」或 B 关浮层都不动记录
+            if (choice == Controls.ThConfirmResult.Cancelled) CrashLog.Clear();
         }
         catch (Exception ex)
         {
@@ -1455,7 +1456,7 @@ public partial class MainPage : ContentPage
             {
                 await DisplayAlertAsync("加载失败",
                     $"Could not parse \"{entry.FileName}\" ({bytes.Length:N0} bytes). Unsupported format.",
-                    "OK");
+                    "确定");
                 return;
             }
 
@@ -1485,7 +1486,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
-            await DisplayAlertAsync("加载错误", $"{ex.GetType().Name}: {ex.Message}", "OK");
+            await DisplayAlertAsync("加载错误", $"{ex.GetType().Name}: {ex.Message}", "确定");
         }
     }
 
@@ -1633,7 +1634,7 @@ public partial class MainPage : ContentPage
         catch (Exception retry)
         {
             CrashLog.Write($"NavigateRetry:{route}", retry);
-            await DisplayAlertAsync("跳转失败", $"{route}：{retry.Message}", "OK");
+            await DisplayAlertAsync("跳转失败", $"{route}：{retry.Message}", "确定");
         }
     }
 
@@ -1673,7 +1674,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
-            await DisplayAlertAsync("导出错误", ex.Message, "OK");
+            await DisplayAlertAsync("导出错误", ex.Message, "确定");
         }
     }
 

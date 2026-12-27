@@ -24,6 +24,8 @@ public partial class FolderManagerPage : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        // 返回手势 / 系统返回走统一入口（与手柄 B 同一套阶梯），不再直接 pop
+        BackCoordinator.Bind(HandleBackAction);
         ActivateCore();
     }
 
@@ -86,7 +88,19 @@ public partial class FolderManagerPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        BackCoordinator.Unbind(HandleBackAction);
         DeactivateCore();
+    }
+
+    /// <summary>
+    /// 返回阶梯的唯一实现：手柄 B、页面返回按钮、返回手势都走这里。
+    /// 托管在下屏时只摘掉下屏那一层（不 pop 导航栈）；否则退回上一页。
+    /// </summary>
+    private bool HandleBackAction()
+    {
+        if (_hostedClose is not null) { _hostedClose(); return true; }
+        _ = Shell.Current.GoToAsync("..");
+        return true;
     }
 
     private void RefreshList()
@@ -134,22 +148,25 @@ public partial class FolderManagerPage : ContentPage
         var decoded = System.Uri.UnescapeDataString(uri);
         bool inAndroidData = decoded.Contains("Android/data", StringComparison.OrdinalIgnoreCase);
 
-        bool go = await DisplayAlertAsync(
+        // 二选一改自绘浮层（原来弹系统 DisplayAlert）：默认光标落 ① 去授权，A = 去开权限、B 只关浮层
+        int pick = await PKHeX.Mobile.Controls.ThDialog.ChooseAsync(this,
             "需要「所有文件访问」权限",
             (inAndroidData
                 ? "这个文件夹在 Android/data 里，系统文件选择器读不到里面的存档。\n\n"
                 : "模拟器的存档大多在 Android/data 或受限目录里，系统选择器读不到。\n\n")
             + "要让软件读到（例如 AzaharPlus 的 3DS 存档），需要授予「所有文件访问」权限。\n"
             + "开启后回到这里，列表会自动重扫。",
-            "去授权", "以后再说");
+            new[] { "去授权", "以后再说" },
+            defaultIndex: 0);
 
-        if (go)
+        if (pick == 0)
         {
             AllFilesAccess.MarkAsked();
             AllFilesAccess.OpenSettings();
             return false;
         }
-        return true;   // 用户选择先不授权：仍然把文件夹加进去，但会读不到
+        // 选了「以后再说」，或 B 关掉浮层（-1，不执行任何一行）：文件夹照加，但会读不到
+        return true;
     }
 
     private async void OnAddFileClicked(object sender, EventArgs e)
@@ -193,7 +210,7 @@ public partial class FolderManagerPage : ContentPage
 
         if (entry is null) return;
 
-        bool ok = await DisplayAlertAsync(
+        bool ok = await Controls.ThDialog.ConfirmAsync(this,
             "移出列表",
             $"{DescribeUri(entry.Uri)}\n\n只从软件的存档列表里移除这个路径，"
             + "不会删除手机上的存档文件。确定移出吗？",
@@ -241,8 +258,7 @@ public partial class FolderManagerPage : ContentPage
         return tail;
     }
 
-    private async void OnBackClicked(object sender, EventArgs e)
-        => await Shell.Current.GoToAsync("..");
+    private void OnBackClicked(object sender, EventArgs e) => HandleBackAction();
 
 #if ANDROID
     private void OnGamepadKey(Android.Views.Keycode keyCode, Android.Views.KeyEventActions action)
@@ -256,8 +272,7 @@ public partial class FolderManagerPage : ContentPage
         switch (keyCode)
         {
             case Android.Views.Keycode.ButtonB:
-                if (_hostedClose is not null) { _hostedClose(); break; }   // 托管在下屏：只摘掉下屏那层
-                _ = Shell.Current.GoToAsync("..");
+                HandleBackAction();
                 break;
             case Android.Views.Keycode.DpadUp:
                 MoveCursor(-1); break;

@@ -11,8 +11,8 @@
 
     <ApplicationId>com.pksafe.x</ApplicationId>
     <AssemblyName>PKSafe</AssemblyName>
-    <ApplicationVersion>118</ApplicationVersion>
-    <ApplicationDisplayVersion>1.4.0-test12</ApplicationDisplayVersion>
+    <ApplicationVersion>125</ApplicationVersion>
+    <ApplicationDisplayVersion>1.4.0-test16b</ApplicationDisplayVersion>
     <ApplicationTitle>PKSafeX</ApplicationTitle>
 
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">21.0</SupportedOSPlatformVersion>

@@ -14,6 +14,7 @@ public enum BottomKind
     Detail,     // 双屏 1.4：宝可梦详情态的下屏动作区（Y 叫声 / X 存入 / 放生 / 编辑 或 银行页的取出/抓取）
     Settings,   // 设置：二级菜单
     Sheet,      // 下屏浮层：Start 操作菜单 / 银行管理菜单 / 存档切换 / 放生确认 / 已领取礼物
+    Editor,     // 编辑器（真双屏 1.4）：合法性报告 +「返回 · 保存」常驻下屏
 }
 
 /// <summary>属性小胶囊（图鉴下屏用）。</summary>
@@ -148,6 +149,35 @@ public sealed class BottomDetailModel
     public int             Cursor   { get; set; }
 }
 
+/// <summary>
+/// 编辑器（真双屏 1.4）下屏快照：合法性报告 + 底部一行「返回 · 保存」。
+/// 只能放字符串与回调 —— 下屏是独立窗口的 BottomScreenPage，不能引用上屏控件。
+/// </summary>
+public sealed class BottomEditorModel
+{
+    public required string Title    { get; init; }   // 名字 · Lv.
+    public string          Subtitle { get; init; } = "";   // 当前标签名（数值 / 招式 / …）
+    public string          VerdictText { get; init; } = "";                 // ✓ 合法 / ✗ 非法 / 检测中…
+    public string          VerdictColorHex { get; init; } = "#8892B5";
+    /// <summary>失败项（或「全部 N 项检测通过」那一行）。</summary>
+    public IReadOnlyList<BottomEditorLine> IssueLines { get; init; } = Array.Empty<BottomEditorLine>();
+    public string          EncounterText { get; init; } = "";
+    /// <summary>全部检测项（点开才铺出来）。</summary>
+    public IReadOnlyList<BottomEditorLine> AllLines { get; init; } = Array.Empty<BottomEditorLine>();
+    public bool            AllExpanded { get; init; }
+    public bool            Dirty { get; init; }       // true = 有未保存改动（保存按钮高亮）
+    public Action?         OnBack { get; init; }
+    public Action?         OnSave { get; init; }
+    public Action?         OnToggleAll { get; init; }
+}
+
+/// <summary>下屏编辑器里的一行文字（带颜色，不引用上屏控件）。</summary>
+public sealed class BottomEditorLine
+{
+    public required string Text { get; init; }
+    public string ColorHex { get; init; } = "#8892B5";
+}
+
 /// <summary>下屏浮层的一行：主文字 + 副文字 + 右侧标记（如「当前」）。</summary>
 public sealed class BottomSheetRow
 {
@@ -168,8 +198,11 @@ public sealed class BottomSheetModel
     public required Action<int> OnPick { get; init; }
     public Action?        OnDismiss { get; init; }
 
-    /// <summary>手柄十字高亮行（默认第 0 行）。改完由 <see cref="BottomScreenState.MoveSheetCursor"/> 通知下屏只重画高亮。</summary>
-    public int            Cursor { get; set; }
+    /// <summary>
+    /// 手柄十字高亮行。默认 -1 = 打开时不高亮任何一行（A 不执行任何行，按方向键才落到首/末行）。
+    /// 需要打开即高亮某一行时在构造处显式赋值。改完由 <see cref="BottomScreenState.MoveSheetCursor"/> 通知下屏只重画高亮。
+    /// </summary>
+    public int            Cursor { get; set; } = -1;
 }
 
 /// <summary>设置页下屏的二级菜单快照。</summary>
@@ -251,6 +284,7 @@ public static class BottomScreenState
     public static void ToSettings(BottomMenuModel m) => Set(BottomKind.Settings, m);
     public static void ToDetail(BottomDetailModel m) => Set(BottomKind.Detail, m);
     public static void ToSheet(BottomSheetModel m)   => Set(BottomKind.Sheet, m);
+    public static void ToEditor(BottomEditorModel m) => Set(BottomKind.Editor, m);
 
     /// <summary>详情动作区：十字上下挪高亮、A 激活（只改快照里的 Cursor，下屏原地重画高亮）。</summary>
     public static bool MoveDetailCursor(int delta)
@@ -276,17 +310,24 @@ public static class BottomScreenState
     public static bool MoveSheetCursor(int delta)
     {
         if (Kind != BottomKind.Sheet || Payload is not BottomSheetModel s || s.Rows.Count == 0) return false;
-        int next = Math.Clamp(s.Cursor + delta, 0, s.Rows.Count - 1);
+        // 打开时没有高亮行（Cursor = -1）：第一次按方向键落到首行（下）或末行（上）
+        int next = s.Cursor < 0
+            ? (delta > 0 ? 0 : s.Rows.Count - 1)
+            : Math.Clamp(s.Cursor + delta, 0, s.Rows.Count - 1);
         if (next == s.Cursor) return false;
         s.Cursor = next;
         Raise();
         return true;
     }
 
-    /// <summary>浮层里 A：选当前高亮行（走浮层自己的 OnPick，与触屏点这一行同出口）。</summary>
+    /// <summary>
+    /// 浮层里 A：选当前高亮行（走浮层自己的 OnPick，与触屏点这一行同出口）。
+    /// 没有高亮行时吞掉 A、不执行任何一行（这类浮层不该一打开就被一次 A 触发）。
+    /// </summary>
     public static bool ActivateSheetRow()
     {
         if (Kind != BottomKind.Sheet || Payload is not BottomSheetModel s || s.Rows.Count == 0) return false;
+        if (s.Cursor < 0) return true;   // 无高亮：吃掉按键，什么都不执行
         s.OnPick(Math.Clamp(s.Cursor, 0, s.Rows.Count - 1));
         return true;
     }

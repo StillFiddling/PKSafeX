@@ -154,6 +154,13 @@ public sealed class SaveChipView : ContentView
     public static string MetaFor(PKHeX.Core.SaveFile? sav)
         => sav is null ? "点此选择" : $"{sav.Version} · {sav.BoxCount}箱";
 
+    /// <summary>
+    /// 存档入口显示的名字。三态分开，别把「没加载」和「名字空」混成一句：
+    /// sav 为空才是没加载；有存档但 OT 读出来是空串（GB 存档名字段为空/字符表外的字）
+    /// 仍是一个正常加载的存档，走「未命名训练家」——与图鉴页原有口径一致。
+    /// </summary>
     public static string NameFor(PKHeX.Core.SaveFile? sav)
-        => sav is null || string.IsNullOrWhiteSpace(sav.OT) ? "未加载存档" : sav.OT;
+        => sav is null ? "未加载存档"
+         : string.IsNullOrWhiteSpace(sav.OT) ? "未命名训练家"
+         : sav.OT;
 }

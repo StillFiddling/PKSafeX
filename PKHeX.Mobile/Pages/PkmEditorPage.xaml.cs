@@ -175,6 +175,127 @@ public partial class PkmEditorPage : ContentPage
         CloseSelectOverlay();
 
         await LoadCurrentSlotAsync();
+
+        ApplyDualLayout();
+        PushBottomEditor();
+    }
+
+    // ──────────────────────────────────────────────
+    //  真双屏 1.4：合法报告与「返回 · 保存」常驻下屏
+    // ──────────────────────────────────────────────
+
+    /// <summary>当前是不是「双屏把按钮和合法报告放去下屏」的布局。</summary>
+    private bool _dualLayout;
+
+    /// <summary>双屏时上屏标签数（隐藏 ⚖，只剩 5 个）；单屏仍是 6 个。</summary>
+    private int TabCount => _dualLayout ? 5 : 6;
+
+    private static readonly string[] TabNames = ["数值", "招式", "相遇", "初训家", "其他", "⚖ 合法"];
+
+    // 合法性结论快照：RunLegalityAsync 里填，PushBottomEditor 只负责搬给下屏
+    private string _legalVerdictText    = "";
+    private string _legalVerdictColor   = "#8892B5";
+    private string _legalEncounterText  = "";
+    private readonly List<BottomEditorLine> _legalIssueLines = [];
+
+    /// <summary>
+    /// 按是否有真双屏切换布局：双屏把「← 返回」「保存」按钮和 ⚖ 标签从手机上屏拿掉，
+    /// 改由下屏承载；单屏一切照旧（项目规则：单屏双屏功能一致，只是入口不同）。
+    /// </summary>
+    private void ApplyDualLayout()
+    {
+        bool dual = Services.BottomScreen.IsRealDual;
+        if (_dualLayout == dual)
+        {
+            if (dual) PushBottomEditor();
+            return;
+        }
+        _dualLayout = dual;
+
+        BackButton.IsVisible = !dual;
+        SaveButton.IsVisible = !dual;
+        TabLegal.IsVisible   = !dual;
+
+        // 标签栏列数跟着变：双屏 5 列，单屏 6 列
+        TabBar.ColumnDefinitions.Clear();
+        for (int i = 0; i < (dual ? 5 : 6); i++)
+            TabBar.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+
+        if (dual && _currentTab > 4) SwitchTab(4);
+        if (dual) PushBottomEditor();
+    }
+
+    /// <summary>把合法性结论与当前标签推给下屏（单屏直接返回，什么都不做）。</summary>
+    private void PushBottomEditor()
+    {
+        if (!_dualLayout || !Services.BottomScreen.IsRealDual) return;
+
+        var tabName = TabNames[Math.Clamp(_currentTab, 0, TabNames.Length - 1)];
+        var title   = _pk is null
+            ? "编辑器"
+            : $"{SpeciesLabel.Text}  {SubtitleLabel.Text}".Trim();
+
+        Services.BottomScreenState.ToEditor(new BottomEditorModel
+        {
+            Title           = title,
+            Subtitle        = tabName,
+            VerdictText     = _legalVerdictText,
+            VerdictColorHex = _legalVerdictColor,
+            IssueLines      = _legalIssueLines.ToArray(),
+            EncounterText   = _legalEncounterText,
+            AllLines        = _legalityDetail
+                .Select(r => new BottomEditorLine
+                {
+                    Text     = (r.Bad ? "✗ " : "✓ ") + r.Text,
+                    ColorHex = r.Bad ? "#FF7A7A" : "#7A88AA",
+                })
+                .ToArray(),
+            AllExpanded     = _legalityDetailExpanded,
+            Dirty           = _dirty,
+            OnBack          = () => _ = ConfirmLeaveAsync(),
+            OnSave          = () => _ = SaveAsync(announce: true),
+            OnToggleAll     = ToggleLegalityDetailFromBottom,
+        });
+    }
+
+    /// <summary>下屏点「查看全部检测项」或手柄 X：展开/收起，两处共用一份状态。</summary>
+    private void ToggleLegalityDetailFromBottom()
+    {
+        if (_legalityDetail.Count == 0) return;
+        OnLegalityDetailTapped(null, null!);
+        PushBottomEditor();
+    }
+
+    /// <summary>
+    /// 双屏的「改动尚未保存」确认：弹在下屏（BottomKind.Sheet），
+    /// 与放生确认同一套自绘浮层；单屏仍用上屏 ThDialog。
+    /// 默认高亮落在「保存」——「不保存」会丢改动，不占默认位。
+    /// </summary>
+    private async Task<Controls.ThConfirmResult> ConfirmLeaveOnBottomAsync()
+    {
+        var tcs = new TaskCompletionSource<Controls.ThConfirmResult>();
+
+        void Finish(Controls.ThConfirmResult result)
+        {
+            PushBottomEditor();        // 浮层底下就是编辑器层，关掉要还原
+            tcs.TrySetResult(result);
+        }
+
+        Services.BottomScreenState.ToSheet(new BottomSheetModel
+        {
+            Title = "改动尚未保存",
+            Note  = "这只宝可梦的修改还没写入存档文件。是否保存？",
+            Rows  =
+            [
+                new BottomSheetRow { Text = "保存" },
+                new BottomSheetRow { Text = "不保存" },
+            ],
+            Cursor    = 0,
+            OnPick    = i => Finish(i == 0 ? Controls.ThConfirmResult.Accepted : Controls.ThConfirmResult.Cancelled),
+            OnDismiss = () => Finish(Controls.ThConfirmResult.Dismissed),
+        });
+
+        return await tcs.Task;
     }
 
     private void SubscribeEditorInput()
@@ -224,6 +345,8 @@ private void UnsubscribeEditorInput()
         LegalityDetailList.Children.Clear();
         _legalityDetail.Clear();
         HookDirtySignals();            // 内部只在首次真正挂钩，避免重复订阅
+        AttachImeProbe();              // 1.4.0 输入探针：只记日志，不改任何输入行为
+        AttachInputProxy();            // 1.4.x 真双屏：本页所有输入框的键盘统一放到下屏
         RefreshSaveButton();
         SpriteCanvas.InvalidateSurface();
         UpdateRowHighlight();
@@ -237,6 +360,8 @@ private void UnsubscribeEditorInput()
     {
         base.OnDisappearing();
         UnsubscribeEditorInput();
+        // 下屏代理输入还挂着就收掉（不可聚焦的 Entry 收不到 Unfocused，必须主动收）
+        EntryImeProxy.EndActive();
         // 离开时把 IsOpen 复位：MAUI 关闭选择框时不会重置它，
         // 留着 true 会让下次进入本页时处理器重建又把选择框弹出来。
         ResetPickerDialogs();
@@ -280,6 +405,7 @@ private void UnsubscribeEditorInput()
     {
         IsEmbedded = false;
         UnsubscribeEditorInput();
+        EntryImeProxy.EndActive();   // 嵌入收起同样要把下屏代理输入断干净
         CloseSelectOverlay();
         _isParty   = false;
         _boxIndex  = 0;
@@ -425,21 +551,44 @@ private void UnsubscribeEditorInput()
 
     private void HandleGamepadKey(Android.Views.Keycode keyCode)
     {
+        // 双屏：下屏浮层（未保存确认）开着时由它独占手柄键，与其它页面同一套语义
+        if (Services.BottomScreen.IsRealDual && Services.BottomScreenState.Kind == BottomKind.Sheet)
+        {
+            Services.BottomScreenState.HandleSheetKey(keyCode);
+            return;
+        }
+
         if (_selectOverlayOpen)
         {
             HandleSelectOverlayKey(keyCode);
             return;
         }
 
+        // 双屏代理输入进行中：B＝收掉本次输入（已敲的字保留，不退页面）；
+        // A＝正在输入这个字段，忽略；其余动作键先收输入再照常执行，
+        // 避免一边打字一边换行/改值把代理写串。
+        if (EntryImeProxy.HasActive)
+        {
+            if (keyCode == Android.Views.Keycode.ButtonA) return;
+            EntryImeProxy.TryEndActive();
+            if (keyCode == Android.Views.Keycode.ButtonB) return;
+        }
+
         switch (keyCode)
         {
             case Android.Views.Keycode.ButtonL1:
             case Android.Views.Keycode.Button5:
-                SwitchTab((_currentTab + 5) % 6); break;
+                SwitchTab((_currentTab + TabCount - 1) % TabCount); break;
 
             case Android.Views.Keycode.ButtonR1:
             case Android.Views.Keycode.Button6:
-                SwitchTab((_currentTab + 1) % 6); break;
+                SwitchTab((_currentTab + 1) % TabCount); break;
+
+            case Android.Views.Keycode.ButtonX:
+                // 双屏：合法报告在下屏，X = 展开 / 收起全部检测项；单屏这颗键仍不绑定
+                if (_dualLayout) { ToggleLegalityDetailFromBottom(); break; }
+                GamepadRouter.NoteUnbound(keyCode, nameof(PkmEditorPage));
+                break;
 
             case Android.Views.Keycode.ButtonB:
                 _ = ConfirmLeaveAsync(); break;
@@ -593,24 +742,24 @@ private void UnsubscribeEditorInput()
             case 0: // Stats
                 switch (row)
                 {
-                    case 0:  NicknameEntry.Focus(); break;
-                    case 1:  LevelEntry.Focus();    break;
+                    case 0:  EntryImeProxy.Activate(NicknameEntry); break;
+                    case 1:  EntryImeProxy.Activate(LevelEntry);    break;
                     case 2:  if (!_natureLocked) OpenNatureOverlay(); break;
                     case 3:  if (!_abilityLocked) OpenAbilityOverlay(); break;
                     case 4:  if (!_genderLocked) OpenGenderOverlay(); break;
                     case 5:  ShinySwitch.IsToggled = !ShinySwitch.IsToggled; break;
-                    case 6:  IvHpEntry.Focus();     break;
-                    case 7:  IvAtkEntry.Focus();    break;
-                    case 8:  IvDefEntry.Focus();    break;
-                    case 9:  IvSpaEntry.Focus();    break;
-                    case 10: IvSpdEntry.Focus();    break;
-                    case 11: IvSpeEntry.Focus();    break;
-                    case 12: EvHpEntry.Focus();     break;
-                    case 13: EvAtkEntry.Focus();    break;
-                    case 14: EvDefEntry.Focus();    break;
-                    case 15: EvSpaEntry.Focus();    break;
-                    case 16: EvSpdEntry.Focus();    break;
-                    case 17: EvSpeEntry.Focus();    break;
+                    case 6:  EntryImeProxy.Activate(IvHpEntry);     break;
+                    case 7:  EntryImeProxy.Activate(IvAtkEntry);    break;
+                    case 8:  EntryImeProxy.Activate(IvDefEntry);    break;
+                    case 9:  EntryImeProxy.Activate(IvSpaEntry);    break;
+                    case 10: EntryImeProxy.Activate(IvSpdEntry);    break;
+                    case 11: EntryImeProxy.Activate(IvSpeEntry);    break;
+                    case 12: EntryImeProxy.Activate(EvHpEntry);     break;
+                    case 13: EntryImeProxy.Activate(EvAtkEntry);    break;
+                    case 14: EntryImeProxy.Activate(EvDefEntry);    break;
+                    case 15: EntryImeProxy.Activate(EvSpaEntry);    break;
+                    case 16: EntryImeProxy.Activate(EvSpdEntry);    break;
+                    case 17: EntryImeProxy.Activate(EvSpeEntry);    break;
                 }
                 break;
 
@@ -629,15 +778,15 @@ private void UnsubscribeEditorInput()
                 break;
 
             case 2: // Met
-                if (row == 0) MetLevelEntry.Focus();
+                if (row == 0) EntryImeProxy.Activate(MetLevelEntry);
                 break;
 
             case 3: // OT
                 switch (row)
                 {
-                    case 0: OTNameEntry.Focus();    break;
-                    case 1: TIDEntry.Focus();       break;
-                    case 2: SIDEntry.Focus();       break;
+                    case 0: EntryImeProxy.Activate(OTNameEntry);    break;
+                    case 1: EntryImeProxy.Activate(TIDEntry);       break;
+                    case 2: EntryImeProxy.Activate(SIDEntry);       break;
                     case 3: OpenLanguageOverlay();  break;
                 }
                 break;
@@ -645,9 +794,9 @@ private void UnsubscribeEditorInput()
             case 4: // Misc
                 switch (row)
                 {
-                    case 0: HappinessEntry.Focus();  break;
+                    case 0: EntryImeProxy.Activate(HappinessEntry);  break;
                     case 1: OpenHeldItemOverlay();   break;
-                    case 2: PIDEntry.Focus();        break;
+                    case 2: EntryImeProxy.Activate(PIDEntry);        break;
                 }
                 break;
         }
@@ -690,6 +839,13 @@ private void UnsubscribeEditorInput()
         _legalityDetail.Clear();
         LegalityEncounterLabel.Text = "";
 
+        // 双屏：先把「检测中…」推给下屏，结果出来再覆盖
+        _legalVerdictText   = "检测中…";
+        _legalVerdictColor  = "#888888";
+        _legalEncounterText = "";
+        _legalIssueLines.Clear();
+        PushBottomEditor();
+
         var pk = _pk;
         var view = await Task.Run(() => Analyze(pk));
 
@@ -700,9 +856,17 @@ private void UnsubscribeEditorInput()
 
         LegalityVerdictLabel.Text      = valid ? "✓  合法" : "✗  非法";
         LegalityVerdictLabel.TextColor = valid ? Color.FromArgb("#44EE88") : Color.FromArgb("#FF5555");
+        _legalVerdictText  = valid ? "✓  合法" : "✗  非法";
+        _legalVerdictColor = valid ? "#44EE88" : "#FF5555";
+        _legalIssueLines.Clear();
 
         if (valid)
         {
+            _legalIssueLines.Add(new BottomEditorLine
+            {
+                Text     = $"全部 {view.PassedCount} 项检测通过。",
+                ColorHex = "#44AA66",
+            });
             LegalityIssuesList.Children.Add(new Label
             {
                 Text      = $"全部 {view.PassedCount} 项检测通过。",
@@ -715,6 +879,11 @@ private void UnsubscribeEditorInput()
         {
             foreach (var row in view.Failures)
             {
+                _legalIssueLines.Add(new BottomEditorLine
+                {
+                    Text     = row.Text,
+                    ColorHex = "#FF5555",
+                });
                 var line = new Label
                 {
                     Text      = row.Text,
@@ -757,6 +926,18 @@ private void UnsubscribeEditorInput()
         _legalityDetail.AddRange(view.All);
         LegalityDetailToggle.IsVisible      = _legalityDetail.Count > 0;
         LegalityDetailToggleLabel.Text      = $"查看全部检测项（{_legalityDetail.Count}）";
+
+        // 双屏：相遇说明 + 汇总行也搬过去
+        _legalEncounterText = LegalityEncounterLabel.Text;
+        if (!valid)
+        {
+            _legalIssueLines.Add(new BottomEditorLine
+            {
+                Text     = $"  {view.InvalidCount} 项问题 · {view.PassedCount} 项通过",
+                ColorHex = "#446688",
+            });
+        }
+        PushBottomEditor();
     }
 
     /// <summary>
@@ -1836,6 +2017,9 @@ private void UnsubscribeEditorInput()
     private void CloseSelectOverlay()
     {
         _selectOverlayOpen = false;
+        // 浮层里有搜索框（EditorSelectSearchEntry 挂了下屏代理输入）：关浮层必须一并断开代理，
+        // 否则双屏下屏的输入条 / 键盘会留在那儿，后续按键还会被它吃掉。
+        EntryImeProxy.EndActive();
         if (EditorSelectOverlay is null) return;
         EditorSelectOverlay.IsVisible = false;
         EditorSelectOverlay.Opacity = 1;
@@ -2656,7 +2840,7 @@ private void UnsubscribeEditorInput()
         }
         catch (Exception ex)
         {
-            await DisplayAlertAsync("二维码生成失败", ex.Message, "OK");
+            await DisplayAlertAsync("二维码生成失败", ex.Message, "确定");
         }
     }
 
@@ -2692,6 +2876,8 @@ private void UnsubscribeEditorInput()
             CloseSelectOverlay();
             return true;
         }
+        // 代理输入进行中：系统返回先收输入，不动页面
+        if (EntryImeProxy.TryEndActive()) return true;
         RefreshDirtyNow();
         if (!_dirty)
         {
@@ -2828,6 +3014,7 @@ private void UnsubscribeEditorInput()
             ? Color.FromArgb("#3B8BFF")
             : Color.FromArgb(light ? "#F4F6FB" : "#0C1120");
         SaveButton.Stroke = Color.FromArgb(_dirty ? "#3B8BFF" : (light ? "#E0E4EC" : "#1AFFFFFF"));
+        PushBottomEditor();   // 双屏：下屏那颗保存按钮跟着亮/暗
     }
 
     /// <summary>给所有输入控件挂「一改就置 dirty」的监听；PopulateControls 期间先关掉。</summary>
@@ -2841,6 +3028,87 @@ private void UnsubscribeEditorInput()
         // 事件只挂一次（页面实例复用），但「闸门」每次进场都要重新打开，
         // 否则第二次进编辑器起，所有改动都不会再置脏。
         _dirtyHooked = true;
+    }
+
+    /// <summary>
+    /// 1.4.0 输入探针：在双屏掌机上排查「软键盘弹出来但数值改不了」。
+    /// 只挂事件、只写日志，不读存档也不改输入；字段名用于在日志里对照是哪个框。
+    /// 该探针不影响任何输入/保存行为，确认问题后可整段删除。
+    /// </summary>
+    private void AttachImeProbe()
+    {
+        ImeProbe.Attach(NicknameEntry, "昵称");
+        ImeProbe.Attach(LevelEntry,    "等级");
+
+        ImeProbe.Attach(IvHpEntry,  "个体_HP");
+        ImeProbe.Attach(IvAtkEntry, "个体_攻击");
+        ImeProbe.Attach(IvDefEntry, "个体_防御");
+        ImeProbe.Attach(IvSpaEntry, "个体_特攻");
+        ImeProbe.Attach(IvSpdEntry, "个体_特防");
+        ImeProbe.Attach(IvSpeEntry, "个体_速度");
+
+        ImeProbe.Attach(EvHpEntry,  "努力_HP");
+        ImeProbe.Attach(EvAtkEntry, "努力_攻击");
+        ImeProbe.Attach(EvDefEntry, "努力_防御");
+        ImeProbe.Attach(EvSpaEntry, "努力_特攻");
+        ImeProbe.Attach(EvSpdEntry, "努力_特防");
+        ImeProbe.Attach(EvSpeEntry, "努力_速度");
+
+        ImeProbe.Attach(Move1PpEntry, "招式1_PP");
+        ImeProbe.Attach(Move2PpEntry, "招式2_PP");
+        ImeProbe.Attach(Move3PpEntry, "招式3_PP");
+        ImeProbe.Attach(Move4PpEntry, "招式4_PP");
+
+        ImeProbe.Attach(MetLevelEntry, "相遇等级");
+        ImeProbe.Attach(OTNameEntry,   "初训家名");
+        ImeProbe.Attach(TIDEntry,      "表ID");
+        ImeProbe.Attach(SIDEntry,      "里ID");
+        ImeProbe.Attach(HappinessEntry,"亲密度");
+        ImeProbe.Attach(PIDEntry,      "PID");
+
+        // 自绘浮层里的搜索框：同一套软键盘路径，也一起记，便于对照。
+        ImeProbe.Attach(EditorSelectSearchEntry, "浮层搜索");
+    }
+
+    /// <summary>
+    /// 1.4.x 真双屏：本页所有输入框统一「键盘在下屏」。
+    /// 双屏时输入框只负责显示值与持有焦点，关掉自己的软键盘，字符由下屏代理框收
+    /// （见 Services/EntryImeProxy.cs）；单屏时该代理完全不介入，行为与以前一致。
+    /// label 是下屏输入条左侧显示的字段名。
+    /// </summary>
+    private void AttachInputProxy()
+    {
+        EntryImeProxy.Attach(NicknameEntry, "昵称");
+        EntryImeProxy.Attach(LevelEntry,    "等级",   numeric: true);
+
+        EntryImeProxy.Attach(IvHpEntry,  "个体·体力", numeric: true);
+        EntryImeProxy.Attach(IvAtkEntry, "个体·攻击", numeric: true);
+        EntryImeProxy.Attach(IvDefEntry, "个体·防御", numeric: true);
+        EntryImeProxy.Attach(IvSpaEntry, "个体·特攻", numeric: true);
+        EntryImeProxy.Attach(IvSpdEntry, "个体·特防", numeric: true);
+        EntryImeProxy.Attach(IvSpeEntry, "个体·速度", numeric: true);
+
+        EntryImeProxy.Attach(EvHpEntry,  "努力·体力", numeric: true);
+        EntryImeProxy.Attach(EvAtkEntry, "努力·攻击", numeric: true);
+        EntryImeProxy.Attach(EvDefEntry, "努力·防御", numeric: true);
+        EntryImeProxy.Attach(EvSpaEntry, "努力·特攻", numeric: true);
+        EntryImeProxy.Attach(EvSpdEntry, "努力·特防", numeric: true);
+        EntryImeProxy.Attach(EvSpeEntry, "努力·速度", numeric: true);
+
+        EntryImeProxy.Attach(Move1PpEntry, "招式1 PP", numeric: true);
+        EntryImeProxy.Attach(Move2PpEntry, "招式2 PP", numeric: true);
+        EntryImeProxy.Attach(Move3PpEntry, "招式3 PP", numeric: true);
+        EntryImeProxy.Attach(Move4PpEntry, "招式4 PP", numeric: true);
+
+        EntryImeProxy.Attach(MetLevelEntry,  "相遇等级", numeric: true);
+        EntryImeProxy.Attach(OTNameEntry,    "初训家名");
+        EntryImeProxy.Attach(TIDEntry,       "表ID",     numeric: true);
+        EntryImeProxy.Attach(SIDEntry,       "里ID",     numeric: true);
+        EntryImeProxy.Attach(HappinessEntry, "亲密度",   numeric: true);
+        EntryImeProxy.Attach(PIDEntry,       "PID");
+
+        // 自绘选择浮层里的搜索框：它在浮层里，键盘一弹整个浮层就没地方了，必须一起转下屏。
+        EntryImeProxy.Attach(EditorSelectSearchEntry, "搜索");
     }
 
     private void HookDirtySignalsRecursive(IVisualTreeElement el)
@@ -2864,13 +3132,13 @@ private void UnsubscribeEditorInput()
         if (_pk is null || _session.ActiveSave is null) return false;
         if (!TryApplyChanges())
         {
-            await DisplayAlertAsync("这次没法保存", _applyError ?? "改动未能应用。", "OK");
+            await DisplayAlertAsync("这次没法保存", _applyError ?? "改动未能应用。", "确定");
             return false;
         }
 
         if (string.IsNullOrEmpty(_session.ActiveSaveFileUri))
         {
-            await DisplayAlertAsync("保存失败", "找不到原文件位置，请回到首页重新加载存档后再编辑。", "OK");
+            await DisplayAlertAsync("保存失败", "找不到原文件位置，请回到首页重新加载存档后再编辑。", "确定");
             return false;
         }
 
@@ -2907,7 +3175,7 @@ private void UnsubscribeEditorInput()
 
             if (result is SaveWriteResult.NoUri)
             {
-                await DisplayAlertAsync("保存失败", "找不到原文件位置，请改用「导出存档」。", "OK");
+                await DisplayAlertAsync("保存失败", "找不到原文件位置，请改用「导出存档」。", "确定");
                 return false;
             }
 
@@ -2915,7 +3183,7 @@ private void UnsubscribeEditorInput()
             {
                 await DisplayAlertAsync("存档已被更新",
                     "磁盘上的存档比软件里加载的更新且无法解析，本次修改未写入。请回首页重新加载存档后再编辑。",
-                    "OK");
+                    "确定");
                 return false;
             }
 
@@ -2923,7 +3191,7 @@ private void UnsubscribeEditorInput()
             {
                 await DisplayAlertAsync("已保存（含并最新进度）",
                     "检测到游戏里已保存过更新的存档，本次修改已合并进最新存档，游戏进度未被覆盖。",
-                    "OK");
+                    "确定");
             }
             else if (announce)
             {
@@ -2936,7 +3204,7 @@ private void UnsubscribeEditorInput()
         }
         catch (Exception ex)
         {
-            await DisplayAlertAsync("写回失败", ex.Message, "OK");
+            await DisplayAlertAsync("写回失败", ex.Message, "确定");
             return false;
         }
     }
@@ -2975,8 +3243,14 @@ private void UnsubscribeEditorInput()
         RefreshDirtyNow();   // 以真实控件值为准，不信事件留下的标记
         if (_dirty)
         {
-            bool save = await DisplayAlertAsync("改动尚未保存",
-                "这只宝可梦的修改还没写入存档文件。是否保存？", "保存", "不保存");
+            // 双屏：返回/保存按钮在下屏，确认也弹在下屏，不让提示落在没人看的那块屏上
+            var choice = _dualLayout
+                ? await ConfirmLeaveOnBottomAsync()
+                : await Controls.ThDialog.ConfirmChoiceAsync(this, "改动尚未保存",
+                    "这只宝可梦的修改还没写入存档文件。是否保存？", "保存", "不保存", defaultAccept: true);
+            // B 只关浮层：留在本页，改动不丢
+            if (choice == Controls.ThConfirmResult.Dismissed) return false;
+            bool save = choice == Controls.ThConfirmResult.Accepted;
             if (save && !await SaveAsync(announce: false))
                 return false;   // 保存失败就留在本页，避免改动悄悄丢掉
             _dirty = false;
