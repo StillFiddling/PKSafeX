@@ -824,7 +824,7 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
                      onRelease: () => GamepadRouter.Release(KeyMap.ConfirmKey)),
         new HintSpec("Y", HintPalette.AccentCry,     UiText.HintCry,  () => GamepadRouter.Tap(KeyMap.CryKey)),
         new HintSpec("B", HintPalette.AccentCancel,  UiText.HintBack, () => GamepadRouter.Tap(KeyMap.CancelKey)),
-        new HintSpec(UiText.KeyStartChar, HintPalette.AccentSave, UiText.HintEdit, () => GamepadRouter.Tap(KeyMap.MenuKey)),
+        new HintSpec(UiText.KeyStartChar, HintPalette.AccentSave, UiText.HintMenu, () => GamepadRouter.Tap(KeyMap.MenuKey)),
     };
 
     /// <summary>横屏单栏中间的按键徽章（与竖屏提示条同一套样式）。每一枚都可点。</summary>

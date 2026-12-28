@@ -198,6 +198,9 @@ public partial class PkmEditorPage : ContentPage
     private string _legalEncounterText  = "";
     private readonly List<BottomEditorLine> _legalIssueLines = [];
 
+    /// <summary>改动后重新判定的防抖计数：连续改值时只让最后一次真正跑。</summary>
+    private int _legalityEpoch;
+
     /// <summary>
     /// 按是否有真双屏切换布局：双屏把「← 返回」「保存」按钮和 ⚖ 标签从手机上屏拿掉，
     /// 改由下屏承载；单屏一切照旧（项目规则：单屏双屏功能一致，只是入口不同）。
@@ -205,6 +208,11 @@ public partial class PkmEditorPage : ContentPage
     private void ApplyDualLayout()
     {
         bool dual = Services.BottomScreen.IsRealDual;
+
+        // 底栏提示跟着布局走：双屏下返回/保存都在下屏，上屏不能再写「▶ 保存」。
+        if (BottomHintLabel is not null)
+            BottomHintLabel.Text = dual ? UiText.EditorHintDual : UiText.EditorHint;
+
         if (_dualLayout == dual)
         {
             if (dual) PushBottomEditor();
@@ -264,6 +272,48 @@ public partial class PkmEditorPage : ContentPage
         if (_legalityDetail.Count == 0) return;
         OnLegalityDetailTapped(null, null!);
         PushBottomEditor();
+    }
+
+    /// <summary>
+    /// 按 <see cref="_pk"/> 重刷页头摘要（编号 + 名字、等级 / 闪光 / 性格）。
+    /// 载入时由 PopulateControls 写，改动后由 ScheduleLegalityRefresh 写，两处口径一致。
+    /// </summary>
+    private void RefreshSummaryLabels()
+    {
+        if (_pk is null) return;
+        var pk = _pk;
+        var speciesName = pk.Species < _strings.specieslist.Length
+            ? _strings.specieslist[pk.Species] : pk.Species.ToString();
+
+        SpeciesLabel.Text = $"#{pk.Species:000} {speciesName}";
+        SubtitleLabel.Text = $"Lv.{pk.CurrentLevel}" +
+            (pk.IsShiny ? " ★" : "") +
+            $"  {GameLang.GetNatureName(pk, _strings.natures)}";
+    }
+
+    /// <summary>
+    /// 改动停下来后重跑一次合法性，并把新结论 / 页头摘要刷到下屏。
+    /// 1.4：双屏下「⚖ 合法」标签是隐藏的，改动后不重跑就会一直挂着进页时的旧结论。
+    /// 单屏同样生效（功能一致，只是结论还额外显示在本页）。
+    /// </summary>
+    private async void ScheduleLegalityRefresh()
+    {
+        var epoch = ++_legalityEpoch;
+        try { await Task.Delay(150); }
+        catch (TaskCanceledException) { return; }
+        if (epoch != _legalityEpoch) return;   // 期间又改了，交给最新那次
+        if (_pk is null || _populating) return;
+
+        // 界面上的值要先落进 _pk，否则判定读到的还是旧值。
+        // 返回 false 说明这组值有算不出的组合（如性别与闪光冲突），保留上一次结论，等保存时再报错。
+        if (!TryApplyChanges()) return;
+
+        RefreshSummaryLabels();
+        // announce: false —— 已经有结论时不再推「检测中…」，避免每次改值下屏都闪一下。
+        await RunLegalityAsync(announce: false, pushBottom: false);
+        // 下屏这时可能正挂着浮层（比如按了返回弹的「改动尚未保存」），
+        // 往里推结论会把浮层顶掉，所以只在不是浮层时才刷新编辑器层。
+        if (Services.BottomScreenState.Kind != BottomKind.Sheet) PushBottomEditor();
     }
 
     /// <summary>
@@ -354,6 +404,10 @@ private void UnsubscribeEditorInput()
 
         await _sprites.PreloadBoxAsync([_pk]);
         SpriteCanvas.InvalidateSurface();   // 立绘到位后重绘
+
+        // 1.4 双屏：合法性结论常驻下屏——进页就先跑一次，
+        // 不再依赖切到「⚖ 合法」（双屏下该标签已隐藏）或「相遇」页才触发。
+        _ = RunLegalityAsync();
     }
 
     protected override void OnDisappearing()
@@ -825,29 +879,40 @@ private void UnsubscribeEditorInput()
         IReadOnlyList<LegalityRow> Failures,
         IReadOnlyList<LegalityRow> All);
 
-    private async Task RunLegalityAsync()
+    /// <param name="announce">
+    /// true（进页 / 切到「⚖ 合法」）：先把「检测中…」显示出来再出结果；
+    /// false（改动后刷新）：保留上一次结论，等新结果算完直接替换，避免每改一次值下屏都闪一下。
+    /// </param>
+    /// <param name="pushBottom">算完是否把结论推给下屏。改动刷新传 false，由调用方看下屏是否正挂着浮层再决定。</param>
+    private async Task RunLegalityAsync(bool announce = true, bool pushBottom = true)
     {
         if (_pk is null) return;
 
-        LegalityVerdictLabel.Text      = "检测中…";
-        LegalityVerdictLabel.TextColor = Color.FromArgb("#888888");
+        if (announce)
+        {
+            LegalityVerdictLabel.Text      = "检测中…";
+            LegalityVerdictLabel.TextColor = Color.FromArgb("#888888");
+            LegalityEncounterLabel.Text = "";
+
+            // 双屏：先把「检测中…」推给下屏，结果出来再覆盖
+            _legalVerdictText   = "检测中…";
+            _legalVerdictColor  = "#888888";
+            _legalEncounterText = "";
+            _legalIssueLines.Clear();
+            PushBottomEditor();
+        }
+
+        var pk = _pk;
+        var view = await Task.Run(() => Analyze(pk));
+
+        // 渲染结果前统一清空（announce 与否都要清，否则改动刷新会把旧条目越攒越多）
         LegalityIssuesList.Children.Clear();
         LegalityDetailList.Children.Clear();
         LegalityDetailToggle.IsVisible = false;
         LegalityDetailList.IsVisible   = false;
         _legalityDetailExpanded        = false;
         _legalityDetail.Clear();
-        LegalityEncounterLabel.Text = "";
-
-        // 双屏：先把「检测中…」推给下屏，结果出来再覆盖
-        _legalVerdictText   = "检测中…";
-        _legalVerdictColor  = "#888888";
-        _legalEncounterText = "";
         _legalIssueLines.Clear();
-        PushBottomEditor();
-
-        var pk = _pk;
-        var view = await Task.Run(() => Analyze(pk));
 
         bool valid = view.Valid;
 
@@ -937,7 +1002,9 @@ private void UnsubscribeEditorInput()
                 ColorHex = "#446688",
             });
         }
-        PushBottomEditor();
+        // 改动刷新时不在这里推：那时下屏可能正挂着「改动尚未保存」浮层，
+        // 直接推会把浮层顶掉（调用方负责在不是浮层时再推）。
+        if (pushBottom) PushBottomEditor();
     }
 
     /// <summary>
@@ -2916,9 +2983,14 @@ private void UnsubscribeEditorInput()
     {
         if (!_dirtyHooked || _populating) return;
         var changed = HasRealChanges();
-        if (changed == _dirty) return;
-        _dirty = changed;
-        RefreshSaveButton();
+        if (changed != _dirty)
+        {
+            _dirty = changed;
+            RefreshSaveButton();
+        }
+        // 1.4：只要还有真实改动（不论脏状态有没有翻转），就防抖重跑一次合法性 ——
+        // 双屏下结论常驻下屏，改完必须跟着变；单屏同样受益。
+        if (changed) ScheduleLegalityRefresh();
     }
 
     /// <summary>当前控件值或隐藏昵称状态是否真的与载入基线不同。</summary>
@@ -3232,8 +3304,11 @@ private void UnsubscribeEditorInput()
         _dirty = false;
         RefreshSaveButton();
 
-        // 合法性结论已过期，当场重算（⚖ 页或「相遇」页正在看时）
-        if (_currentTab is 2 or 5) _ = RunLegalityAsync();
+        // 合法性结论已过期，当场重算。
+        // 1.4：这里原来只在「相遇 / ⚖ 合法」标签才算，可双屏下「合法」标签是被隐藏的，
+        // 停在数值页保存后就再也不补：明细被上面清空、下屏「查看全部检测项」按钮跟着消失。
+        // 所以改成保存后一律轻量重算一次（announce:false 不推「检测中…」，重算完顺带把明细推回下屏）。
+        _ = RunLegalityAsync(announce: false);
         if (_currentTab == 1) ScheduleRelearnLegalityCheck();
     }
 

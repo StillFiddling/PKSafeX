@@ -60,6 +60,8 @@ public sealed class BottomScreenPage : ContentPage
     private bool _gridControlsOnly; // 双屏 1.4：下屏只画控件区（上屏画格子），没有格子画布/信息条/搜索浮层
     private BottomDetailModel? _detailModel;         // 详情态下屏动作区快照
     private readonly List<Border> _detailRowViews = new();   // 动作按钮（手柄/触屏高亮用）
+    // 详情页动作行的实测高度，编辑器底部「返回 / 保存」沿用同一个值（见 MeasureActionRowHeight）
+    private double _actionRowHeight = 44;
     private bool _sheetShown;       // 当前屏上是否叠着 Sheet 浮层（浮层是画在同一页上的，走「只换数据」快路径时清不掉）
     private BottomSheetModel? _sheetModel;              // 当前叠着的浮层快照（手柄挪高亮行时只重画高亮，靠它认快照）
     private readonly List<Border> _sheetRowViews = new();   // 浮层各行（按 Rows 顺序），手柄高亮换底色/描边用
@@ -476,6 +478,10 @@ public sealed class BottomScreenPage : ContentPage
     {
         CancelHold();
         _root.Clear();
+        // 每页重画前把画布框线复位成默认值：个别页面（编辑器）会为了底部按钮留白临时改它，
+        // 不复位会把改动带到下一页。
+        _root.Padding    = new Thickness(12, 8, 12, 8);
+        _root.RowSpacing = 8;
         _gridCanvas = null;
         _gridControlsOnly = false;
         _detailModel = null;
@@ -635,7 +641,9 @@ public sealed class BottomScreenPage : ContentPage
         var badge = new Border
         {
             StrokeShape = new RoundRectangle { CornerRadius = 6 },
-            BackgroundColor = Color.FromArgb("#0E1730"),
+            // 跟随游戏配色取深色（与左边 4px 竖条同色），不再写死 #0E1730：
+            // 浅色主题下卡片是白底，写死深藏青会变成一块突兀的黑块；深底 + 浅字在任何主题下都成立。
+            BackgroundColor = vm.GameColorDark,
             Stroke = Brush.Transparent,
             Padding = new Thickness(7, 2),
             VerticalOptions = LayoutOptions.Center,
@@ -1401,6 +1409,23 @@ public sealed class BottomScreenPage : ContentPage
         _root.Add(hints, 0, 2);
 
         ApplyDetailHighlight();
+        MeasureActionRowHeight();
+    }
+
+    /// <summary>
+    /// 量一次详情页动作行（叫声 / 存入银行 / 放生 / 编辑宝可梦）的真实高度，存起来给编辑器底部
+    /// 「返回 / 保存」用，让两块屏的按钮厚度完全一致，而不是各自猜一个数字。
+    /// </summary>
+    private void MeasureActionRowHeight()
+    {
+        if (_detailRowViews.Count == 0) return;
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(220), () =>
+        {
+            var h = _detailRowViews[0].Height;
+            if (h <= 1) return;
+            _actionRowHeight = h;
+            DiagLog.Add($"[HGT] detailRow={h:F1}");
+        });
     }
 
     private void ApplyDetailHighlight()
@@ -2100,10 +2125,13 @@ public sealed class BottomScreenPage : ContentPage
 
         _root.RowDefinitions = new RowDefinitionCollection
         {
-            new(GridLength.Auto),   // 标题：名字 · Lv. + 当前标签
-            new(GridLength.Star),   // 合法性报告（可滚动）
-            new(GridLength.Auto),   // 底部一行：左返回 / 右保存
+            new(GridLength.Auto),               // 标题：名字 · Lv. + 当前标签
+            new(GridLength.Star),               // 合法性报告（可滚动）
+            new(GridLength.Auto),               // 底部一行：左返回 / 右保存
         };
+        // 底部内边距要留 12：下屏可视区比设计高少一截（底部有系统导航条），
+        // 底部行会被压扁；实测 8→按钮 40、0→32，12 正好 44，与详情页那 4 行等高。
+        _root.Padding = new Thickness(12, 8, 12, 12);
 
         var header = new VerticalStackLayout { Spacing = 2, HorizontalOptions = LayoutOptions.Center };
         header.Add(new Label
@@ -2215,9 +2243,17 @@ public sealed class BottomScreenPage : ContentPage
     };
 
     /// <summary>下屏底部一颗按钮：左边键位标记、右边中文；触屏点它等于按那颗键。</summary>
-    private static View EditorBarButton(string key, string text, string colorHex, bool highlight, Action? onTap)
+    private View EditorBarButton(string key, string text, string colorHex, bool highlight, Action? onTap)
     {
         var color = Color.FromArgb(colorHex);
+        // 底色 / 描边 / 文字一律走主题资源：浅色主题下要跟同页其他卡片一样是白底浅描边，
+        // 不能像原来那样写死 #111827 / #1B3560（浅色下就是两块黑条）。
+        var accent     = Res("ThAccent", Color.FromArgb("#3B8BFF"));
+        var cardBg     = Res("ThSettingsRow", Color.FromArgb("#111827"));
+        var cardStroke = Res("ThNavBtnStroke", Color.FromArgb("#1E2A4A"));
+        var textOn     = Res("ThTextPrimary", Color.FromArgb("#EDF0FF"));
+        var textHot    = Res("ThAccentLight", Color.FromArgb("#8FB7FF"));
+
         var line = new HorizontalStackLayout
         {
             Spacing = 8,
@@ -2245,22 +2281,29 @@ public sealed class BottomScreenPage : ContentPage
             Text = text,
             FontFamily = "NunitoBold",
             FontSize = 13,
-            TextColor = highlight ? Color.FromArgb("#8FB7FF") : Color.FromArgb("#EDF0FF"),
+            TextColor = highlight ? textHot : textOn,
             VerticalOptions = LayoutOptions.Center,
         });
 
         var btn = new Border
         {
             StrokeShape = new RoundRectangle { CornerRadius = 10 },
-            BackgroundColor = highlight ? Color.FromArgb("#1B3560") : Color.FromArgb("#111827"),
-            Stroke = highlight ? Color.FromArgb("#3B8BFF") : Color.FromArgb("#1E2A4A"),
+            BackgroundColor = highlight ? accent.WithAlpha(0.14f) : cardBg,
+            Stroke = highlight ? accent : cardStroke,
             StrokeThickness = 1,
-            Padding = new Thickness(12, 10),
-            HeightRequest = 46,
+            // 内边距与详情页下屏那 4 行动作按钮一致（12,9）——
+            // 原来 (12,10) + 高 46，视觉上比详情行厚一截。
+            Padding = new Thickness(12, 9),
+            VerticalOptions = LayoutOptions.Fill,
             Content = line,
         };
         btn.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(() => onTap?.Invoke()) });
-        return btn;
+
+        // 高度直接用详情页动作行的实测高度（_actionRowHeight，见 MeasureActionRowHeight）：
+        // 两块屏的按钮厚度来自同一个数值，不再各写一个常量。
+        var wrap = new Grid { HeightRequest = _actionRowHeight };
+        wrap.Add(btn);
+        return wrap;
     }
 
     // ── 通用小件 ────────────────────────────────────────────────────────

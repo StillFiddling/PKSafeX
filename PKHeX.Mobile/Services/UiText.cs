@@ -29,6 +29,7 @@ public static class UiText
     public const string HintSave       = "保存";
     public const string HintCry        = "叫声";
     public const string HintEdit       = "编辑";
+    public const string HintMenu       = "菜单";   // 箱子页 Start：打开「导出 / 道具 / 整箱存入」操作菜单
     public const string HintManage     = "管理";
     public const string HintView       = "视图";
     public const string KeyStartChar   = "Start";
@@ -68,5 +69,8 @@ public static class UiText
     public const string SaveCount   = "存档文件";
 
     // ── 宝可梦编辑页 ──
-    public const string EditorHint = "↕ 上下移动   ◀▶ 切换   A 键盘   L/R 切换标签   ▶ 保存";
+    // 单屏：保存按钮在上屏底栏，提示里写「▶ 保存」。
+    // 双屏：返回/保存已移到下屏底栏（B 返回 / Start 保存），上屏底栏不再画保存按钮，提示里也不能再写保存。
+    public const string EditorHint     = "↕ 上下移动   ◀▶ 切换   A 键盘   L/R 切换标签   ▶ 保存";
+    public const string EditorHintDual = "↕ 上下移动   ◀▶ 切换   A 键盘   L/R 切换标签";
 }

@@ -1013,7 +1013,7 @@
 
         <!-- Row 3: hint + Save button fixed at bottom -->
         <Grid Grid.Row="3" ColumnDefinitions="*,Auto" Padding="12,6,12,10" ColumnSpacing="8">
-            <Label Grid.Column="0"
+            <Label x:Name="BottomHintLabel" Grid.Column="0"
                    Text="↕ 上下移动   ◀▶ 切换   A 键盘   L/R 切换标签   ▶ 保存"
                    FontSize="10" TextColor="{DynamicResource ThTextDim}"
                    VerticalOptions="Center" />
