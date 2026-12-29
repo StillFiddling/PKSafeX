@@ -152,7 +152,8 @@ public sealed class SaveChipView : ContentView
 
     /// <summary>副信息统一格式：「版本 · N箱」，与图鉴一致（ID 一段按定稿取消，单屏双屏一样）。</summary>
     public static string MetaFor(PKHeX.Core.SaveFile? sav)
-        => sav is null ? "点此选择" : $"{sav.Version} · {sav.BoxCount}箱";
+        => sav is null ? "点此选择"
+         : $"{SaveVersionResolver.DisplayCode(sav.Version, SaveVersionResolver.IsJapanese(sav))} · {sav.BoxCount}箱";
 
     /// <summary>
     /// 存档入口显示的名字。三态分开，别把「没加载」和「名字空」混成一句：

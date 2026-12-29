@@ -78,6 +78,14 @@ public partial class MainPage : ContentPage
         // 双击「N 个存档」小字 → 扫描诊断（看清每个文件夹为什么读不到存档）
         try
         {
+            EnsureVersionSheet();
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("MainPage.VersionSheet", ex);
+        }
+        try
+        {
             var tap = new TapGestureRecognizer { NumberOfTapsRequired = 2 };
             tap.Tapped += async (_, _) => await ShowScanReportAsync();
             SaveCountLabel?.GestureRecognizers.Add(tap);
@@ -86,6 +94,97 @@ public partial class MainPage : ContentPage
         {
             CrashLog.Write("MainPage.ScanReportGesture", ex);
         }
+    }
+
+    private void EnsureVersionSheet()
+    {
+        if (_versionSheet is not null)
+            return;
+        _versionSheet = new Controls.VersionPickerSheet((entry, version) => _ = ApplyVersionSelectionAsync(entry, version));
+        _versionSheet.ZIndex = 200;
+        Grid.SetRowSpan(_versionSheet, 2);
+        Grid.SetColumnSpan(_versionSheet, 2);
+        RootGrid.Add(_versionSheet);
+    }
+
+    private async Task OnCardLongPressedAsync(SaveCardViewModel vm)
+    {
+        Haptic();
+        var entry = vm.Entry;
+        var options = SaveVersionResolver.GetManualOptions(entry);
+        if (options.Count == 0)
+        {
+            ShowTip("该存档的版本已由数据确定");
+            return;
+        }
+        if (_versionSheet is null)
+            EnsureVersionSheet();
+
+        // 长按松手时 CollectionView 可能补发一次选中，拦掉这次误加载
+        _suppressCardTapUri = entry.FileUri;
+        _suppressCardTapUntil = DateTime.UtcNow.AddMilliseconds(900);
+
+        var manual = SaveVersionResolver.TryGetValidOverrideForEntry(entry, out var mv) && options.Contains(mv)
+            ? (GameVersion?)mv
+            : null;
+        await _versionSheet!.ShowAsync(entry, options, manual, entry.Japanese, vm.TrainerName);
+    }
+
+    internal void ShowHomeTip(string text, int ms = 2000) => ShowTip(text, ms);
+
+    /// <summary>长按选择版本（或恢复自动识别）后，统一刷新条目、缓存、正在编辑的 sav 与首页/下屏。</summary>
+    internal async Task ApplyVersionSelectionAsync(SaveEntry entry, GameVersion? version)
+    {
+        try
+        {
+            if (_session.SaveWriteBusy)
+            {
+                ShowTip("正在写入存档，请稍后再试");
+                return;
+            }
+
+            if (version is null)
+                SaveVersionOverrideStore.Remove(entry.FileUri);
+            else
+                SaveVersionOverrideStore.Set(entry.FileUri, version.Value);
+
+            var resolved = version ?? RecomputeAutoVersion(entry);
+            var updated = entry with { Version = resolved };
+
+            int idx = _session.LoadedSaves.FindIndex(e => e.FileUri == entry.FileUri);
+            if (idx >= 0)
+                _session.LoadedSaves[idx] = updated;
+            if (_selectedSave?.FileUri == entry.FileUri)
+                _selectedSave = updated;
+
+            if (_session.ActiveSave is { } sav && _session.ActiveSaveFileUri == entry.FileUri)
+                SaveVersionResolver.SetVersion(sav, resolved);
+
+            SaveIndexCache.Save(_session.LoadedSaves);
+            _lastHeroDisplayIndex = -2; // 同一张卡的图标/配色/文案变了，强制重画 Hero
+            ApplySaveEntries(_session.LoadedSaves);
+            DiagLog.Add($"[HOME] version pick {entry.FileName} -> {resolved} manual={version is not null}");
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("MainPage.ApplyVersionSelection", ex);
+        }
+        await Task.CompletedTask;
+    }
+
+    private static GameVersion RecomputeAutoVersion(SaveEntry entry)
+    {
+        try
+        {
+            var data = entry.RawData.ToArray();
+            if (SaveUtil.TryGetSaveFile(data, out var sav) && sav is not null)
+                return SaveVersionResolver.ResolveAuto(sav, entry.FileName);
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("MainPage.RecomputeAutoVersion", ex);
+        }
+        return entry.Version;
     }
 
     private async Task ShowScanReportAsync()
@@ -560,6 +659,9 @@ public partial class MainPage : ContentPage
 
     private DateTime _quitPressAt = DateTime.MinValue;
     private int _tipToken;
+    private Controls.VersionPickerSheet? _versionSheet;
+    private string? _suppressCardTapUri;
+    private DateTime _suppressCardTapUntil = DateTime.MinValue;
 
     internal void GoBackOrQuit()
     {
@@ -824,7 +926,10 @@ public partial class MainPage : ContentPage
 
         // P-06 E 打点：拆开「建对象」「赋 ItemsSource」「定位/高亮」「Hero」「重绑列表」五段
         var tVm = Stopwatch.GetTimestamp();
-        _saveCards = entries.Select(e => new SaveCardViewModel(e)).ToList();
+        _saveCards = entries.Select(e => new SaveCardViewModel(
+            e,
+            vm => OnSaveCardTapped(vm),
+            vm => _ = OnCardLongPressedAsync(vm))).ToList();
         DiagLog.Add($"[HOME] apply.vm {Stopwatch.GetElapsedTime(tVm).TotalMilliseconds:F1}ms");
 
         var tBind = Stopwatch.GetTimestamp();
@@ -1447,7 +1552,7 @@ public partial class MainPage : ContentPage
                 var data = bytes.ToArray(); // copy — SwishCrypto decrypts in-place
                 SaveUtil.TryGetSaveFile(data, out var s);
                 if (s is not null)
-                    SaveSyncService.ApplyLanguageDetection(s, entry.FileName);
+                    SaveSyncService.ApplyLanguageDetection(s, entry.FileName, entry.FileUri);
                 return s;
             });
             long tParse = swLoad.ElapsedMilliseconds;
@@ -1686,9 +1791,35 @@ public partial class MainPage : ContentPage
         if (e.CurrentSelection.Count == 0) return;
         if (e.CurrentSelection[0] is SaveCardViewModel vm)
         {
-            SetCardCursor(_saveCards.IndexOf(vm));
-            _ = LoadSaveAsync(vm.Entry);
+            if (_suppressCardTapUri == vm.Entry.FileUri && DateTime.UtcNow <= _suppressCardTapUntil)
+            {
+                // 刚触发过长按：把这次遗留的选中态还原到当前高亮/已加载的卡，不加载存档
+                _suppressCardTapUri = null;
+                _suppressCardTapUntil = DateTime.MinValue;
+                var keep = _saveCards.FirstOrDefault(c => c.Entry.FileUri == _session.ActiveSaveFileUri)
+                           ?? (_cardCursor >= 0 && _cardCursor < _saveCards.Count ? _saveCards[_cardCursor] : null);
+                _gpNavigating = true;
+                SaveCardsList.SelectedItem = keep;
+                _gpNavigating = false;
+                return;
+            }
+            OnSaveCardTapped(vm);
         }
+    }
+
+    /// <summary>轻点存档卡：与原先 CollectionView 选中同一套动作（移光标 + 加载；已加载的当前卡不重复加载）。</summary>
+    private void OnSaveCardTapped(SaveCardViewModel vm)
+    {
+        int index = _saveCards.IndexOf(vm);
+        if (index < 0)
+            return;
+        if (vm.IsLoaded && _session.ActiveSaveFileUri == vm.Entry.FileUri)
+            return;
+        SetCardCursor(index);
+        _gpNavigating = true;
+        SaveCardsList.SelectedItem = vm;
+        _gpNavigating = false;
+        _ = LoadSaveAsync(vm.Entry);
     }
 
     private void OnHeroCardTapped(object? sender, TappedEventArgs e) => ActivatePrimaryButton();
@@ -1747,6 +1878,12 @@ public partial class MainPage : ContentPage
 
     private void HandleGamepadKey(Android.Views.Keycode keyCode)
     {
+        if (Controls.VersionPickerSheet.Active is { IsOpen: true } picker)
+        {
+            if (keyCode == Android.Views.Keycode.ButtonB)
+                _ = picker.HideAsync();
+            return;
+        }
         switch (keyCode)
         {
             case Android.Views.Keycode.DpadUp:
@@ -1977,22 +2114,32 @@ public partial class MainPage : ContentPage
         public ImageSource? IconSource { get; }
         public bool HasIcon { get; }
         public bool HasNoIcon { get; }
+        public System.Windows.Input.ICommand? LongPressCommand { get; }
+        public System.Windows.Input.ICommand? TapCommand { get; }
 
-        public SaveCardViewModel(SaveEntry entry)
+        public SaveCardViewModel(SaveEntry entry, Action<SaveCardViewModel>? onTap = null,
+                                 Action<SaveCardViewModel>? onLongPress = null)
         {
             Entry = entry;
+            if (onTap is not null)
+                TapCommand = new Command(() => onTap(this));
+            if (onLongPress is not null)
+                LongPressCommand = new Command(() => onLongPress(this));
             TrainerName = entry.TrainerName;
-            VersionLabel = $"Pokémon {entry.Version}  ·  第 {entry.Generation} 世代";
+            bool manual = SaveVersionResolver.IsManualVersion(entry);
+            VersionLabel = $"Pokémon {Services.SaveVersionResolver.DisplayCode(entry.Version, entry.Japanese)}  ·  第 {entry.Generation} 世代"
+                           + (manual ? "  ·  手动" : "");
             DetailLine = $"ID {entry.TrainerID}  ·  {entry.BoxCount} 箱  ·  {entry.PlayTime}";
             LastModifiedLabel = FormatRelativeTime(entry.LastModified);
-            GameShortName = GetGameShortName(entry.Version);
+            GameShortName = Services.SaveVersionResolver.ShortName(entry.Version, entry.Japanese);
 
-            var (dark, light) = GameColors.Get(entry.Version);
-            MoireAccent = GameColors.GetAccent(entry.Version);
+            var colorKey = Services.SaveVersionResolver.ColorKey(entry.Version, entry.Japanese);
+            var (dark, light) = GameColors.Get(colorKey);
+            MoireAccent = GameColors.GetAccent(colorKey);
             GameColorDark = Color.FromUint((uint)((dark.Alpha << 24) | (dark.Red << 16) | (dark.Green << 8) | dark.Blue));
             GameColorLight = Color.FromUint((uint)((light.Alpha << 24) | (light.Red << 16) | (light.Green << 8) | light.Blue));
 
-            var iconFile = GetIconFileName(entry.Version);
+            var iconFile = Services.SaveVersionResolver.IconFileName(entry.Version, entry.Japanese);
             if (iconFile != null)
             {
                 IconSource = GameIconCache.GetSource(iconFile);
@@ -2015,93 +2162,5 @@ public partial class MainPage : ContentPage
             if (diff.TotalDays    < 7)  return $"{(int)diff.TotalDays} 天前";
             return dt.LocalDateTime.ToString("MMM d");
         }
-
-        private static string? GetIconFileName(GameVersion v) => v switch
-        {
-            GameVersion.RD  => "red_vc.png",
-            GameVersion.BU  => "blue_vc.png",
-            GameVersion.GN  => "green_vc.png",
-            GameVersion.YW  => "yellow_vc.png",
-            GameVersion.GD  => "gold_vc.png",
-            GameVersion.SI  => "silver_vc.png",
-            GameVersion.C   => "crystal.png",
-            GameVersion.D   => "diamond.png",
-            GameVersion.P   => "pearl.png",
-            GameVersion.R   => "ruby.png",
-            GameVersion.S   => "sapphire.png",
-            GameVersion.E   => "emerald.png",
-            GameVersion.FR  => "fire_red.png",
-            GameVersion.LG  => "leaf_green.png",
-            GameVersion.Pt  => "platinum.png",
-            GameVersion.HG   => "heartgold.png",
-            GameVersion.SS   => "soulsilver.png",
-            GameVersion.HGSS => "heartgold.png", // fallback: save has no Pokémon to probe
-            GameVersion.B   => "black.png",
-            GameVersion.W   => "white.png",
-            GameVersion.B2  => "black2.png",
-            GameVersion.W2  => "white2.png",
-            GameVersion.X   => "x.png",
-            GameVersion.Y   => "y.png",
-            GameVersion.OR  => "omega_ruby.png",
-            GameVersion.AS  => "alpha_sapphire.png",
-            GameVersion.SN  => "sun.png",
-            GameVersion.MN  => "moon.png",
-            GameVersion.US  => "ultra_sun.png",
-            GameVersion.UM  => "ultra_moon.png",
-            GameVersion.GP  => "lets_go_pikachu.jpg",
-            GameVersion.GE  => "lets_go_eevee.jpg",
-            GameVersion.SW  => "sword.png",
-            GameVersion.SH  => "shield.png",
-            GameVersion.BD  => "brilliant_diamond.jpg",
-            GameVersion.SP  => "shining_pearl.jpg",
-            GameVersion.PLA => "legends_arceus.jpg",
-            GameVersion.SL  => "scarlet.jpg",
-            GameVersion.VL  => "violet.jpg",
-            GameVersion.ZA  => "legends_za.png",
-            _               => null,
-        };
-
-        internal static string GetGameShortName(GameVersion v) => v switch
-        {
-            GameVersion.RD  => "Red",
-            GameVersion.BU  => "Blue",
-            GameVersion.GN  => "Green",
-            GameVersion.YW  => "Yel",
-            GameVersion.GD  => "Gold",
-            GameVersion.SI  => "Slvr",
-            GameVersion.C   => "Crys",
-            GameVersion.R   => "Ruby",
-            GameVersion.S   => "Saph",
-            GameVersion.E   => "Em",
-            GameVersion.FR  => "FR",
-            GameVersion.LG  => "LG",
-            GameVersion.D   => "D",
-            GameVersion.P   => "P",
-            GameVersion.Pt  => "Pt",
-            GameVersion.HG  => "HG",
-            GameVersion.SS  => "SS",
-            GameVersion.B   => "BLK",
-            GameVersion.W   => "WHT",
-            GameVersion.B2  => "BLK2",
-            GameVersion.W2  => "WHT2",
-            GameVersion.X   => "X",
-            GameVersion.Y   => "Y",
-            GameVersion.OR  => "OR",
-            GameVersion.AS  => "AS",
-            GameVersion.SN  => "Sun",
-            GameVersion.MN  => "Moon",
-            GameVersion.US  => "US",
-            GameVersion.UM  => "UM",
-            GameVersion.GP  => "LGP",
-            GameVersion.GE  => "LGE",
-            GameVersion.SW  => "Sw",
-            GameVersion.SH  => "Sh",
-            GameVersion.PLA => "PLA",
-            GameVersion.BD  => "BD",
-            GameVersion.SP  => "SP",
-            GameVersion.SL  => "SL",
-            GameVersion.VL  => "VL",
-            _ => v.ToString()[..Math.Min(4, v.ToString().Length)],
-        };
     }
 }

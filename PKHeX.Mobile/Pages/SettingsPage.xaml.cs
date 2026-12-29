@@ -288,26 +288,30 @@ public partial class SettingsPage : ContentPage
 
     private void AdjustRow(int delta)
     {
-        switch (_focusRow)
+        // 按「行控件本身」分发，不再按行号下标 —— 行号会在 XAML 插行 / 调顺序后整体错位
+        if (_focusRow < 0 || _focusRow >= _rows.Length) return;
+        var row = _rows[_focusRow];
+
+        if (row == Row_Language)
         {
-            case 0: // Language — left/right cycles through options
-                int count = LanguagePicker.Items.Count;
-                if (count == 0) return;
-                LanguagePicker.SelectedIndex = Math.Clamp(LanguagePicker.SelectedIndex + delta, 0, count - 1);
-                break;
-
-            case 1: // 屏幕方向 — 三态，◀▶ 逐档切换
-                CycleOrientation(delta);
-                break;
-
-            case 2:  SetToggle(ShinySwitch,         delta); break;
-            case 3:  SetToggle(RadarAdaptiveSwitch, delta); break;
-            case 5:  SetToggle(AutoScanSwitch,      delta); break;
-            case 6:  SetToggle(LegalitySwitch,      delta); break;
-            case 7:  SetToggle(ThemeSwitch,         delta); break;
-            case 8:  SetToggle(MoireSwitch,         delta); break;
-            case 9:  SetToggle(Animated3DSwitch,    delta); break;
+            // Language — left/right cycles through options
+            int count = LanguagePicker.Items.Count;
+            if (count == 0) return;
+            LanguagePicker.SelectedIndex = Math.Clamp(LanguagePicker.SelectedIndex + delta, 0, count - 1);
         }
+        else if (row == Row_Orientation)
+        {
+            // 屏幕方向 — 三态，◀▶ 逐档切换
+            CycleOrientation(delta);
+        }
+        else if (row == Row_Shiny)       SetToggle(ShinySwitch, delta);
+        else if (row == Row_Radar)       SetToggle(RadarAdaptiveSwitch, delta);
+        else if (row == Row_LinkFsShow)  SetToggle(LinkFsShowSwitch, delta);
+        else if (row == Row_AutoScan)    SetToggle(AutoScanSwitch, delta);
+        else if (row == Row_Legality)    SetToggle(LegalitySwitch, delta);
+        else if (row == Row_Theme)       SetToggle(ThemeSwitch, delta);
+        else if (row == Row_HeroBg)      SetToggle(MoireSwitch, delta);
+        else if (row == Row_Animated3D)  SetToggle(Animated3DSwitch, delta);
 
         static void SetToggle(Switch sw, int delta)
         {
@@ -328,56 +332,32 @@ public partial class SettingsPage : ContentPage
 
     private void ActivateRow()
     {
-        switch (_focusRow)
+        // 按「行控件本身」分发，不再按行号下标 —— 行号会在 XAML 插行 / 调顺序后整体错位
+        if (_focusRow < 0 || _focusRow >= _rows.Length) return;
+        var row = _rows[_focusRow];
+
+        if (row == Row_Language)
         {
-            case 0: // Language — A cycles forward (wraps)
-                int count = LanguagePicker.Items.Count;
-                if (count > 0)
-                    LanguagePicker.SelectedIndex = (LanguagePicker.SelectedIndex + 1) % count;
-                break;
-            case 1:
-                CycleOrientation(+1);
-                break;
-            case 2:
-                ShinySwitch.IsToggled = !ShinySwitch.IsToggled;
-                break;
-            case 3:
-                RadarAdaptiveSwitch.IsToggled = !RadarAdaptiveSwitch.IsToggled;
-                break;
-            case 4:
-                _ = Shell.Current.GoToAsync(nameof(FolderManagerPage));
-                break;
-            case 5:
-                AutoScanSwitch.IsToggled = !AutoScanSwitch.IsToggled;
-                break;
-            case 6:
-                LegalitySwitch.IsToggled = !LegalitySwitch.IsToggled;
-                break;
-            case 7:
-                ThemeSwitch.IsToggled = !ThemeSwitch.IsToggled;
-                break;
-            case 8:
-                MoireSwitch.IsToggled = !MoireSwitch.IsToggled;
-                break;
-            case 9:
-                Animated3DSwitch.IsToggled = !Animated3DSwitch.IsToggled;
-                break;
-            case 10:
-                _ = OpenSpriteSourcePage("home");
-                break;
-            case 11:
-                _ = OpenSpriteSourcePage("anim");
-                break;
-            case 12:
-                _ = ExportDiagAsync();
-                break;
-            case 13:
-                DiagSwitch.IsToggled = !DiagSwitch.IsToggled;
-                break;
-            case 14:
-                _ = ShowBackupInfoAsync();
-                break;
+            // Language — A cycles forward (wraps)
+            int count = LanguagePicker.Items.Count;
+            if (count > 0)
+                LanguagePicker.SelectedIndex = (LanguagePicker.SelectedIndex + 1) % count;
         }
+        else if (row == Row_Orientation)   CycleOrientation(+1);
+        else if (row == Row_Shiny)         ShinySwitch.IsToggled         = !ShinySwitch.IsToggled;
+        else if (row == Row_Radar)         RadarAdaptiveSwitch.IsToggled = !RadarAdaptiveSwitch.IsToggled;
+        else if (row == Row_Folders)       _ = Shell.Current.GoToAsync(nameof(FolderManagerPage));
+        else if (row == Row_LinkFsShow)    LinkFsShowSwitch.IsToggled    = !LinkFsShowSwitch.IsToggled;
+        else if (row == Row_AutoScan)      AutoScanSwitch.IsToggled      = !AutoScanSwitch.IsToggled;
+        else if (row == Row_Legality)      LegalitySwitch.IsToggled      = !LegalitySwitch.IsToggled;
+        else if (row == Row_Theme)         ThemeSwitch.IsToggled         = !ThemeSwitch.IsToggled;
+        else if (row == Row_HeroBg)        MoireSwitch.IsToggled         = !MoireSwitch.IsToggled;
+        else if (row == Row_Animated3D)    Animated3DSwitch.IsToggled    = !Animated3DSwitch.IsToggled;
+        else if (row == Row_Sprites)       _ = OpenSpriteSourcePage("home");
+        else if (row == Row_AnimSprites)   _ = OpenSpriteSourcePage("anim");
+        else if (row == Row_ExportDiag)    _ = ExportDiagAsync();
+        else if (row == Row_DiagSwitch)    DiagSwitch.IsToggled          = !DiagSwitch.IsToggled;
+        else if (row == Row_SaveBackup)    _ = ShowBackupInfoAsync();
     }
 
 #if ANDROID

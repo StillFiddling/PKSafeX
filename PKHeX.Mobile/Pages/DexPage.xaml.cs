@@ -1803,7 +1803,7 @@ public partial class DexPage : ContentPage
     private string BottomSaveChipText()
     {
         var sav = _session.ActiveSave;
-        return sav is null ? "" : $"{sav.OT} · {sav.Version}";
+        return sav is null ? "" : $"{sav.OT} · {Services.SaveVersionResolver.DisplayCode(sav.Version, Services.SaveVersionResolver.IsJapanese(sav))}";
     }
 
     /// <summary>下屏点存档 chip → 图鉴页的存档切换浮层。</summary>
@@ -1907,7 +1907,7 @@ public partial class DexPage : ContentPage
         }
 
         string name = string.IsNullOrWhiteSpace(sav.OT) ? "未命名训练家" : sav.OT;
-string meta = $"{sav.Version} · {Services.SaveDirectoryService.FormatTrainerId(sav)} · {sav.BoxCount}箱";
+string meta = $"{Services.SaveVersionResolver.DisplayCode(sav.Version, Services.SaveVersionResolver.IsJapanese(sav))} · {Services.SaveDirectoryService.FormatTrainerId(sav)} · {sav.BoxCount}箱";
 
         var iconFile = GamePage.GetTrainerIconFile(sav);
         var source = iconFile is null ? null : GameIconCache.GetSource(iconFile);
@@ -1957,7 +1957,8 @@ string meta = $"{sav.Version} · {Services.SaveDirectoryService.FormatTrainerId(
         foreach (var e in saves)
         {
             var parts = new List<string>(4);
-            if (!string.IsNullOrWhiteSpace(e.Version.ToString())) parts.Add(e.Version.ToString());
+            var verText = PKHeX.Mobile.Services.SaveVersionResolver.DisplayCode(e.Version, e.Japanese);
+            if (!string.IsNullOrWhiteSpace(verText)) parts.Add(verText);
             if (!string.IsNullOrWhiteSpace(e.TrainerID))           parts.Add(e.TrainerID);
             if (!string.IsNullOrWhiteSpace(e.PlayTime))            parts.Add(e.PlayTime);
             if (e.BoxCount > 0)                                    parts.Add($"{e.BoxCount}箱");

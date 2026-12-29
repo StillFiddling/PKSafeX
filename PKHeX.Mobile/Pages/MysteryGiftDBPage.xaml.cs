@@ -450,7 +450,8 @@ public partial class MysteryGiftDBPage : ContentPage
         foreach (var e in saves)
         {
             var parts = new List<string>(4);
-            if (!string.IsNullOrWhiteSpace(e.Version.ToString())) parts.Add(e.Version.ToString());
+            var verText = PKHeX.Mobile.Services.SaveVersionResolver.DisplayCode(e.Version, e.Japanese);
+            if (!string.IsNullOrWhiteSpace(verText)) parts.Add(verText);
             if (!string.IsNullOrWhiteSpace(e.TrainerID))           parts.Add(e.TrainerID);
             if (!string.IsNullOrWhiteSpace(e.PlayTime))            parts.Add(e.PlayTime);
             if (e.BoxCount > 0)                                    parts.Add($"{e.BoxCount}箱");
@@ -1030,7 +1031,7 @@ public partial class MysteryGiftDBPage : ContentPage
 
         if (sav is not IMysteryGiftStorageProvider provider)
         {
-            error = $"《{sav.Version}》这一代存档没有可写入的礼物槽（第八、九世代暂不支持）。";
+            error = $"《{PKHeX.Mobile.Services.SaveVersionResolver.DisplayCode(sav.Version, PKHeX.Mobile.Services.SaveVersionResolver.IsJapanese(sav))}》这一代存档没有可写入的礼物槽（第八、九世代暂不支持）。";
             return false;
         }
 
@@ -1153,7 +1154,7 @@ public partial class MysteryGiftDBPage : ContentPage
         BottomScreenState.ToSheet(new BottomSheetModel
         {
             Title = $"我接收的礼物（{rows.Count}）",
-            Note  = $"{sav.Version} · 礼物槽 {storage.GiftCountMax} 格，点一行可删除",
+            Note  = $"{PKHeX.Mobile.Services.SaveVersionResolver.DisplayCode(sav.Version, PKHeX.Mobile.Services.SaveVersionResolver.IsJapanese(sav))} · 礼物槽 {storage.GiftCountMax} 格，点一行可删除",
             Rows  = rows,
             OnPick = i =>
             {
@@ -1247,7 +1248,7 @@ public partial class MysteryGiftDBPage : ContentPage
         }
 
         ReceivedTitle.Text = $"我接收的礼物（{count}）";
-        ReceivedHint.Text  = $"{sav.Version} · 礼物槽 {storage.GiftCountMax} 格，点一行可删除";
+        ReceivedHint.Text  = $"{PKHeX.Mobile.Services.SaveVersionResolver.DisplayCode(sav.Version, PKHeX.Mobile.Services.SaveVersionResolver.IsJapanese(sav))} · 礼物槽 {storage.GiftCountMax} 格，点一行可删除";
     }
 
     private async Task DeleteReceivedGiftAsync(int index)

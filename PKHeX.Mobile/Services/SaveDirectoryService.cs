@@ -17,7 +17,9 @@ public record SaveEntry(
     DateTimeOffset LastModified,
     // 连续多少次校验「找不到这个文件」。文件被真正删除时会计数，
     // 达到阈值才从列表里移除，避免一次读失败就把存档卡弄丢。
-    int MissCount = 0);
+    int MissCount = 0,
+    // 1.4.0：存档是否日版结构（首页/切换浮层区分「国际版蓝」与「日版绿」等同枚举不同实体的版本）
+    bool Japanese = false);
 
 public class SaveDirectoryService
 {
@@ -33,10 +35,12 @@ public class SaveDirectoryService
     /// A first-match probe is unreliable when traded Pokémon from the other version
     /// appear earlier in the party than native ones.
     /// </summary>
-    private static PKHeX.Core.GameVersion ResolveVersion(PKHeX.Core.SaveFile sav)
+    private static PKHeX.Core.GameVersion ResolveVersion(PKHeX.Core.SaveFile sav, string? fileName, string? fileUri = null)
     {
-        if (sav.Version != PKHeX.Core.GameVersion.HGSS) return sav.Version;
-        return ResolveHGSS(sav);
+        if (sav.Version == PKHeX.Core.GameVersion.HGSS)
+            return ResolveHGSS(sav);
+        // 1.4.0：初/二/三代合并版本按「手动覆盖 > 数据优先 > 文件名同义词」细分，扫描与打开用同一份判定
+        return SaveVersionResolver.Resolve(sav, fileName, fileUri);
     }
 
     internal static PKHeX.Core.GameVersion ResolveHGSS(PKHeX.Core.SaveFile sav)
@@ -425,7 +429,7 @@ public class SaveDirectoryService
                         FileUri: realPath,
                         FileName: info.Name,
                         DirectoryUri: info.DirectoryName ?? realPath,
-                        Version: ResolveVersion(sav),
+                        Version: ResolveVersion(sav, info.Name, realPath),
                         Generation: sav.Generation,
                         TrainerName: sav.OT,
                         TrainerID: FormatTrainerId(sav),
@@ -433,7 +437,8 @@ public class SaveDirectoryService
                         BoxCount: sav.BoxCount,
                         SlotCount: sav.SlotCount,
                         RawData: rawData,
-                        LastModified: new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero));
+                        LastModified: new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero),
+                        Japanese: SaveVersionResolver.IsJapanese(sav));
                 }
 
                 // ── content:// 走系统查询 ────────────────────────────────────
@@ -488,7 +493,7 @@ public class SaveDirectoryService
                     FileUri: fileUri,
                     FileName: name,
                     DirectoryUri: dirUri,
-                    Version: ResolveVersion(sav2),
+                    Version: ResolveVersion(sav2, name, fileUri),
                     Generation: sav2.Generation,
                     TrainerName: sav2.OT,
                     TrainerID: FormatTrainerId(sav2),
@@ -496,7 +501,8 @@ public class SaveDirectoryService
                     BoxCount: sav2.BoxCount,
                     SlotCount: sav2.SlotCount,
                     RawData: raw2,
-                    LastModified: lastMod);
+                    LastModified: lastMod,
+                    Japanese: SaveVersionResolver.IsJapanese(sav2));
             }
             catch (Exception ex)
             {
@@ -517,7 +523,7 @@ public class SaveDirectoryService
                     FileUri: fileUri,
                     FileName: Path.GetFileName(fileUri),
                     DirectoryUri: Path.GetDirectoryName(fileUri) ?? fileUri,
-                    Version: ResolveVersion(sav),
+                    Version: ResolveVersion(sav, Path.GetFileName(fileUri), fileUri),
                     Generation: sav.Generation,
                     TrainerName: sav.OT,
                     TrainerID: FormatTrainerId(sav),
@@ -525,7 +531,8 @@ public class SaveDirectoryService
                     BoxCount: sav.BoxCount,
                     SlotCount: sav.SlotCount,
                     RawData: rawData,
-                    LastModified: new DateTimeOffset(File.GetLastWriteTimeUtc(fileUri), TimeSpan.Zero));
+                    LastModified: new DateTimeOffset(File.GetLastWriteTimeUtc(fileUri), TimeSpan.Zero),
+                    Japanese: SaveVersionResolver.IsJapanese(sav));
             }
             catch { return null; }
         });
@@ -555,7 +562,7 @@ public class SaveDirectoryService
                     FileUri: path,
                     FileName: info.Name,
                     DirectoryUri: info.DirectoryName ?? path,
-                    Version: ResolveVersion(sav),
+                    Version: ResolveVersion(sav, info.Name, path),
                     Generation: sav.Generation,
                     TrainerName: sav.OT,
                     TrainerID: FormatTrainerId(sav),
@@ -563,7 +570,8 @@ public class SaveDirectoryService
                     BoxCount: sav.BoxCount,
                     SlotCount: sav.SlotCount,
                     RawData: rawData,
-                    LastModified: new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero));
+                    LastModified: new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero),
+                    Japanese: SaveVersionResolver.IsJapanese(sav));
             }
             catch (Exception ex)
             {
@@ -693,7 +701,7 @@ public class SaveDirectoryService
                                     // 记「文件所在真实子目录」，否则同一根目录下所有 main
                                     // 会被去重逻辑误判成同一份存档的备份，只剩一个
                                     DirectoryUri: ParentDocIdOf(childDocId) ?? treeDocId,
-                                    Version: ResolveVersion(sav),
+                                    Version: ResolveVersion(sav, name, fileUri.ToString()!),
                                     Generation: sav.Generation,
                                     TrainerName: sav.OT,
                                     TrainerID: FormatTrainerId(sav),
@@ -701,7 +709,8 @@ public class SaveDirectoryService
                                     BoxCount: sav.BoxCount,
                                     SlotCount: sav.SlotCount,
                                     RawData: rawData,
-                                    LastModified: lastMod));
+                                    LastModified: lastMod,
+                                    Japanese: SaveVersionResolver.IsJapanese(sav)));
                             }
                             catch (Exception ex)
                             {
@@ -779,7 +788,7 @@ public class SaveDirectoryService
                             FileUri: filePath,
                             FileName: Path.GetFileName(filePath),
                             DirectoryUri: dirUri,
-                            Version: ResolveVersion(sav),
+                            Version: ResolveVersion(sav, Path.GetFileName(filePath), filePath),
                             Generation: sav.Generation,
                             TrainerName: sav.OT,
                             TrainerID: FormatTrainerId(sav),
@@ -787,7 +796,8 @@ public class SaveDirectoryService
                             BoxCount: sav.BoxCount,
                             SlotCount: sav.SlotCount,
                             RawData: rawData,
-                            LastModified: new DateTimeOffset(File.GetLastWriteTimeUtc(filePath), TimeSpan.Zero)));
+                            LastModified: new DateTimeOffset(File.GetLastWriteTimeUtc(filePath), TimeSpan.Zero),
+                            Japanese: SaveVersionResolver.IsJapanese(sav)));
                     }
                     catch { }
                 }
@@ -827,7 +837,7 @@ public class SaveDirectoryService
                         FileUri: filePath,
                         FileName: info.Name,
                         DirectoryUri: info.DirectoryName ?? dirPath,
-                        Version: ResolveVersion(sav),
+                        Version: ResolveVersion(sav, info.Name, filePath),
                         Generation: sav.Generation,
                         TrainerName: sav.OT,
                         TrainerID: FormatTrainerId(sav),
@@ -835,7 +845,8 @@ public class SaveDirectoryService
                         BoxCount: sav.BoxCount,
                         SlotCount: sav.SlotCount,
                         RawData: rawData,
-                        LastModified: new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero)));
+                        LastModified: new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero),
+                        Japanese: SaveVersionResolver.IsJapanese(sav)));
                 }
                 catch { }
             }
@@ -909,7 +920,7 @@ public class SaveDirectoryService
                         FileUri: filePath,
                         FileName: info.Name,
                         DirectoryUri: info.DirectoryName ?? dirPath,
-                        Version: ResolveVersion(sav),
+                        Version: ResolveVersion(sav, info.Name, filePath),
                         Generation: sav.Generation,
                         TrainerName: sav.OT,
                         TrainerID: FormatTrainerId(sav),
@@ -917,7 +928,8 @@ public class SaveDirectoryService
                         BoxCount: sav.BoxCount,
                         SlotCount: sav.SlotCount,
                         RawData: rawData,
-                        LastModified: new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero)));
+                        LastModified: new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero),
+                        Japanese: SaveVersionResolver.IsJapanese(sav)));
                 }
                 catch { }
             }

@@ -38,6 +38,7 @@ public sealed class BottomScreenPage : ContentPage
     /// <summary>代理输入条（字段名 + 当前值 + 回车完成）。空闲时几乎透明、不挡触摸。</summary>
     private readonly Border _imeBar;
     private readonly Label _imeFieldLabel;
+    private readonly VersionPickerSheet _versionPicker;
     private bool _imeSettingText;   // 正在给代理框塞文字：别把这次变化当成用户输入上抛
     private MainPage? _bound;
 
@@ -180,6 +181,16 @@ public sealed class BottomScreenPage : ContentPage
         var host = new Grid();
         host.Add(_root);
         host.Add(_imeBar);
+        _versionPicker = new VersionPickerSheet((entry, version) =>
+        {
+            var main = _bound;
+            if (main is not null)
+                _ = main.ApplyVersionSelectionAsync(entry, version);
+        })
+        {
+            ZIndex = 200,
+        };
+        host.Add(_versionPicker);
         Content = host;
 
         BottomScreenInput.Requested += OnProxyInputRequested;
@@ -189,6 +200,7 @@ public sealed class BottomScreenPage : ContentPage
         Loaded += (_, _) => BindMain();
         Unloaded += (_, _) =>
         {
+            _ = _versionPicker.HideAsync();
             UnbindMain();
             BottomScreenState.Changed -= OnStateChanged;
             BottomScreenInput.Requested -= OnProxyInputRequested;
@@ -716,14 +728,38 @@ public sealed class BottomScreenPage : ContentPage
         card.SetBinding(Border.BackgroundColorProperty, nameof(MainPage.SaveCardViewModel.CardBackground));
         card.SetBinding(Border.StrokeProperty, nameof(MainPage.SaveCardViewModel.CardStroke));
         card.SetBinding(Border.StrokeThicknessProperty, nameof(MainPage.SaveCardViewModel.CardStrokeThickness));
-        card.GestureRecognizers.Add(new TapGestureRecognizer
-        {
-            Command = new Command(() => main.BottomPickCard(vm)),
-        });
+        // 轻点/长按统一走 LongPress 一套原生触摸，不再叠 TapGestureRecognizer（两套监听会互相覆盖）
+        LongPress.SetTapCommand(card, new Command(() => main.BottomPickCard(vm)));
+        LongPress.SetCommand(card, new Command(() => _ = ShowVersionPickerAsync(main, vm)));
 
         var host = new Grid();
         host.Children.Add(card);
         return host;
+    }
+
+    private async Task ShowVersionPickerAsync(MainPage main, MainPage.SaveCardViewModel vm)
+    {
+        try
+        {
+            try { HapticFeedback.Default.Perform(HapticFeedbackType.LongPress); } catch { }
+
+            var entry = vm.Entry;
+            var options = SaveVersionResolver.GetManualOptions(entry);
+            if (options.Count == 0)
+            {
+                main.ShowHomeTip("该存档的版本已由数据确定");
+                return;
+            }
+
+            GameVersion? manual = SaveVersionResolver.TryGetValidOverrideForEntry(entry, out var mv) && options.Contains(mv)
+                ? mv
+                : null;
+            await _versionPicker.ShowAsync(entry, options, manual, entry.Japanese, vm.TrainerName);
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("BottomScreenPage.VersionPicker", ex);
+        }
     }
 
     private View BuildTiles(MainPage? main)

@@ -41,7 +41,7 @@ public static class SaveSwitchService
                 var data = bytes.ToArray(); // SwishCrypto 会原地解密，必须拷贝
                 SaveUtil.TryGetSaveFile(data, out var s);
                 if (s is not null)
-                    SaveSyncService.ApplyLanguageDetection(s, target.FileName);
+                    SaveSyncService.ApplyLanguageDetection(s, target.FileName, target.FileUri);
                 return s;
             });
         }

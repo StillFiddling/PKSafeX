@@ -783,7 +783,8 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
     /// <summary>把存档的身份信息同步到所有展示位（顶部、竖屏条、横屏底栏）。</summary>
     private void ApplyTrainerIdentity(SaveFile sav)
     {
-        var game = $"Pokémon {sav.Version}";
+        var savJp = Services.SaveVersionResolver.IsJapanese(sav);
+        var game = $"Pokémon {Services.SaveVersionResolver.DisplayCode(sav.Version, savJp)}";
 
         TrainerNameLabel.Text     = sav.OT;
         SaveGameLabel.Text        = game;
@@ -888,7 +889,8 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
         foreach (var e in saves)
         {
             var parts = new List<string>(4);
-            if (!string.IsNullOrWhiteSpace(e.Version.ToString())) parts.Add(e.Version.ToString());
+            var verText = PKHeX.Mobile.Services.SaveVersionResolver.DisplayCode(e.Version, e.Japanese);
+            if (!string.IsNullOrWhiteSpace(verText)) parts.Add(verText);
             if (!string.IsNullOrWhiteSpace(e.TrainerID))           parts.Add(e.TrainerID);
             if (!string.IsNullOrWhiteSpace(e.PlayTime))            parts.Add(e.PlayTime);
             if (e.BoxCount > 0)                                    parts.Add($"{e.BoxCount}箱");
@@ -1884,7 +1886,8 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
 
         // Radial glow — game accent color at low opacity
         var gameColor = _sav != null
-            ? Theme.GameColors.Get(_sav.Version).Light
+            ? Theme.GameColors.Get(Services.SaveVersionResolver.ColorKey(_sav.Version,
+                Services.SaveVersionResolver.IsJapanese(_sav))).Light
             : new SKColor(59, 139, 255);
         using var glowPaint1 = new SKPaint();
         glowPaint1.Shader = SKShader.CreateRadialGradient(
@@ -1985,53 +1988,15 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
             if (resolved == GameVersion.SS) return "soulsilver.png";
             return "heartgold.png"; // default HG if empty save
         }
-        return GetTrainerIconFile(sav.Version);
+        return GetTrainerIconFile(sav.Version, Services.SaveVersionResolver.IsJapanese(sav));
     }
 
-    internal static string? GetTrainerIconFile(GameVersion v) => v switch
+    internal static string? GetTrainerIconFile(GameVersion v, bool japanese = false)
     {
-        GameVersion.RD  => "red_vc.png",
-        GameVersion.BU  => "blue_vc.png",
-        GameVersion.GN  => "green_vc.png",
-        GameVersion.YW  => "yellow_vc.png",
-        GameVersion.GD  => "gold_vc.png",
-        GameVersion.SI  => "silver_vc.png",
-        GameVersion.C   => "crystal.png",
-        GameVersion.D   => "diamond.png",
-        GameVersion.P   => "pearl.png",
-        GameVersion.R   => "ruby.png",
-        GameVersion.S   => "sapphire.png",
-        GameVersion.E   => "emerald.png",
-        GameVersion.FR  => "fire_red.png",
-        GameVersion.LG  => "leaf_green.png",
-        GameVersion.Pt  => "platinum.png",
-        GameVersion.HG   => "heartgold.png",
-        GameVersion.SS   => "soulsilver.png",
-        GameVersion.HGSS => "heartgold.png", // fallback: save has no Pokémon to probe
-        GameVersion.B   => "black.png",
-        GameVersion.W   => "white.png",
-        GameVersion.B2  => "black2.png",
-        GameVersion.W2  => "white2.png",
-        GameVersion.X   => "x.png",
-        GameVersion.Y   => "y.png",
-        GameVersion.OR  => "omega_ruby.png",
-        GameVersion.AS  => "alpha_sapphire.png",
-        GameVersion.SN  => "sun.png",
-        GameVersion.MN  => "moon.png",
-        GameVersion.US  => "ultra_sun.png",
-        GameVersion.UM  => "ultra_moon.png",
-        GameVersion.GP  => "lets_go_pikachu.jpg",
-        GameVersion.GE  => "lets_go_eevee.jpg",
-        GameVersion.SW  => "sword.png",
-        GameVersion.SH  => "shield.png",
-        GameVersion.BD  => "brilliant_diamond.jpg",
-        GameVersion.SP  => "shining_pearl.jpg",
-        GameVersion.PLA => "legends_arceus.jpg",
-        GameVersion.SL  => "scarlet.jpg",
-        GameVersion.VL  => "violet.jpg",
-        GameVersion.ZA  => "legends_za.png",
-        _               => null,
-    };
+        if (v == GameVersion.HGSS)
+            return "heartgold.png"; // fallback: save has no Pokémon to probe
+        return Services.SaveVersionResolver.IconFileName(v, japanese);
+    }
 
     // ──────────────────────────────────────────────
     //  Touch input
@@ -2213,7 +2178,7 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
     private string BottomSaveChipText()
     {
         if (_sav is null) return "";
-        return $"{_sav.OT} · {_sav.Version}";
+        return $"{_sav.OT} · {Services.SaveVersionResolver.DisplayCode(_sav.Version, Services.SaveVersionResolver.IsJapanese(_sav))}";
     }
 
     /// <summary>下屏信息条第一行（名字）：主屏那条是「名字 · Lv.xx」合在一起，下屏拆成三行，这里只给名字。</summary>
@@ -3884,7 +3849,7 @@ public partial class GamePage : ContentPage, ISecondaryInputSink
             });
             nameStack.Add(new Label
             {
-                Text = $"{save.Version}  ·  {save.TrainerName}",
+                Text = $"{Services.SaveVersionResolver.DisplayCode(save.Version, save.Japanese)}  ·  {save.TrainerName}",
                 FontFamily = "Nunito",
                 FontSize = 9,
                 TextColor = Color.FromArgb("#7080A0"),

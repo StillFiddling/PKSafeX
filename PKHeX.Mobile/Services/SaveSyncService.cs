@@ -140,7 +140,7 @@ public static class SaveSyncService
                 return SaveWriteResult.StaleUnreadable;
             }
 
-            ApplyLanguageDetection(latest, session.ActiveSaveFileName);
+            ApplyLanguageDetection(latest, session.ActiveSaveFileName, session.ActiveSaveFileUri);
             applyDelta(latest);
             var merged = latest.Write().ToArray();
             EnsureVerified(merged, verify);
@@ -185,16 +185,18 @@ public static class SaveSyncService
     }
 
     /// <summary>
-    /// 补做存档语言识别：应用解析存档时只传了字节没有传文件名，
-    /// Gen1/2 国际版 SAV1/SAV2.Language 会一直停在 0。这里补上文件名并按核心规则修正语言。
+    /// 补做存档语言识别 + 版本细分：应用解析存档时只传了字节没有传文件名，
+    /// Gen1/2 国际版 SAV1/SAV2.Language 会一直停在 0。这里补上文件名，
+    /// 语言沿用核心规则，版本改用 <see cref="SaveVersionResolver"/> 统一判定
+    /// （初/二/三代合并版本按数据优先 + 多语言文件名关键词细分，1.4.0）。
     /// </summary>
-    public static void ApplyLanguageDetection(SaveFile sav, string? fileName)
+    public static void ApplyLanguageDetection(SaveFile sav, string? fileName, string? fileUri = null)
     {
         if (sav.Generation > 3)
             return;
         if (!string.IsNullOrWhiteSpace(fileName))
             sav.Metadata.SetExtraInfo(fileName);
-        SaveLanguage.TryRevise(sav);
+        SaveVersionResolver.Apply(sav, fileName, fileUri);
     }
 
     /// <summary>Gen1/2 单只实体内容键（含 Data 与昵称/初训家原始字节），用于校验清格前后内容。</summary>
@@ -280,7 +282,7 @@ public static class SaveSyncService
             var copy = snapshot.ToArray();
             if (SaveUtil.TryGetSaveFile(copy, out var restored) && restored is not null)
             {
-                ApplyLanguageDetection(restored, session.ActiveSaveFileName);
+                ApplyLanguageDetection(restored, session.ActiveSaveFileName, session.ActiveSaveFileUri);
                 session.ActiveSave = restored;
             }
         }
@@ -318,7 +320,7 @@ public static class SaveSyncService
         if (!SaveUtil.TryGetSaveFile(copy, out var latest) || latest is null)
             return false;
 
-        ApplyLanguageDetection(latest, session.ActiveSaveFileName);
+        ApplyLanguageDetection(latest, session.ActiveSaveFileName, session.ActiveSaveFileUri);
         session.ActiveSave            = latest;
         session.ActiveSaveFingerprint = ContentFingerprint(latest);
         return true;

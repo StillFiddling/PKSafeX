@@ -253,8 +253,9 @@ public sealed class SaveSwitcherSheet : Grid
     private static string BuildMeta(SaveEntry entry)
     {
         var parts = new List<string>(4);
-        if (!string.IsNullOrWhiteSpace(entry.Version.ToString()))
-            parts.Add(entry.Version.ToString());
+        var versionText = SaveVersionResolver.DisplayCode(entry.Version, entry.Japanese);
+        if (!string.IsNullOrWhiteSpace(versionText))
+            parts.Add(versionText);
         if (!string.IsNullOrWhiteSpace(entry.TrainerID))
             parts.Add(entry.TrainerID);
         if (!string.IsNullOrWhiteSpace(entry.PlayTime))
@@ -279,7 +280,7 @@ public sealed class SaveSwitcherSheet : Grid
             Aspect          = Aspect.AspectFill,
             VerticalOptions = LayoutOptions.Center,
         };
-        var iconFile = Pages.GamePage.GetTrainerIconFile(entry.Version);
+        var iconFile = Pages.GamePage.GetTrainerIconFile(entry.Version, entry.Japanese);
         if (iconFile is not null)
         {
             icon.Source = Services.GameIconCache.GetSource(iconFile);

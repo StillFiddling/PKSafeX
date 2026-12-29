@@ -424,7 +424,8 @@ public partial class BankPage : ContentPage
         foreach (var e in saves)
         {
             var parts = new List<string>(4);
-            if (!string.IsNullOrWhiteSpace(e.Version.ToString())) parts.Add(e.Version.ToString());
+            var verText = PKHeX.Mobile.Services.SaveVersionResolver.DisplayCode(e.Version, e.Japanese);
+            if (!string.IsNullOrWhiteSpace(verText)) parts.Add(verText);
             if (!string.IsNullOrWhiteSpace(e.TrainerID))           parts.Add(e.TrainerID);
             if (!string.IsNullOrWhiteSpace(e.PlayTime))            parts.Add(e.PlayTime);
             if (e.BoxCount > 0)                                    parts.Add($"{e.BoxCount}箱");
@@ -580,7 +581,7 @@ public partial class BankPage : ContentPage
         }
 
         _trainerName = SaveChipView.NameFor(sav);
-        _gameName    = UiText.GameName(sav.Version.ToString());
+        _gameName    = UiText.GameName(Services.SaveVersionResolver.DisplayCode(sav.Version, Services.SaveVersionResolver.IsJapanese(sav)));
         _iconSource  = SaveChipView.IconFor(sav);
         _metaText    = SaveChipView.MetaFor(sav);
         BankSaveMetaLabel.Text = UiText.SaveMeta((int)sav.TrainerTID7, (int)sav.TrainerSID7, sav.BoxCount);
@@ -965,7 +966,7 @@ public partial class BankPage : ContentPage
             InfoLevel   = info.Level,
             InfoTypeId1 = info.T1,
             InfoTypeId2 = info.T2,
-            SaveChip    = _session.ActiveSave is { } sav ? $"{sav.OT} · {sav.Version}" : UiText.NoSaveLoaded,
+            SaveChip    = _session.ActiveSave is { } sav ? $"{sav.OT} · {Services.SaveVersionResolver.DisplayCode(sav.Version, Services.SaveVersionResolver.IsJapanese(sav))}" : UiText.NoSaveLoaded,
             SaveName    = Controls.SaveChipView.NameFor(_session.ActiveSave),
             SaveMeta    = Controls.SaveChipView.MetaFor(_session.ActiveSave),
             SaveIcon    = Controls.SaveChipView.IconFor(_session.ActiveSave),
